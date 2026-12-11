@@ -1,0 +1,39 @@
+name: Verify the WebGPU training prototype
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [forge-webgpu-verification]
+    paths:
+      - 'scripts/webgpu/**'
+      - '.github/workflows/webgpu-spike.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  gradient-parity:
+    runs-on: ubuntu-latest
+    env:
+      FORGE_WEBGPU_ADAPTER: software
+      FORGE_WEBGPU_REQUIRED: '1'
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/webgpu/run.mjs webgpu-report.json
+      - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+      - run: python scripts/webgpu/check_torch.py webgpu-report.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webgpu-report
+          path: webgpu-report.json
