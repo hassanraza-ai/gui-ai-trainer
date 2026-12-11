@@ -77,7 +77,7 @@ export function rowValues(project: Pick<Project, 'columns'>, row: string[]) {
   return Object.fromEntries(project.columns.map((column, index) => [column.name, row[index] ?? '']));
 }
 
-function labelVector(project: Project, sample: Sample, row: string[] | undefined, preprocess: Preprocess) {
+export function labelVector(project: Project, sample: Sample, row: string[] | undefined, preprocess: Preprocess) {
   if (preprocess.kind === 'table' && preprocess.target) {
     const raw = numberValue(row?.[project.columns.findIndex(column => column.name === project.target)]);
     if (raw === undefined) throw new Error(`“${sample.name}” has no valid numeric target.`);

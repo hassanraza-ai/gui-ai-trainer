@@ -195,7 +195,7 @@ test.each(['mobilenet-v3-small', 'efficientnet-lite0'] as const)('frozen %s embe
   const encoder = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
   const model = buildModel(run.model, [features], 3, project.task, run.config);
   const checkpoint = await saveModel(model, run.id, 1);
-  const complete = toOnnx(run, checkpoint, bytes);
+  const complete = toOnnx(run, checkpoint, { bytes, license: await readFile('LICENSE', 'utf8') });
   const fused = await ort.InferenceSession.create(complete.buffer, { executionProviders: ['wasm'] });
   try {
     const embedding = (await encoder.run({ input: tensor })).features.data as Float32Array;

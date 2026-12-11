@@ -285,7 +285,7 @@ export function parseTable(text: string): { columns: Column[]; rows: string[][] 
   return { columns, rows };
 }
 
-export async function storeTable(project: Project, columns: Column[], rows: string[][], target: string, group: string, progress?: (done: number) => void) {
+export async function storeTable(project: Project, columns: Column[], rows: string[][], target: string, group: string, progress?: (done: number) => void, store = putAsset) {
   const targetIndex = columns.findIndex(column => column.name === target);
   if (targetIndex < 0) throw new Error('Choose the target column first.');
   const labels = [...project.labels];
@@ -308,7 +308,7 @@ export async function storeTable(project: Project, columns: Column[], rows: stri
           label = makeLabel(value, labels.length);
           labels.push(label);
         }
-        await putAsset(blob, hash);
+        await store(blob, hash);
         hashes.add(hash);
         samples.push({ id: uid(), hash, name: `Row ${index + 2}`, labels: label ? [label.id] : [],
           mime: blob.type, bytes: blob.size, split: 'train', addedAt: date(), group });

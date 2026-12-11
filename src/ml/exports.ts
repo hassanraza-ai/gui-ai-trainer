@@ -97,7 +97,7 @@ export function backboneNotices(run: Run): Record<string, Uint8Array> {
 
 export async function completeOnnx(run: Run, checkpoint: Checkpoint) {
   const backbone = await exportBackbone(run);
-  return toOnnx(run, checkpoint, backbone);
+  return toOnnx(run, checkpoint, backbone ? { bytes: backbone, license } : undefined);
 }
 
 export async function exportBackbone(run: Run) {

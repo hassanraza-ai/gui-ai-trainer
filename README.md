@@ -136,6 +136,19 @@ Open **Guided lessons** from the workspace or command palette for interactive ex
 
 Open **Classroom** from the workspace. Choose a sample dataset and seed, then share the assignment link. Students open the link to create their own local project, train it, and download a classroom result from Ship. Teachers can load multiple result ZIPs in Classroom and compare validation loss. The result includes run settings and measurements.
 
+## Command-line training
+
+Use Node 22.12 or newer and install the repository dependencies with `npm ci`. The CLI trains small image classifiers from PNG or JPEG files in one folder per label. It also trains tabular classifiers and regressors from CSV. New imports use a seeded 70/15/15 split. Open the resulting `.forja` backup in the editor to review the run and its held-out examples.
+
+```sh
+npm run forja -- init "Flower measurements" --task tabular-classification --target variety
+npm run forja -- train --project project.json --data measurements.csv --epochs 15
+npm run forja -- validate --project trained.forja
+npm run forja -- export --project trained.forja --format onnx
+```
+
+Use `--output` to set a destination. Validation checks the manifest and stored asset hashes, and verifies ONNX conversion for supported checkpoints. ONNX takes preprocessed inputs. Read the checkpoint's `preprocess` manifest for feature order, scaling, and label order.
+
 ## Mobile authoring
 
 On a narrow screen, the editor keeps mode and undo controls in view while you scroll. Capture an image from **Data → Camera** to open it immediately for annotation. In the image library, **Previous example** and **Next example** keep you in the current search or filter while you label a set of images.

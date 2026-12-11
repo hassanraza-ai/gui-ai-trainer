@@ -14,7 +14,9 @@
     "test": "vitest run --maxWorkers=1 tests/exports.test.ts",
     "test:e2e": "playwright test --workers=1",
     "teams": "tsx services/team/server.ts",
-    "test:teams": "tsx --test --test-concurrency=1 tests/team-service.test.ts tests/marketplace.test.ts"
+    "test:teams": "tsx --test --test-concurrency=1 tests/team-service.test.ts tests/marketplace.test.ts",
+    "forja": "tsx scripts/forja.ts",
+    "test:cli": "tsx --test --test-concurrency=1 tests/cli.test.ts"
   },
   "dependencies": {
     "@huggingface/hub": "2.17.11",
@@ -50,5 +52,11 @@
     "onnx-proto": {
       "protobufjs": "7.6.6"
     }
+  },
+  "bin": {
+    "forja": "scripts/forja.ts"
+  },
+  "optionalDependencies": {
+    "@napi-rs/canvas": "1.2.1"
   }
 }

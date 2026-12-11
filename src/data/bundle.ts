@@ -9,14 +9,20 @@ import { cleanText } from '../text/format';
 const maximum = 220 * 1024 ** 2;
 const json = (value: unknown) => strToU8(JSON.stringify(value, null, 2));
 
-function projectAssets(project: Project) {
+export function projectAssets(project: Project) {
   return new Map([
     ...project.samples.map(sample => [sample.hash, sample.mime] as const),
     ...project.tests.flatMap(test => test.hash ? [[test.hash, test.mime ?? 'image/png'] as const] : []),
   ]);
 }
 
-export async function exportBundle(project: Project, progress?: (message: string) => void, limit = maximum) {
+export async function exportBundle(project: Project, progress?: (message: string) => void, limit = maximum, storage: {
+  getAsset: (hash: string) => Promise<Blob>;
+  checkpoints: (runId: string) => Promise<Checkpoint[]>;
+} = {
+  getAsset,
+  checkpoints: (runId: string) => db.checkpoints.where('runId').equals(runId).toArray(),
+}) {
   const entries: Record<string, Uint8Array> = Object.create(null);
   const { tests, saveRevision: _saveRevision, ...metadata } = project;
   entries['project.json'] = json({ ...metadata, tests: tests.map(({ row: _row, ...test }) => test) });
@@ -31,13 +37,13 @@ export async function exportBundle(project: Project, progress?: (message: string
   const assets = projectAssets(project);
   for (const hash of assets.keys()) {
     progress?.(`Packing example ${++index} of ${assets.size}`);
-    const blob = await getAsset(hash);
+    const blob = await storage.getAsset(hash);
     bytes += blob.size;
     checkBudget();
     entries[`assets/${hash}`] = new Uint8Array(await blob.arrayBuffer());
   }
   for (const run of project.runs) {
-    for (const { weights, ...meta } of await db.checkpoints.where('runId').equals(run.id).toArray()) {
+    for (const { weights, ...meta } of await storage.checkpoints(run.id)) {
       const metadata = json(meta);
       bytes += weights.byteLength + metadata.byteLength;
       checkBudget();
@@ -74,11 +80,11 @@ export function exportCheckpoint(project: Project, run: Run, checkpoint: Checkpo
   }, { level: 0 }));
 }
 
-export async function importBundle(file: Blob, progress?: (message: string) => void, modelOnly = false, limit = maximum + 4 * 1024 ** 2): Promise<Project> {
-  if (file.size > limit) throw new Error('The project backup exceeds the import budget.');
+export function readBundle(bytes: Uint8Array, modelOnly = false, limit = maximum + 4 * 1024 ** 2) {
+  if (bytes.byteLength > limit) throw new Error('The project backup exceeds the import budget.');
   let total = 0;
   let count = 0;
-  const entries = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: item => {
+  const entries = unzipSync(bytes, { filter: item => {
     const safe = /^(project\.json|assets\/([a-f0-9]{64}|test-rows\.json)|runs\/[\w-]{1,128}\/\d{1,3}\/(checkpoint\.json|weights\.bin))$/.test(item.name);
     if (!safe) return false;
     total += item.originalSize;
@@ -99,23 +105,28 @@ export async function importBundle(file: Blob, progress?: (message: string) => v
     project = parseProject({ ...project, tests: project.tests.map(test => ({ ...test, row: Object.hasOwn(rows, test.id) ? rows[test.id] : test.row })) });
   }
   const checkpoints: Checkpoint[] = [];
-  const runMap = new Map(project.runs.map(run => [run.id, uid()]));
+  const runIds = new Set(project.runs.map(run => run.id));
   for (const [path, data] of Object.entries(entries)) {
     const matched = /^runs\/([\w-]+)\/(\d+)\/checkpoint\.json$/.exec(path);
     if (!matched) continue;
-    const mapped = runMap.get(matched[1]);
-    if (!mapped || data.byteLength > 6 * 1024 ** 2) throw new Error('A checkpoint does not belong to a known run.');
+    if (!runIds.has(matched[1]) || data.byteLength > 6 * 1024 ** 2) throw new Error('A checkpoint does not belong to a known run.');
     const meta = parseCheckpoint(JSON.parse(strFromU8(data)));
     const weights = entries[`runs/${matched[1]}/${matched[2]}/weights.bin`];
     const expected = meta.specs.reduce((total, spec) => total + spec.shape.reduce((size, side) => size * side, 1) * (spec.dtype === 'bool' ? 1 : 4), 0);
     if (meta.runId !== matched[1] || meta.epoch !== Number(matched[2]) || !weights || weights.length !== expected) throw new Error('A checkpoint has missing or inconsistent weights.');
-    checkpoints.push({ ...meta, runId: mapped, weights: new Uint8Array(weights).buffer });
+    checkpoints.push({ ...meta, weights: new Uint8Array(weights).buffer });
   }
   for (const run of project.runs) {
-    const mapped = runMap.get(run.id);
-    if (run.checkpoint && !checkpoints.some(cp => cp.runId === mapped && cp.epoch === run.checkpoint)) throw new Error(`Run “${run.name}” is missing its last checkpoint.`);
-    if (run.bestEpoch && !checkpoints.some(cp => cp.runId === mapped && cp.epoch === run.bestEpoch)) throw new Error(`Run “${run.name}” is missing its best checkpoint.`);
+    if (run.checkpoint && !checkpoints.some(cp => cp.runId === run.id && cp.epoch === run.checkpoint)) throw new Error(`Run “${run.name}” is missing its last checkpoint.`);
+    if (run.bestEpoch && !checkpoints.some(cp => cp.runId === run.id && cp.epoch === run.bestEpoch)) throw new Error(`Run “${run.name}” is missing its best checkpoint.`);
   }
+  return { project, checkpoints, entries };
+}
+
+export async function importBundle(file: Blob, progress?: (message: string) => void, modelOnly = false, limit = maximum + 4 * 1024 ** 2): Promise<Project> {
+  if (file.size > limit) throw new Error('The project backup exceeds the import budget.');
+  const { project, checkpoints, entries } = readBundle(new Uint8Array(await file.arrayBuffer()), modelOnly, limit);
+  const runMap = new Map(project.runs.map(run => [run.id, uid()]));
   let index = 0;
   const assets = projectAssets(project);
   for (const [hash, mime] of assets) {
@@ -140,7 +151,7 @@ export async function importBundle(file: Blob, progress?: (message: string) => v
     runs: project.runs.map(run => ({ ...run, id: runMap.get(run.id)! })),
   };
   await db.transaction('rw', db.projects, db.checkpoints, async () => {
-    await db.checkpoints.bulkAdd(checkpoints);
+    await db.checkpoints.bulkAdd(checkpoints.map(checkpoint => ({ ...checkpoint, runId: runMap.get(checkpoint.runId)! })));
     await db.projects.add(restored);
   });
   return restored;

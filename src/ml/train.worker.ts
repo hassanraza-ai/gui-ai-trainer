@@ -1,3 +1,4 @@
+import { learningRate } from './schedule';
 import { readClip } from '../audio/clips';
 import { logMel } from '../audio/spectrum.mjs';
 import { db, type Checkpoint } from '../data/db';
@@ -110,14 +111,6 @@ async function predictions(model: layers.LayersModel, items: Example[], preproce
     } finally { tf.dispose([xs, ys, ...(result ? Array.isArray(result) ? result : [result] : [])]); }
   }
   return results;
-}
-
-function learningRate(run: Run, epoch: number) {
-  const { schedule, learningRate: base, epochs } = run.config;
-  const progress = (epoch - 1) / Math.max(1, epochs - 1);
-  if (schedule === 'cosine') return base * (0.1 + 0.9 * (1 + Math.cos(Math.PI * progress)) / 2);
-  if (schedule === 'step') return base * 0.5 ** Math.floor(progress * 3);
-  return base;
 }
 
 async function encodersFor(run: Run): Promise<Encoders> {

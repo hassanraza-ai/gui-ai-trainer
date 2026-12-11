@@ -1,11 +1,12 @@
-import { onnx } from 'onnx-proto';
-import apache from '../../LICENSE?raw';
+import proto, { type onnx as Onnx } from 'onnx-proto';
 import type { Checkpoint } from '../data/db';
 import { outputSize, type Activation, type Layer, type Run } from '../domain';
 import { backbones } from './backbones';
 import { detectionFields, detectionOutputSize, detectorAnchors, detectorGrid } from '../detection/encoding';
 import { maskGrid, maskPixels } from '../segmentation/masks';
 import { headActivation, inspectModel, runInput } from './spec';
+
+const { onnx } = proto;
 
 type Tensor = { name: string; shape: number[]; values: Float32Array<ArrayBuffer> };
 const elementCount = (shape: number[]) => shape.reduce((size, axis) => size * axis, 1);
@@ -30,12 +31,12 @@ export function checkpointWeights(checkpoint: Checkpoint): Tensor[] {
 
 const attribute = onnx.AttributeProto.AttributeType;
 const dataType = onnx.TensorProto.DataType;
-const ints = (name: string, values: number[]): onnx.IAttributeProto => ({ name, type: attribute.INTS, ints: values });
-const int = (name: string, value: number): onnx.IAttributeProto => ({ name, type: attribute.INT, i: value });
-const float = (name: string, value: number): onnx.IAttributeProto => ({ name, type: attribute.FLOAT, f: value });
-const string = (name: string, value: string): onnx.IAttributeProto => ({ name, type: attribute.STRING, s: new TextEncoder().encode(value) });
+const ints = (name: string, values: number[]): Onnx.IAttributeProto => ({ name, type: attribute.INTS, ints: values });
+const int = (name: string, value: number): Onnx.IAttributeProto => ({ name, type: attribute.INT, i: value });
+const float = (name: string, value: number): Onnx.IAttributeProto => ({ name, type: attribute.FLOAT, f: value });
+const string = (name: string, value: string): Onnx.IAttributeProto => ({ name, type: attribute.STRING, s: new TextEncoder().encode(value) });
 
-export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer) {
+export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: { bytes: ArrayBuffer; license: string }) {
   const shape = runInput(run);
   const outputs = outputSize(run.task, run.labels);
   const detection = run.preprocess?.kind === 'detection';
@@ -50,11 +51,11 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
     if (!match) throw new Error(`Checkpoint is missing ${name}/${ending}.`);
     return match;
   };
-  const initializers: onnx.ITensorProto[] = [];
-  const nodes: onnx.INodeProto[] = [];
+  const initializers: Onnx.ITensorProto[] = [];
+  const nodes: Onnx.INodeProto[] = [];
   let source = 'input';
   let ordinal = 0;
-  function node(opType: string, rest: string[] = [], attributes: onnx.IAttributeProto[] = []) {
+  function node(opType: string, rest: string[] = [], attributes: Onnx.IAttributeProto[] = []) {
     const output = `t${ordinal++}`;
     nodes.push({ opType, input: [source, ...rest], output: [output], attribute: attributes });
     source = output;
@@ -131,10 +132,10 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
     node('Add', [addWeight({ name: 'target_mean', shape: [], values: new Float32Array([target.mean]) })]);
   }
   nodes[nodes.length - 1].output = ['prediction'];
-  const descriptor = (name: string, dimensions: number[]): onnx.IValueInfoProto => ({
+  const descriptor = (name: string, dimensions: number[]): Onnx.IValueInfoProto => ({
     name, type: { tensorType: { elemType: dataType.FLOAT, shape: { dim: [{ dimParam: 'batch' }, ...dimensions.map(dimValue => ({ dimValue }))] } } },
   });
-  const model: onnx.IModelProto = {
+  const model: Onnx.IModelProto = {
     irVersion: 8, opsetImport: [{ domain: '', version: 13 }], producerName: 'Forge', producerVersion: '0.1.0',
     graph: { name: run.model.name, node: nodes, initializer: initializers, input: [descriptor('input', shape)], output: [descriptor('prediction', [detection ? detectionOutputSize(outputs) : segmentation ? maskPixels * (outputs + 1) : outputs])] },
     metadataProps: [{ key: 'forge.preprocess', value: JSON.stringify(run.preprocess) }, { key: 'forge.labels', value: JSON.stringify(run.labels.map(label => label.name)) }, { key: 'forge.task', value: run.task }],
@@ -142,7 +143,7 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
   const pretrained = spatialEncoder ? 'mobilenet-v3-small' : run.model.backbone;
   if (pretrained) {
     if (!backbone) throw new Error('The pretrained weights are required to export the complete model.');
-    const source = onnx.ModelProto.decode(new Uint8Array(backbone));
+    const source = onnx.ModelProto.decode(new Uint8Array(backbone.bytes));
     const graph = source.graph;
     const features = spatialEncoder ? 'spatial_features' : 'features';
     if (!graph || graph.input?.length !== 1 || graph.input[0].name !== 'input' || graph.output?.length !== 1 ||
@@ -161,7 +162,7 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
     model.metadataProps!.push(
       { key: 'forge.backbone', value: backbones[pretrained].source },
       { key: 'forge.backbone.notice', value: 'Original weights by the timm contributors. Forge removed the classifier and converted the frozen extractor to ONNX.' },
-      { key: 'forge.backbone.license', value: apache },
+      { key: 'forge.backbone.license', value: backbone.license },
     );
   }
   if (pose) model.metadataProps!.push({ key: 'forge.pose', value: JSON.stringify({
