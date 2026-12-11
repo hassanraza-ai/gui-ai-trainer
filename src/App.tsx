@@ -17,6 +17,7 @@ const TrainStudio = lazy(() => import('./components/TrainStudio'));
 const EvaluateStudio = lazy(() => import('./components/EvaluateStudio'));
 const PlayStudio = lazy(() => import('./components/PlayStudio'));
 const ShipStudio = lazy(() => import('./components/ShipStudio'));
+const ExtensionCatalog = lazy(() => import('./components/ExtensionCatalog').then(module => ({ default: module.ExtensionCatalog })));
 const GitHubDialog = lazy(() => import('./components/GitHubDialog').then(module => ({ default: module.GitHubDialog })));
 const HubDialog = lazy(() => import('./components/HubDialog').then(module => ({ default: module.HubDialog })));
 const templateIcons = { shapes: Shapes, textures: Grid2X2, badges: Tags, flowers: Flower2, energy: Zap, tones: AudioLines, topics: Text };
@@ -109,7 +110,7 @@ export function App() {
     const saved = localStorage.getItem('forge-theme');
     return saved === 'light' || saved === 'contrast' ? saved : 'dark';
   });
-  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | keyof typeof helpPages | null>(null);
+  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | keyof typeof helpPages | null>(null);
   const [query, setQuery] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -215,6 +216,7 @@ export function App() {
     { name: 'Import project backup', icon: FileUp, action: () => { close(); importInput.current?.click(); } },
     { name: 'Import from Hugging Face', icon: FileUp, action: () => setDialog('hub') },
     { name: 'Import a GitHub experiment', icon: FileUp, action: () => setDialog('github-import') },
+    { name: 'Forge extensions', icon: Box, action: () => setDialog('extensions') },
     { name: 'Workspace home', icon: House, action: () => { close(); goHome(); } },
     { name: 'Settings', icon: Settings2, action: () => setDialog('settings') },
     { name: 'Keyboard shortcuts', icon: CircleHelp, action: () => setDialog('help') },
@@ -302,7 +304,7 @@ export function App() {
         </div>
       </section>
       <section className="home-section" aria-label="Guided templates">
-        <div className="section-title"><div><h2>Start from a template</h2><p>Train your first model with sample data.</p></div></div>
+        <div className="section-title"><div><h2>Start from a template</h2><p>Train your first model with sample data.</p></div><button className="button small" onClick={() => setDialog('extensions')}>Browse extensions</button></div>
         <div className="template-grid">{templates.map(template => {
           const Icon = templateIcons[template.id];
           return <button className={`template-card ${template.color}`} key={template.id} disabled={isBusy || Boolean(building)} onClick={() => { void openTemplate(template); }}>
@@ -370,6 +372,13 @@ export function App() {
       <p className="muted">{helpPages[dialog].description}</p>
       <div className="flow-stack top-gap">{helpPages[dialog].sections.map(([heading, body]) => <section className="help-section" key={heading}><h3>{heading}</h3><p>{body}</p></section>)}</div>
     </Modal>}
+    {dialog === 'extensions' && <Suspense fallback={<p role="status">Opening extensions…</p>}>
+      <ExtensionCatalog close={close} create={async project => {
+        await ws.add(project);
+        close();
+        show('design');
+      }} />
+    </Suspense>}
     {dialog === 'github-import' && <Suspense fallback={<p role="status">Opening GitHub import…</p>}>
       <GitHubDialog close={close} onImport={async imported => {
         await ws.add(imported);
