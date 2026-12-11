@@ -1,3 +1,4 @@
+import runCsv from '../extensions/run-csv.mjs?raw';
 import jsonRows from '../extensions/json-rows.mjs?raw';
 import { createProject, type Project } from '../domain';
 import { db } from './db';
@@ -15,7 +16,7 @@ async function signedExtension(input: unknown) {
   const trust = JSON.parse(trustKey);
   const revoked = revocationPath ? await extensionRevocations(trust, revocationPath) : [];
   const extension = await verifyExtensionRelease(input, trust, revoked);
-  if (extension.importer && !revocationPath) throw new Error('This Forge build requires publisher revocations for executable extensions.');
+  if ((extension.importer || extension.exporter) && !revocationPath) throw new Error('This Forge build requires publisher revocations for executable extensions.');
   return extension;
 }
 
@@ -23,7 +24,7 @@ function signed(input: unknown): boolean {
   return Boolean(input && typeof input === 'object' && 'payload' in input && 'signature' in input);
 }
 
-const builtInImporter = {
+const executableCatalog = [{
   apiVersion: 1,
   id: 'forge.json-rows',
   version: '1.0.0',
@@ -32,7 +33,16 @@ const builtInImporter = {
   author: 'Forge',
   templates: [],
   importer: { name: 'JSON rows', extensions: ['.json'], permission: 'register:importer', module: jsonRows },
-};
+}, {
+  apiVersion: 1,
+  id: 'forge.run-csv',
+  version: '1.0.0',
+  name: 'Training history exporter',
+  description: 'Download the selected checkpoint’s per-epoch metrics as a CSV.',
+  author: 'Forge',
+  templates: [],
+  exporter: { name: 'Training history CSV', suffix: '.csv', permission: 'register:exporter', module: runCsv },
+}];
 
 const catalog = [
   { id: 'forge.classroom', name: 'Classroom training', description: 'Small, CPU-friendly image and table presets for slower laptops.', templates: [
@@ -47,11 +57,13 @@ const catalog = [
 
 export const curatedExtensions = [...catalog.map(item => ({
   apiVersion: 1 as const, id: item.id, version: '1.0.0', name: item.name, description: item.description, author: 'Forge',
-})), { apiVersion: 1, id: builtInImporter.id, version: builtInImporter.version, name: builtInImporter.name,
-  description: builtInImporter.description, author: builtInImporter.author }];
+})), ...executableCatalog.map(({ apiVersion, id, version, name, description, author }) => ({
+  apiVersion, id, version, name, description, author,
+}))];
 
 function curatedManifest(id: string) {
-  if (id === builtInImporter.id) return parseExtension(builtInImporter, true);
+  const executable = executableCatalog.find(item => item.id === id);
+  if (executable) return parseExtension(executable, true);
   const choice = catalog.find(item => item.id === id);
   const metadata = curatedExtensions.find(item => item.id === id);
   if (!choice || !metadata) throw new Error('This extension is missing from the catalog.');
@@ -69,13 +81,13 @@ export async function registry() {
   for (const item of await db.preferences.where('key').startsWith(prefix).toArray()) {
     try {
       const data: unknown = JSON.parse(item.value);
-      if (data === builtInImporter.id && item.key === prefix + builtInImporter.id) result.push(curatedManifest(builtInImporter.id));
+      if (executableCatalog.some(entry => data === entry.id && item.key === prefix + entry.id)) result.push(curatedManifest(String(data)));
       else if (!signed(data)) result.push(parseExtension(data));
       else if (trustKey) {
         const trust = JSON.parse(trustKey);
         revocations ??= revocationPath ? extensionRevocations(trust, revocationPath) : Promise.resolve([]);
         const extension = await verifyExtensionRelease(data, trust, await revocations);
-        if (!extension.importer || revocationPath) result.push(extension);
+        if ((!extension.importer && !extension.exporter) || revocationPath) result.push(extension);
       }
     } catch { /* An invalid, expired or withdrawn manifest is unavailable. */ }
   }
@@ -119,7 +131,7 @@ export async function installExtension(input: File | string) {
   return db.transaction('rw', db.preferences, async () => {
     const latest = await db.preferences.get(key);
     if (installed?.value !== latest?.value) throw new Error('This extension changed in another tab. Try installing it again.');
-    await db.preferences.put({ key, value: JSON.stringify(extension.id === builtInImporter.id ? builtInImporter.id : envelope ?? extension) });
+    await db.preferences.put({ key, value: JSON.stringify(executableCatalog.some(item => item.id === extension.id) ? extension.id : envelope ?? extension) });
   });
 }
 
@@ -149,14 +161,30 @@ export async function installedImporters() {
   }] : []);
 }
 
-export async function importWithExtension(id: string, file: File) {
-  const { extensionInputLimit, runImporter } = await import('../extensions/importer');
-  if (!file.size || file.size > extensionInputLimit) throw new Error('Choose a text file up to 1 MB.');
+async function installedExecutable(id: string) {
   const entry = await db.preferences.get(prefix + id);
-  if (!entry) throw new Error('This importer is no longer installed.');
+  if (!entry) throw new Error('This extension is no longer installed.');
   const raw: unknown = JSON.parse(entry.value);
-  const extension = id === builtInImporter.id && raw === id ? curatedManifest(id) : await signedExtension(raw);
-  const importer = extension.importer;
+  return raw === id && executableCatalog.some(item => item.id === id) ? curatedManifest(id) : signedExtension(raw);
+}
+
+export async function importWithExtension(id: string, file: File) {
+  const { extensionInputLimit, runExtension } = await import('../extensions/runner');
+  if (!file.size || file.size > extensionInputLimit) throw new Error('Choose a text file up to 1 MB.');
+  const { importer } = await installedExecutable(id);
   if (!importer || !importer.extensions.some(ext => file.name.toLowerCase().endsWith(ext))) throw new Error('Choose a supported file for this importer.');
-  return runImporter(importer.module, await file.text());
+  return runExtension(importer.module, await file.text(), 'importCsv');
+}
+
+export async function installedExporters() {
+  return (await registry()).flatMap(extension => extension.exporter ? [{ id: extension.id, name: extension.exporter.name }] : []);
+}
+
+export async function exportWithExtension(id: string, project: Project, run: Project['runs'][number]) {
+  const [{ runExtension }, { reproducibility }, { exporter }] = await Promise.all([
+    import('../extensions/runner'), import('./bundle'), installedExecutable(id),
+  ]);
+  if (!exporter) throw new Error('This extension does not register an exporter.');
+  const metadata = JSON.stringify(reproducibility(project, run));
+  return { output: await runExtension(exporter.module, metadata, 'exportReport'), suffix: exporter.suffix, name: exporter.name };
 }

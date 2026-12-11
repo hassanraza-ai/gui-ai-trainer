@@ -1,6 +1,6 @@
 # Forge extensions
 
-Forge extensions add reusable project templates and tabular file importers to the workspace. Open **Browse extensions** to install a curated bundle or import a local JSON manifest. Installed entries are stored in this browser. Removing an extension does not remove projects created from its templates.
+Forge extensions add reusable project templates tabular file importers, and run report exporters to the workspace. Open **Browse extensions** to install a curated bundle or import a local JSON manifest. Installed entries are stored in this browser. Removing an extension does not remove projects created from its templates.
 
 A manifest uses API version 1 and accepts up to eight templates. The maximum file size is 64 KB. Templates use the same project settings as Forge recipe links. An unsigned extension supplies structured model and training settings.
 
@@ -46,3 +46,9 @@ Install the curated **JSON rows importer** to convert a JSON array of scalar rec
 A publisher can include one `importer` in a signed manifest and use an empty `templates` array. Include `name`, `extensions` with the allowed lowercase file suffixes, `permission` set to `register:importer`, and a `module` string with up to 32 KiB of JavaScript. The module must synchronously export `importCsv(input)` and return CSV as a string.
 
 Users grant the importer permission at installation. Forge gives the module the contents of the selected file and validates its output using the regular CSV importer. A Web Worker runs QuickJS with a 500 ms execution deadline, a 16 MiB VM heap, and a 256 KiB stack limit. Input and output each have a 1 MiB limit. The module has no network, DOM, or workspace API. A publisher revocation endpoint is required for external executable packages. [QuickJS runtime limits](https://github.com/justjake/quickjs-emscripten/blob/main/doc/quickjs-emscripten-core/classes/QuickJSRuntime.md)
+
+## Executable run exporters
+
+Install the curated **Training history exporter** to download per-epoch metrics as CSV. In **Ship**, choose a run, then select **Export with an extension**.
+
+A signed manifest can include one `exporter` with a display `name`, an output `suffix` of `.csv`, `.json`, `.md`, or `.txt`, the permission `register:exporter`, and a `module` that synchronously exports `exportReport(input)`. The input is the run’s reproducibility JSON. It includes settings, labels, preprocessing, and metrics. The function returns the content of a local text download. The same sandbox limits and revocation rules apply.

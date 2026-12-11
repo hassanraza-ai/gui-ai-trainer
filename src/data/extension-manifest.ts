@@ -16,14 +16,20 @@ const manifest = z.strictObject({
     permission: z.literal('register:importer'),
     module: z.string().min(1).max(32 * 1024),
   }).optional(),
+  exporter: z.strictObject({
+    name: z.string().trim().min(1).max(80),
+    suffix: z.enum(['.csv', '.json', '.md', '.txt']),
+    permission: z.literal('register:exporter'),
+    module: z.string().min(1).max(32 * 1024),
+  }).optional(),
 });
 export type Extension = ReturnType<typeof parseExtension>;
 
 export function parseExtension(payload: unknown, allowCode = false) {
   const parsed = manifest.safeParse(payload);
   if (!parsed.success) throw new Error(`Invalid extension manifest at ${parsed.error.issues[0]?.path.join('.') || 'root'}.`);
-  if (parsed.data.importer && !allowCode) throw new Error('Executable importers need a trusted signed release.');
-  if (!parsed.data.templates.length && !parsed.data.importer) throw new Error('This extension has no templates or importers.');
+  if ((parsed.data.importer || parsed.data.exporter) && !allowCode) throw new Error('Executable extensions need a trusted signed release.');
+  if (!parsed.data.templates.length && !parsed.data.importer && !parsed.data.exporter) throw new Error('This extension has no templates, importers, or exporters.');
   const templates = parsed.data.templates.map(recipe => {
     const { name, task, model, config, augment, graph, labels } = parseRecipe(recipe);
     return { version: 1 as const, name, task, model, config, augment, graph, labels };

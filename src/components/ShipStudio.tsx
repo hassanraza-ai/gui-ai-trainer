@@ -7,6 +7,7 @@ import { getRunCheckpoint } from '../ml/session';
 import type { ExportType } from '../ml/exports';
 import { EdgeConversion } from './EdgeConversion';
 
+const ExtensionExport = lazy(() => import('./ExtensionExport'));
 const GitHubDialog = lazy(() => import('./GitHubDialog').then(module => ({ default: module.GitHubDialog })));
 const HubDialog = lazy(() => import('./HubDialog').then(module => ({ default: module.HubDialog })));
 
@@ -21,6 +22,7 @@ const formats = [
 export default function ShipStudio({ project, update, log, train }: { project: Project; update: UpdateProject; log: Log; train: () => void }) {
   const [selected, setSelected] = useState('');
   const [edge, setEdge] = useState(false);
+  const [extension, setExtension] = useState(false);
   const [hub, setHub] = useState(false);
   const [github, setGitHub] = useState(false);
   const [busy, setBusy] = useState('');
@@ -67,7 +69,10 @@ export default function ShipStudio({ project, update, log, train }: { project: P
           <article key={type} className="export-card"><span className="tile-icon"><Icon size={18} /></span><h3>{title}</h3><p>{type === 'onnx' && run.preprocess?.kind === 'text' ? 'Classifier head with a 384-feature MiniLM embedding input.' : description}</p>
             <button className={`button ${type === 'onnx' ? 'primary' : ''}`} disabled={Boolean(busy)} onClick={() => { void save(type); }}><ArrowDownToLine size={16} /> Download {title}</button>
           </article>)}</div>
-        <button className="button top-gap" onClick={() => setEdge(true)}><Workflow size={16} /> Convert for mobile</button>
+        <div className="row-actions top-gap">
+          <button className="button" onClick={() => setEdge(true)}><Workflow size={16} /> Convert for mobile</button>
+          <button className="button" disabled={Boolean(busy)} onClick={() => setExtension(true)}>Export with an extension</button>
+        </div>
       </section> : <Empty icon={<Box size={25} />} title="Train a model to export weights" description="You can back up this project or share its settings at any time." action={<button className="button primary" onClick={train}>Open Training <ArrowRight size={16} /></button>} />}
       <section className="panel padding">
         <div className="section-title"><div><h2>Share this project</h2><p>Download a full backup or share the pipeline settings as a link.</p></div></div>
@@ -125,6 +130,17 @@ export default function ShipStudio({ project, update, log, train }: { project: P
     </Suspense>}
     {hub && run && <Suspense fallback={<p role="status">Opening Hugging Face publishing…</p>}>
       <HubDialog mode="publish" project={project} run={run} close={() => setHub(false)} />
+    </Suspense>}
+    {extension && run && <Suspense fallback={<p role="status">Opening extension export…</p>}>
+      <ExtensionExport close={() => setExtension(false)} confirm={id => {
+        setExtension(false);
+        void action('Running extension exporter…', async () => {
+          const { exportWithExtension } = await import('../data/extensions');
+          const report = await exportWithExtension(id, project, run);
+          download(report.output, `${name}-${safeFilename(report.name)}${report.suffix}`, 'text/plain;charset=utf-8');
+          log(`Exported ${report.name}.`, 'success');
+        });
+      }} />
     </Suspense>}
     {edge && run && <EdgeConversion run={run} projectName={project.name} close={() => setEdge(false)} />}
     {link && <Modal title="Share recipe" close={() => setLink('')}><div className="form-stack">

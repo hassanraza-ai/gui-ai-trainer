@@ -30,7 +30,7 @@ export function ExtensionCatalog({ close, create }: { close: () => void; create:
   function prepare(source: File | string) {
     void change(async () => {
       const manifest = await previewExtension(source);
-      if (manifest.importer) setReview({ source, manifest });
+      if (manifest.importer || manifest.exporter) setReview({ source, manifest });
       else await installExtension(source);
     });
   }
@@ -61,6 +61,7 @@ export function ExtensionCatalog({ close, create }: { close: () => void; create:
           <div className="row-actions">{item.templates.map(template => <button className="button small" key={template.name} disabled={working} onClick={() => {
             void change(async () => create(await projectFromInstalledExtension(item.id, template.name)));
           }}><Plus size={14} /> {template.name}</button>)}</div>
+          {item.exporter && <p className="muted">{item.exporter.name} is available under Export with an extension in Ship.</p>}
           {item.importer && <p className="muted">{item.importer.name} is available under Import with an extension in tabular projects.</p>}
           <button className="button small" disabled={working} onClick={() => { void change(() => uninstallExtension(item.id)); }}><Trash2 size={14} /> Uninstall {item.name}</button>
         </div>)}
@@ -68,11 +69,13 @@ export function ExtensionCatalog({ close, create }: { close: () => void; create:
       {review && <section className="panel padding form-stack" aria-label="Confirm extension permissions">
         <h3>Install {review.manifest.name}</h3>
         <p>{review.manifest.author} · {review.manifest.version}</p>
-        <p>This importer can read the file you choose and return rows for review. It runs without network or workspace access.</p>
+        {review.manifest.importer && <p>The importer can read the file you choose and return rows for review.</p>}
+        {review.manifest.exporter && <p>The exporter can read the selected run’s settings and metrics and produce a downloadable report.</p>}
+        <p>Extensions run without network or direct workspace access.</p>
         <div className="row-actions">
           <button className="button primary" disabled={working} onClick={() => {
             void change(async () => { await installExtension(review.source); setReview(undefined); });
-          }}>Allow importer and install</button>
+          }}>Allow and install</button>
           <button className="button" disabled={working} onClick={() => setReview(undefined)}>Cancel install</button>
         </div>
       </section>}
