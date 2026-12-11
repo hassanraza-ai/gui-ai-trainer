@@ -82,10 +82,13 @@ export function comparablePredictions(run: Run, baseline: Run, group = ''): Comp
   if (current.length !== previous.length || byId.size !== previous.length || new Set(current.map(item => item.sampleId)).size !== byId.size ||
     aligned.some((other, index) => {
       const actual = current[index].actual;
-      return !other || actual.length !== other.actual.length || actual.some((value, position) => {
+      return !other || actual.length !== other.actual.length
+        || JSON.stringify(current[index].truth) !== JSON.stringify(other.truth)
+        || JSON.stringify(current[index].actualMask) !== JSON.stringify(other.actualMask)
+        || actual.some((value, position) => {
         const expected = other.actual[position];
         return numeric ? Math.abs(value - expected) > 1e-9 * Math.max(1, Math.abs(value), Math.abs(expected)) : value !== expected;
       });
     })) return { reason: 'The saved predictions cover different examples or targets.' };
-  return { split: run.evaluatedOn, current, baseline: previous };
+  return { split: run.evaluatedOn, current, baseline: aligned.map(item => item!) };
 }

@@ -221,6 +221,14 @@ test('comparison pairs validation and held-out results from two checkpoints', as
   await expect(report.getByRole('columnheader', { name: 'Run 01 (baseline)' })).toBeVisible();
   await expect(report.getByRole('row', { name: /^Accuracy/ })).toContainText(/\d+\.\d pp/);
 
+  const recall = report.getByRole('table', { name: 'Per-class changes' });
+  const overlap = report.getByRole('table', { name: 'Paired error overlap' });
+  await expect(recall.getByRole('row')).toHaveCount(4);
+  await expect(overlap.getByRole('row', { name: /Fixed errors/ })).toBeVisible();
+  const count = Number((await report.getByText(/matched examples/).first().textContent())?.match(/(\d+) matched examples/)?.[1]);
+  const paired = await overlap.locator('tbody td').allTextContents();
+  expect(paired.map(Number).reduce((total, value) => total + value, 0)).toBe(count);
+
   const evaluate = page.getByRole('button', { name: 'Evaluate test split' });
   await evaluate.click();
   await expect(report).toContainText('Evaluate both checkpoints on the same split');

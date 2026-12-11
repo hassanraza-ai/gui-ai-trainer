@@ -32,7 +32,12 @@ function ComparisonTable({ run, baseline, comparison, threshold }: {
   const pose = isPose(run.task);
   const multi = run.task === 'image-multilabel';
   const places = numeric ? 3 : 1;
-  const score = (predictions: typeof comparison.current) => {
+  const classificationPair = !pose && !detection && !numeric && !segmentation && {
+    current: classification(comparison.current, run.labels.length, multi, threshold),
+    previous: classification(comparison.baseline, run.labels.length, multi, threshold),
+  };
+  const score = (predictions: typeof comparison.current, classified: ReturnType<typeof classification> | false) => {
+    if (classified) return [classified.accuracy, classified.precision, classified.recall, classified.macroF1].map(value => 100 * value);
     if (pose) {
       const { pck, error } = poseMetrics(predictions, run.labels.length);
       return [pck, error].map(value => value === null ? null : value * 100);
@@ -49,14 +54,13 @@ function ComparisonTable({ run, baseline, comparison, threshold }: {
       const result = regression(predictions);
       return [result.mae, result.rmse, result.r2];
     }
-    const result = classification(predictions, run.labels.length, multi, threshold);
-    return [result.accuracy * 100, result.precision * 100, result.recall * 100, result.macroF1 * 100];
+    return [];
   };
-  const current = score(comparison.current);
-  const previous = score(comparison.baseline);
+  const current = score(comparison.current, classificationPair && classificationPair.current);
+  const previous = score(comparison.baseline, classificationPair && classificationPair.previous);
   const rows = pose ? ['PCK@0.10', 'Mean landmark error'] : segmentation ? ['Mean foreground IoU', 'Mean foreground Dice', 'Pixel accuracy'] : detection ? ['mAP@0.50', 'mAP@0.50–0.95', 'Precision', 'Recall'] : numeric ? ['MAE', 'RMSE', 'R²'] : [multi ? 'Exact-match accuracy' : 'Accuracy', 'Macro precision', 'Macro recall', 'Macro F1'];
 
-  return <div className="table-wrap"><table aria-label="Metrics for matched examples"><thead><tr>
+  return <><div className="table-wrap"><table aria-label="Metrics for matched examples"><thead><tr>
     <th scope="col">Metric</th><th scope="col">{baseline.name} <small>(baseline)</small></th>
     <th scope="col">{run.name}</th><th scope="col">Change</th>
   </tr></thead><tbody>{rows.map((label, index) => {
@@ -67,5 +71,44 @@ function ComparisonTable({ run, baseline, comparison, threshold }: {
     return <tr key={label}><th scope="row">{label}</th><td>{value(before)}</td><td>{value(after)}</td>
       <td>{format(delta, places, true)}{!numeric && delta !== null ? ' pp' : ''}</td></tr>;
   })}<tr><th scope="row">Checkpoint epoch</th><td>{baseline.bestEpoch ?? baseline.checkpoint}</td><td>{run.bestEpoch ?? run.checkpoint}</td><td>—</td></tr>
-  </tbody></table></div>;
+  </tbody></table></div>
+    {classificationPair && <ClassificationChanges run={run} {...classificationPair} />}
+  </>;
+}
+
+function ClassificationChanges({ run, previous, current }: {
+  run: Run;
+  previous: ReturnType<typeof classification>;
+  current: ReturnType<typeof classification>;
+}) {
+  let correct = 0;
+  let fixed = 0;
+  let newErrors = 0;
+  let repeated = 0;
+  for (const [index, { matched }] of current.examples.entries()) {
+    const before = previous.examples[index].matched;
+    if (before && matched) correct++;
+    else if (before) newErrors++;
+    else if (matched) fixed++;
+    else repeated++;
+  }
+  const overlap = [['Correct in both', correct], ['New errors', newErrors], ['Fixed errors', fixed], ['Errors in both', repeated]] as const;
+  const delta = (value: number) => `${format(100 * value, 1, true)} pp`;
+  return <>
+    <div className="table-wrap"><table aria-label="Per-class changes"><thead><tr>
+      <th scope="col">Class</th><th scope="col">Examples</th><th scope="col">Δ Precision</th><th scope="col">Δ Recall</th><th scope="col">Δ F1</th>
+    </tr></thead><tbody>
+      {current.perClass.map((item, index) => {
+        const before = previous.perClass[index];
+        return <tr key={run.labels[index].id}><th scope="row">{run.labels[index].name}</th><td>{item.support}</td>
+          <td>{delta(item.precision - before.precision)}</td><td>{item.support ? delta(item.recall - before.recall) : '—'}</td>
+          <td>{delta(item.f1 - before.f1)}</td></tr>;
+      })}
+    </tbody></table></div>
+    <div className="table-wrap"><table aria-label="Paired error overlap"><thead><tr>
+      <th scope="col">Outcome</th><th scope="col">Matched examples</th>
+    </tr></thead><tbody>
+      {overlap.map(([label, count]) => <tr key={label}><th scope="row">{label}</th><td>{count}</td></tr>)}
+    </tbody></table></div>
+  </>;
 }
