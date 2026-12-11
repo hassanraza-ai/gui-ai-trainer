@@ -7,7 +7,7 @@ import { download, safeFilename } from '../data/download';
 import { errorMessage, isAudio, isDetection, isImage, isRegression, isSegmentation, isPose, type Prediction, type Project, type Run } from '../domain';
 import { classification, regression } from '../ml/metrics';
 import { askWorker, getRunCheckpoint, newModelWorker } from '../ml/session';
-import type { WorkerResponse } from '../ml/protocol';
+import type { FeatureImportance, WorkerResponse } from '../ml/protocol';
 import { AudioClip } from './AudioClip';
 import { AssetImage } from './media';
 import { MetricsChart } from './MetricsChart';
@@ -65,6 +65,7 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
   const [order, setOrder] = useState('confident');
   const [labelSort, setLabelSort] = useState<'name' | 'recall' | 'support'>('name');
   const [busy, setBusy] = useState('');
+  const [importance, setImportance] = useState<{ key: string; report: FeatureImportance }>();
   const worker = useRef<Worker | null>(null);
   const run = runs.find(item => item.id === selected) ?? runs[0];
   const supervised = useMemo(() => run?.predictions ?? [], [run?.predictions]);
@@ -88,7 +89,35 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
   const comparison = candidates.find(item => item.id === compare);
   const best = run?.bestEpoch ?? run?.checkpoint;
 
+  const importanceKey = run && `${run.id}/${best}/${run.datasetHash}`;
+  const explanation = importanceKey && importance?.key === importanceKey ? importance.report : undefined;
+
   useEffect(() => () => { worker.current?.terminate(); }, []);
+
+  async function explainTable() {
+    if (busy || !run || !importanceKey) return;
+    setImportance(undefined);
+    setBusy('Loading checkpoint…');
+    let instance: Worker | undefined;
+    try {
+      if (await datasetHash(project) !== run.datasetHash) throw new Error('The dataset changed. Restore its validation rows or train a new checkpoint.');
+      const checkpoint = await getRunCheckpoint(run);
+      instance = newModelWorker();
+      worker.current = instance;
+      const report = await new Promise<FeatureImportance>((resolve, reject) => {
+        instance!.onmessage = (event: MessageEvent<WorkerResponse>) => {
+          const data = event.data;
+          if (data.type === 'importance') resolve(data.report);
+          if (data.type === 'progress') setBusy(data.message);
+          if (data.type === 'error') reject(new Error(data.message));
+        };
+        instance!.onerror = event => reject(new Error(event.message || 'Feature importance worker stopped.'));
+        askWorker(instance!, { type: 'importance', project, run, checkpoint });
+      });
+      setImportance({ key: importanceKey, report });
+    } catch (error) { log(errorMessage(error), 'error'); }
+    finally { instance?.terminate(); worker.current = null; setBusy(''); }
+  }
 
   async function evaluateTest() {
     if (busy || !run) return;
@@ -144,6 +173,19 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
         </div>}
       </section>
       {comparison && <RunComparison run={run} baseline={comparison} group={group} threshold={threshold} />}
+      {run.preprocess?.kind === 'table' && <section className="panel padding form-stack" aria-label="Feature importance">
+        <div className="section-title"><div><h2>Feature importance</h2><p>Measure how each shuffled column affects this checkpoint on validation rows.</p></div></div>
+        <button className="button small" disabled={!!busy || !project.samples.some(sample => sample.split === 'val' && !sample.excluded)}
+          onClick={() => { void explainTable(); }}>Measure feature importance</button>
+        {explanation && <>
+          <p className="muted">{explanation.samples} validation rows · Baseline {isReg ? `MAE ${fixed(explanation.baseline)}` : `accuracy ${percent(explanation.baseline)}`}</p>
+          <div className="table-wrap"><table aria-label="Permutation importance">
+            <thead><tr><th scope="col">Column</th><th scope="col">{isReg ? 'MAE increase' : 'Accuracy decrease'}</th></tr></thead>
+            <tbody>{explanation.features.map(item => <tr key={item.name}><th scope="row">{item.name}</th>
+              <td>{isReg ? fixed(item.change) : `${(item.change * 100).toFixed(1)} pp`}</td></tr>)}</tbody>
+          </table></div>
+        </>}
+      </section>}
       {landmarks && <section className="panel padding">
         <div className="section-title"><div><h2>Pose results</h2><p>PCK counts predictions within 10% of the resized image diagonal. White rings mark the annotations.</p></div></div>
         <div className="table-wrap"><table aria-label="Per-landmark pose metrics"><thead><tr><th>Landmark</th><th>Annotations</th><th>PCK@0.10</th></tr></thead>

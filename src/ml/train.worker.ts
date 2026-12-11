@@ -333,6 +333,12 @@ scope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
       stopped = true;
       releasePause();
       break;
+    case 'importance':
+      void import('./importance').then(({ featureImportance }) => featureImportance(
+        request.project, request.run, request.checkpoint, message => send({ type: 'progress', message }),
+      )).then(report => send({ type: 'importance', report }))
+        .catch(error => send({ type: 'error', message: errorMessage(error) }));
+      break;
     case 'score':
       void score(request).catch(error => send({ type: 'error', message: errorMessage(error) }));
       break;

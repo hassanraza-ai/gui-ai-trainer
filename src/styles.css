@@ -347,3 +347,12 @@ select.compact-select { width: auto; max-width: 100%; }
   .modal-title { position: sticky; top: -14px; z-index: 1; margin: -14px -14px 14px; padding: 7px 14px; background: var(--bar); }
   .modal .button, .studio-grid .row-actions > .button { min-height: 44px; }
 }
+
+.lesson-list > .button { justify-self: stretch; justify-content: space-between; text-align: left; }
+.lesson-steps { margin: 0; padding-inline-start: 1.4em; }
+.lesson-steps li + li { margin-top: 5px; }
+.lesson-quiz { display: grid; gap: 6px; margin: 0; border: 1px solid var(--line); }
+.lesson-quiz legend { padding-inline: 5px; font-weight: 600; }
+.lesson-quiz label { display: flex; align-items: center; gap: 7px; min-height: 27px; }
+.lesson-matrices { display: flex; flex-wrap: wrap; gap: 14px; }
+.lesson-matrices td { text-align: center; min-width: 2em; }

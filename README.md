@@ -14,7 +14,7 @@ Forge is a local-first studio for building, training, evaluating, and exporting 
 
 Forge supports single-label and multi-label image classification, tabular classification, and tabular regression. Select **New project** to start from your own images or CSV. With a folder import, the immediate parent folder names the label. Split locks preserve membership when you apply a new split. The Play view accepts camera frames and images or individual tabular values.
 
-In a tabular project, open **Data → Tabular preprocessing** to standardize a numeric column or encode a categorical column with one-hot inputs or an ordinal code. **Preview encoding** shows the settings fitted from the training rows and the resulting input count. Checkpoints carry their fitted settings for Play, Compute Bridge, and exported demos.
+In a tabular project, open **Data → Tabular preprocessing** to standardize a numeric column or encode a categorical column with one-hot inputs or an ordinal code. **Preview encoding** shows the settings fitted from the training rows and the resulting input count. Checkpoints carry their fitted settings for Play, Compute Bridge, and exported demos. In Evaluate, measure permutation importance to see how shuffling each input column changes validation accuracy or MAE.
 
 ## Reinforcement learning
 
@@ -131,6 +131,8 @@ The optional hosted build supports team recipes, SSO via an OIDC proxy, owner/ed
 The optional hosted marketplace publishes reviewed template packs. It uses Stripe Checkout and Connect for payments and creator transfers. See the [marketplace deployment guide](docs/marketplace.md).
 
 ## Classroom assignments
+
+Open **Guided lessons** from the workspace or command palette for interactive exercises on classification, overfitting, data leakage, and convolutions. Each lesson links to a sample project for practice.
 
 Open **Classroom** from the workspace. Choose a sample dataset and seed, then share the assignment link. Students open the link to create their own local project, train it, and download a classroom result from Ship. Teachers can load multiple result ZIPs in Classroom and compare validation loss. The result includes run settings and measurements.
 

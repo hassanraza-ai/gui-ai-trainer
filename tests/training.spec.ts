@@ -234,6 +234,11 @@ test('comparison pairs validation and held-out results from two checkpoints', as
   const paired = await overlap.locator('tbody td').allTextContents();
   expect(paired.map(Number).reduce((total, value) => total + value, 0)).toBe(count);
 
+  await page.getByRole('button', { name: 'Measure feature importance' }).click();
+  const importance = page.getByRole('table', { name: 'Permutation importance' });
+  await expect(importance.getByRole('row', { name: /^petal_width/ })).toContainText(/-?\d+\.\d pp/);
+  await expect(importance.getByRole('row')).toHaveCount(4);
+
   const evaluate = page.getByRole('button', { name: 'Evaluate test split' });
   await evaluate.click();
   await expect(report).toContainText('Evaluate both checkpoints on the same split');

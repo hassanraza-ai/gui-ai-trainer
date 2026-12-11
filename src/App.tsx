@@ -23,6 +23,7 @@ const HubDialog = lazy(() => import('./components/HubDialog').then(module => ({ 
 const ReinforcementLab = lazy(() => import('./components/ReinforcementLab').then(module => ({ default: module.ReinforcementLab })));
 const LoraLab = lazy(() => import('./components/LoraLab').then(module => ({ default: module.LoraLab })));
 const TeamWorkspaces = lazy(() => import('./components/TeamWorkspaces'));
+const Lessons = lazy(() => import('./components/Lessons'));
 const Classroom = lazy(() => import('./components/Classroom'));
 const Marketplace = lazy(() => import('./components/Marketplace'));
 const marketplaceEnabled = import.meta.env.VITE_FORGE_MARKETPLACE === '1';
@@ -120,7 +121,7 @@ export function App() {
     const saved = localStorage.getItem('forge-theme');
     return saved === 'light' || saved === 'contrast' ? saved : 'dark';
   });
-  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | 'team' | 'marketplace' | 'classroom' | keyof typeof helpPages | null>(null);
+  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | 'team' | 'marketplace' | 'classroom' | 'lessons' | keyof typeof helpPages | null>(null);
   const [query, setQuery] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -247,6 +248,7 @@ export function App() {
     { name: 'Import a GitHub experiment', icon: FileUp, action: () => setDialog('github-import') },
     ...(marketplaceEnabled ? [{ name: 'Template marketplace', icon: Box, action: () => setDialog('marketplace') }] : []),
     ...(teamsEnabled ? [{ name: 'Team workspaces', icon: FolderOpen, action: () => setDialog('team') }] : []),
+    { name: 'Guided lessons', icon: CircleHelp, action: () => setDialog('lessons') },
     { name: 'Classroom', icon: Layers3, action: () => setDialog('classroom') },
     { name: 'LoRA fine-tuning', icon: Text, action: () => setDialog('lora') },
     { name: 'Grid-world lab', icon: Grid2X2, action: () => setDialog('reinforcement') },
@@ -365,6 +367,7 @@ export function App() {
         {teamsEnabled && <button className="text-button" onClick={() => setDialog('team')}>Team workspaces</button>}
         <button className="text-button" onClick={() => setDialog('classroom')}>Classroom</button>
         <button className="text-button" onClick={() => setDialog('lora')}>LoRA fine-tuning</button>
+        <button className="text-button" onClick={() => setDialog('lessons')}>Guided lessons</button>
         <button className="text-button" onClick={() => setDialog('guide')}>Guide</button>
         <button className="text-button" onClick={() => setDialog('privacy')}>Privacy</button>
         <button className="text-button" onClick={() => setDialog('terms')}>Terms</button>
@@ -426,6 +429,9 @@ export function App() {
       <p className="muted">{helpPages[dialog].description}</p>
       <div className="flow-stack top-gap">{helpPages[dialog].sections.map(([heading, body]) => <section className="help-section" key={heading}><h3>{heading}</h3><p>{body}</p></section>)}</div>
     </Modal>}
+    {dialog === 'lessons' && <Suspense fallback={<p role="status">Opening guided lessons…</p>}>
+      <Lessons close={close} open={template => { close(); void openTemplate(template); }} />
+    </Suspense>}
     {dialog === 'classroom' && <Suspense fallback={<p role="status">Opening Classroom…</p>}>
       <Classroom close={close} />
     </Suspense>}
