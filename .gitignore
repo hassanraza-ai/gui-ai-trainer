@@ -7,5 +7,6 @@ test-results/
 *.forja
 .DS_Store
 /public/backbones/minilm-v1*
+/public/backbones/tinystories-v1*
 
 forge-team.sqlite*

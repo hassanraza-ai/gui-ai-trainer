@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import tinyStories from '../src/lora-browser/model-manifest.json' with { type: 'json' };
 import manifest from '../src/text/minilm-manifest.json' with { type: 'json' };
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-for (const file of [manifest.model, manifest.tokenizer]) {
+for (const file of [manifest.model, manifest.tokenizer, tinyStories.model, tinyStories.tokenizer]) {
   const destination = new URL(`../public/backbones/${file.name}`, import.meta.url);
   const present = await readFile(destination).catch(error => {
     if (error.code !== 'ENOENT') throw error;

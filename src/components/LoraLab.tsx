@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { ArrowDownToLine } from 'lucide-react';
 import { Modal } from '../App';
 import { ggufNotebook, loraJob, loraNotebook, readLoraDataset, readLoraReport, splitLoraDataset, type LoraMetrics, type LoraRow, type LoraSettings } from '../bridge/lora';
@@ -7,9 +7,12 @@ import { errorMessage } from '../domain';
 import { MetricsChart } from './MetricsChart';
 import { NumberField } from './ModelBuilder';
 
+const BrowserLora = lazy(() => import('./BrowserLora'));
+
 const initial: LoraSettings = { steps: 100, rank: 8, maxTokens: 384, seed: 42, learningRate: 0.0002 };
 
 export function LoraLab({ close }: { close: () => void }) {
+  const [local, setLocal] = useState(false);
   const [config, setConfig] = useState(initial);
   const [rows, setRows] = useState<LoraRow[]>([]);
   const [report, setReport] = useState<LoraMetrics>();
@@ -30,7 +33,12 @@ export function LoraLab({ close }: { close: () => void }) {
   }
 
   return <Modal title="LoRA fine-tuning" close={close}>
-    <div className="form-stack">
+    <div className="row-actions" role="group" aria-label="Training runtime">
+      <button className="button" aria-pressed={!local} onClick={() => setLocal(false)}>Compute Bridge</button>
+      <button className="button" aria-pressed={local} disabled={busy} onClick={() => setLocal(true)}>Browser WebGPU</button>
+    </div>
+    <div className="top-gap">
+    {local ? <Suspense fallback={<p role="status">Opening WebGPU training…</p>}><BrowserLora /></Suspense> : <div className="form-stack">
       <p>Train a SmolLM2 135M adapter from prompt and completion examples using Compute Bridge.</p>
       <label>Training dataset (JSONL)<input type="file" accept=".jsonl,application/x-ndjson" disabled={busy} onChange={event => {
         const file = event.currentTarget.files?.[0];
@@ -74,6 +82,7 @@ export function LoraLab({ close }: { close: () => void }) {
         </dl>
         <MetricsChart series={[{ label: 'Training loss', color: '--accent', values: report.losses }]} label="Response loss by step" />
       </section>}
+    </div>}
     </div>
   </Modal>;
 }

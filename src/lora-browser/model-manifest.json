@@ -1,0 +1,14 @@
+{
+  "model": {
+    "name": "tinystories-v1.onnx",
+    "url": "https://huggingface.co/onnx-community/TinyStories-1M-ONNX/resolve/b873615e9ceb8f2cdb6c14a90641c99052fa4a7f/onnx/model_quantized.onnx",
+    "sha256": "3e374d5d8a24e5d5631e2bd63373f0dd7d9779da1acb766e1ff2894a39fd4012",
+    "bytes": 12444818
+  },
+  "tokenizer": {
+    "name": "tinystories-v1-tokenizer.json",
+    "url": "https://huggingface.co/onnx-community/TinyStories-1M-ONNX/resolve/b873615e9ceb8f2cdb6c14a90641c99052fa4a7f/tokenizer.json",
+    "sha256": "1fe93b6152957cf9cfd6d89002467f789ce8b3f3e000b3a2edf27c808ddd0b9e",
+    "bytes": 3557680
+  }
+}
