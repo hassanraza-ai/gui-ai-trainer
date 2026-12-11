@@ -1,0 +1,27 @@
+name: Fetch verified MiniLM artifacts
+on:
+  push:
+    branches: [minilm-assets]
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download pinned Apache 2.0 artifacts
+        env:
+          SOURCE: https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/751bff37182d3f1213fa05d7196b954e230abad9
+        run: |
+          curl --fail --location --retry 3 --max-time 180 "$SOURCE/onnx/model_quantized.onnx" --output minilm-v1.onnx
+          curl --fail --location --retry 3 --max-time 60 "$SOURCE/tokenizer.json" --output minilm-v1-tokenizer.json
+          sha256sum --check <<'SUMS'
+          afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1  minilm-v1.onnx
+          da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0  minilm-v1-tokenizer.json
+          SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: forge-minilm
+          if-no-files-found: error
+          path: minilm-v1*
