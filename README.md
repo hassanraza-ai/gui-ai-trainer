@@ -72,6 +72,8 @@ Open **Train → Compute Bridge** to download a Colab notebook and a training pa
 
 For Kaggle, choose **Kaggle** as the notebook runtime and download the notebook and its training ZIP. Upload the ZIP as a private Kaggle dataset and attach it with **Add Input**. Import the notebook, run its cells, and download `forge-run.forge-result` from the notebook output. [Kaggle datasets](https://www.kaggle.com/docs/datasets) · [Kaggle notebooks](https://www.kaggle.com/docs/notebooks)
 
+For managed GPU or CPU training, choose **Hugging Face Jobs** and enter a personal Hugging Face token with dataset write and Jobs permissions. Forge shows the provider's hardware price and asks before it uploads or launches a paid job. The job runs from an isolated private dataset and writes the result there. Forge saves the job link locally for status and result retrieval. You can view logs in Hugging Face and delete the job dataset there when you no longer need it. [Hugging Face Jobs](https://huggingface.co/docs/hub/jobs-configuration)
+
 Download the resulting `.forge-result` file and import it through **Train → Compute Bridge** in the original project. The run appears alongside local runs and works in Evaluate, Play, and Ship. Keep the original dataset and split assignments until the result has been imported.
 
 ### Language model LoRA
