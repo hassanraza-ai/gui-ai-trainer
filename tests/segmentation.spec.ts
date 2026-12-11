@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
+import { unzipSync } from 'fflate';
 import { expect, test } from '@playwright/test';
 
-test('trains and exports a segmentation model from polygon annotations', async ({ page }, testInfo) => {
+test('trains and exports a segmentation model from polygon annotations', async ({ page, context }, testInfo) => {
   test.setTimeout(150_000);
   await page.goto('./');
   await page.getByRole('button', { name: 'New project', exact: true }).first().click();
@@ -75,4 +76,28 @@ test('trains and exports a segmentation model from polygon annotations', async (
     const result = await session.run({ input: new ort.Tensor('float32', new Float32Array(224 * 224 * 3), [1, 224, 224, 3]) });
     expect(result.prediction.dims).toEqual([1, 28 * 28 * 2]);
   } finally { await session.release(); }
+
+  const pendingDemo = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download static playground' }).click();
+  const downloadedDemo = await pendingDemo;
+  const files = unzipSync(await readFile(await downloadedDemo.path()));
+  const origin = new URL(page.url()).origin;
+  const demo = await context.newPage();
+  await demo.route(origin + '/segmentation-demo/**', async route => {
+    const name = new URL(route.request().url()).pathname.split('/').pop() ?? '';
+    const contents = files[name];
+    const types: Record<string, string> = {
+      html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', json: 'application/json', css: 'text/css', wasm: 'application/wasm',
+    };
+    if (!contents) { await route.fulfill({ status: 404 }); return; }
+    await route.fulfill({ body: Buffer.from(contents), contentType: types[name.split('.').pop() ?? ''] ?? 'application/octet-stream' });
+  });
+  await demo.goto(origin + '/segmentation-demo/index.html');
+  const predict = demo.getByRole('button', { name: 'Predict' });
+  await expect(predict).toBeEnabled({ timeout: 25_000 });
+  await demo.getByLabel('Input image').setInputFiles({ name: 'unseen.png', mimeType: 'image/png', buffer: Buffer.from(fixtures[5], 'base64') });
+  await predict.click();
+  await expect(demo.locator('output')).toContainText(/Background \d+\.\d%/);
+  await expect(demo.getByAltText('Model input')).toBeVisible();
+
 });

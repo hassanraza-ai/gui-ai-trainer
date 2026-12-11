@@ -1,14 +1,12 @@
 import type { BoxAnnotation, Label } from '../domain';
-import { boundedBox } from './boxes';
-import { suppressBoxes, type DetectedBox, type DetectionTarget } from './metrics';
+import type { DetectionTarget } from './metrics';
+import { detectionFields, detectorAnchors, detectorGrid } from './decode.mjs';
+export { decodeDetections, detectionFields, detectorAnchors, detectorGrid } from './decode.mjs';
 
 export const detectorImageSize = 224;
-export const detectorGrid = 7;
 export const detectorFeatures = 576;
-export const detectorAnchors = 3;
 export const detectionShape = [detectorGrid, detectorGrid, detectorFeatures];
 
-export const detectionFields = (classes: number) => 5 + classes;
 export const detectionChannels = (classes: number) => detectorAnchors * detectionFields(classes);
 export const detectionOutputSize = (classes: number) => detectorGrid ** 2 * detectionChannels(classes);
 
@@ -42,27 +40,4 @@ export function encodeDetections(boxes: DetectionTarget[], classes: number) {
     values[offset + 5 + box.label] = 1;
   }
   return values;
-}
-
-const sigmoid = (value: number) => 1 / (1 + Math.exp(-value));
-
-export function decodeDetections(data: ArrayLike<number>, classes: number, minScore = 0.005, nms = 0.5) {
-  const fields = detectionFields(classes);
-  const boxes: DetectedBox[] = [];
-  for (let offset = 0; offset + fields <= data.length; offset += fields) {
-    const objectness = sigmoid(data[offset]);
-    if (objectness < minScore) continue;
-    const cell = Math.floor(offset / fields / detectorAnchors);
-    const centerX = (sigmoid(data[offset + 1]) + cell % detectorGrid) / detectorGrid;
-    const centerY = (sigmoid(data[offset + 2]) + Math.floor(cell / detectorGrid)) / detectorGrid;
-    const width = sigmoid(data[offset + 3]) ** 2;
-    const height = sigmoid(data[offset + 4]) ** 2;
-    const bounds = boundedBox({ x: centerX - width / 2, y: centerY - height / 2 }, { x: centerX + width / 2, y: centerY + height / 2 });
-    if (bounds.width < 0.003 || bounds.height < 0.003) continue;
-    let best = 0;
-    for (let index = 1; index < classes; index++) if (data[offset + 5 + index] > data[offset + 5 + best]) best = index;
-    const score = objectness * sigmoid(data[offset + 5 + best]);
-    if (Number.isFinite(score) && score >= minScore) boxes.push({ ...bounds, label: best, score });
-  }
-  return suppressBoxes(boxes, nms, 70);
 }

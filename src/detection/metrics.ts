@@ -1,26 +1,10 @@
 import type { Bounds } from './boxes';
+import { overlap } from './decode.mjs';
+export { overlap, suppressBoxes } from './decode.mjs';
 
 export type DetectedBox = Bounds & { label: number; score: number };
 export type DetectionTarget = Bounds & { label: number };
 export type DetectionExample = { predicted: DetectedBox[]; expected: DetectionTarget[] };
-
-export function overlap(a: Bounds, b: Bounds) {
-  const width = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
-  const height = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
-  const intersection = width * height;
-  const union = a.width * a.height + b.width * b.height - intersection;
-  return union > 0 ? intersection / union : 0;
-}
-
-export function suppressBoxes(boxes: DetectedBox[], threshold: number, limit = 100) {
-  const retained: DetectedBox[] = [];
-  for (const box of boxes.toSorted((a, b) => b.score - a.score)) {
-    if (retained.some(item => item.label === box.label && overlap(item, box) > threshold)) continue;
-    retained.push(box);
-    if (retained.length === limit) break;
-  }
-  return retained;
-}
 
 function matchClass(examples: DetectionExample[], label: number, thresholds: number[], confidence: number) {
   const groundTruth = examples.map(example => example.expected.filter(box => box.label === label));

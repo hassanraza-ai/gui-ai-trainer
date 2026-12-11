@@ -78,13 +78,14 @@ export default function ShipStudio({ project, update, log, train }: { project: P
             setLink(recipeLink(project)); setCopied(false);
           }); }}><Link2 size={16} /> Share recipe</button>
         </div>
-        {run && run.preprocess?.kind !== 'detection' && run.preprocess?.kind !== 'segmentation' && run.preprocess?.kind !== 'pose' && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => {
+        {run && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => {
           void action('Preparing static demo…', async () => {
             const [{ staticDemo }, exports, checkpoint] = await Promise.all([import('../ml/demo'), import('../ml/exports'), getRunCheckpoint(run)]);
             const files = exports.tfFiles(run, checkpoint);
-            const onnx = run.model.backbone ? await exports.completeOnnx(run, checkpoint) : undefined;
+            const spatial = ['detection', 'segmentation', 'pose'].includes(run.preprocess?.kind ?? '');
+            const onnx = run.model.backbone || spatial ? await exports.completeOnnx(run, checkpoint) : undefined;
             const textFiles = run.preprocess?.kind === 'text' ? await exports.textBrowserFiles() : {};
-            download(await staticDemo(project, { ...files, ...exports.backboneNotices(run), ...textFiles }, onnx), `${name}-playground.zip`, 'application/zip');
+            download(await staticDemo({ ...project, labels: run.labels }, { ...files, ...exports.backboneNotices(run), ...textFiles }, onnx), `${name}-playground.zip`, 'application/zip');
             log('Static playground exported.', 'success');
           });
         }}><Package size={16} /> Download static playground</button>}

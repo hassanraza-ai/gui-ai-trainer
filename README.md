@@ -44,7 +44,7 @@ ONNX combines the frozen encoder and trained head. The TensorFlow.js and PyTorch
 
 Create a **Semantic segmentation** project, add foreground classes, and open each image in Data. Click around an object and choose **Close polygon**. Review empty scenes with **Mark as background**. Forge uses those masks to train a decoder on two frozen MobileNetV3 feature scales connected by an upsampling and skip connection.
 
-Evaluate reports foreground IoU and Dice, pixel accuracy, and per-class scores on the selected split. Use Play to view predictions or Ship to export the checkpoint. Masks have a 28 × 28 grid, so narrow or distant objects may need tighter input images. ONNX combines the frozen encoder and decoder and returns grid logits with background first.
+Evaluate reports foreground IoU and Dice, pixel accuracy, and per-class scores on the selected split. Use Play to view predictions or Ship to export the checkpoint. The static playground exports an offline-capable image preview with the checkpoint. Masks have a 28 × 28 grid, so narrow or distant objects may need tighter input images. ONNX combines the frozen encoder and decoder and returns grid logits with background first.
 
 ## Pose estimation
 
@@ -61,6 +61,8 @@ Forge keeps the first second of each clip, mixes it to mono at 16 kHz, and pads 
 ## Text classification
 
 Open **Topic classifier** to try the sample data, or create a **Text classification** project and paste examples or import TXT, CSV, TSV, or JSONL. CSV, TSV, and JSONL need `text` and `label` fields. Forge runs the frozen, English-language MiniLM encoder in a worker and trains an editable head on its 384-value embeddings. It uses the first 126 WordPieces of each input. The pretrained files are cached after first use. [MiniLM model card](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
+
+Text and tabular projects can also import a slice from the Hugging Face Dataset Viewer. In Data, open **Hugging Face dataset**, select the subset and split, and preview up to 100 rows. Forge imports scalar fields and assigns local splits. [Dataset Viewer API](https://huggingface.co/docs/dataset-viewer/en/rows)
 
 Play and the static playground accept raw text. The TensorFlow.js and PyTorch bundles include the encoder and tokenizer. A standalone ONNX download exports the head and expects a 384-value normalized MiniLM embedding.
 
