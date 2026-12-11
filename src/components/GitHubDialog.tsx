@@ -11,6 +11,7 @@ export function GitHubDialog(props: Props) {
   const [branch, setBranch] = useState('');
   const [base, setBase] = useState('');
   const [secret, setSecret] = useState('');
+  const [backup, setBackup] = useState(false);
   const [draft, setDraft] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -31,10 +32,10 @@ export function GitHubDialog(props: Props) {
     try {
       const github = await import('../data/github');
       if ('project' in props) {
-        const published = await github.pushExperiment(repo, token, branch, base, props.project, draft, controller.signal);
+        const published = await github.pushExperiment(repo, token, branch, base, props.project, draft, controller.signal, backup);
         if (!controller.signal.aborted) setResult({ ...published, draftError: published.draftError && redact(published.draftError) });
       } else {
-        const project = await github.pullExperiment(repo, token, branch, controller.signal);
+        const project = await github.pullExperiment(repo, token, branch, controller.signal, backup);
         if (!controller.signal.aborted) await props.onImport(project);
       }
     } catch (cause) {
@@ -51,6 +52,8 @@ export function GitHubDialog(props: Props) {
         <input type="password" autoComplete="off" required={push} value={secret} disabled={busy} onChange={event => setSecret(event.target.value)} />
       </label>
       <p>{push ? 'GitHub receives the project settings and run measurements in forge/project.json on a new branch.' : 'Copy saved project settings from forge/project.json into a new local project.'}</p>
+      <label className="checkline"><input type="checkbox" checked={backup} disabled={busy} onChange={event => setBackup(event.target.checked)} /> {push ? 'Include a full project backup' : 'Restore dataset and checkpoints'}</label>
+      {push && backup && <small>GitHub receives a backup of up to 32 MB with your examples, test cases, and checkpoints. Anyone who can read the branch can download it.</small>}
       {push && <label className="checkline"><input type="checkbox" checked={draft} disabled={busy} onChange={event => setDraft(event.target.checked)} /> Open a draft pull request</label>}
       <button className="button primary" disabled={busy}>{push ? 'Publish experiment' : 'Import experiment'}</button>
       {busy && <p className="muted" role="status">{push ? 'Publishing the experiment…' : 'Downloading the experiment…'}</p>}

@@ -1,5 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { APP_VERSION, createProject, uid, type Project, type Run } from '../domain';
+import { APP_VERSION, createProject, formatBytes, uid, type Project, type Run } from '../domain';
 import { db, digest, getAsset, putAsset, type Checkpoint } from './db';
 import { readClip } from '../audio/clips';
 import { encodedImage } from './dataset';
@@ -16,31 +16,39 @@ function projectAssets(project: Project) {
   ]);
 }
 
-export async function exportBundle(project: Project, progress?: (message: string) => void) {
+export async function exportBundle(project: Project, progress?: (message: string) => void, limit = maximum) {
   const entries: Record<string, Uint8Array> = Object.create(null);
   const { tests, ...metadata } = project;
   entries['project.json'] = json({ ...metadata, tests: tests.map(({ row: _row, ...test }) => test) });
   entries['assets/test-rows.json'] = json(Object.fromEntries(tests.flatMap(test => test.row ? [[test.id, test.row]] : [])));
   entries['README.md'] = strToU8('# Forge project backup\n\nOpen this file with Import project in Forge. This backup includes example data and available checkpoints.\n');
-  let bytes = 0;
+  let bytes = Object.values(entries).reduce((size, entry) => size + entry.byteLength, 0);
+  const checkBudget = () => {
+    if (bytes > limit) throw new Error(`The project exceeds the ${formatBytes(limit)} backup limit. Export the recipe or back up a smaller project.`);
+  };
+  checkBudget();
   let index = 0;
   const assets = projectAssets(project);
   for (const hash of assets.keys()) {
     progress?.(`Packing example ${++index} of ${assets.size}`);
     const blob = await getAsset(hash);
     bytes += blob.size;
-    if (bytes > maximum) throw new Error('This project exceeds the 220 MB backup budget. Back up a smaller project or export the recipe.');
+    checkBudget();
     entries[`assets/${hash}`] = new Uint8Array(await blob.arrayBuffer());
   }
   for (const run of project.runs) {
     for (const { weights, ...meta } of await db.checkpoints.where('runId').equals(run.id).toArray()) {
-      bytes += weights.byteLength;
-      if (bytes > maximum) throw new Error('This project and its checkpoints exceed the 220 MB backup budget.');
+      const metadata = json(meta);
+      bytes += weights.byteLength + metadata.byteLength;
+      checkBudget();
       const path = `runs/${run.id}/${meta.epoch}`;
-      entries[`${path}/checkpoint.json`] = json(meta);
+      entries[`${path}/checkpoint.json`] = metadata;
       entries[`${path}/weights.bin`] = new Uint8Array(weights);
     }
-    entries[`runs/${run.id}/metrics.json`] = json(run.metrics);
+    const metrics = json(run.metrics);
+    bytes += metrics.byteLength;
+    checkBudget();
+    entries[`runs/${run.id}/metrics.json`] = metrics;
   }
   return new Uint8Array(zipSync(entries, { level: 0 }));
 }
@@ -66,15 +74,15 @@ export function exportCheckpoint(project: Project, run: Run, checkpoint: Checkpo
   }, { level: 0 }));
 }
 
-export async function importBundle(file: Blob, progress?: (message: string) => void, modelOnly = false): Promise<Project> {
-  if (file.size > maximum + 4 * 1024 ** 2) throw new Error('The project backup exceeds the import budget.');
+export async function importBundle(file: Blob, progress?: (message: string) => void, modelOnly = false, limit = maximum + 4 * 1024 ** 2): Promise<Project> {
+  if (file.size > limit) throw new Error('The project backup exceeds the import budget.');
   let total = 0;
   let count = 0;
   const entries = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: item => {
     const safe = /^(project\.json|assets\/([a-f0-9]{64}|test-rows\.json)|runs\/[\w-]{1,128}\/\d{1,3}\/(checkpoint\.json|weights\.bin))$/.test(item.name);
     if (!safe) return false;
     total += item.originalSize;
-    if (++count > 14_000 || total > maximum + 4 * 1024 ** 2) throw new Error('The archive expands beyond the allowed size.');
+    if (++count > 14_000 || total > limit) throw new Error('The archive expands beyond the allowed size.');
     return true;
   } });
   if (!entries['project.json']) throw new Error('This archive does not contain a Forge project.');

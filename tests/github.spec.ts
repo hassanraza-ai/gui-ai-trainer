@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
+import { unzipSync } from 'fflate';
 import { expect, test } from '@playwright/test';
 
-test('opens a draft GitHub experiment and restores its saved settings', async ({ page, context }) => {
+for (const includeBackup of [false, true]) test(`opens a draft GitHub experiment and restores its ${includeBackup ? 'full backup' : 'saved settings'}`, async ({ page, context }) => {
   const sha = (character: string) => character.repeat(40);
   const headers = {
     'access-control-allow-origin': '*',
@@ -8,6 +10,7 @@ test('opens a draft GitHub experiment and restores its saved settings', async ({
     'access-control-allow-headers': 'authorization,content-type,x-github-api-version,accept',
   };
   let content = '';
+  let uploaded: Buffer | undefined;
   let branch = '';
   let draft = false;
   await context.route('https://api.github.com/repos/forge-test/experiments**', async route => {
@@ -20,10 +23,17 @@ test('opens a draft GitHub experiment and restores its saved settings', async ({
     if (!suffix) result = { default_branch: 'main' };
     else if (suffix === '/git/ref/heads/main') result = { object: { sha: sha('a') } };
     else if (suffix === '/git/commits/' + sha('a')) result = { tree: { sha: sha('b') } };
-    else if (suffix === '/git/trees') {
+    else if (suffix === '/git/blobs') {
+      expect(body.encoding).toBe('base64');
+      uploaded = Buffer.from(body.content, 'base64');
+      result = { sha: sha('e') };
+    } else if (suffix === '/git/blobs/' + sha('e')) {
+      result = { sha: sha('e'), encoding: 'base64', content: uploaded!.toString('base64'), size: uploaded!.byteLength };
+    } else if (suffix === '/git/trees') {
       expect(body.base_tree).toBe(sha('b'));
       expect(body.tree[0].path).toBe('forge/project.json');
       content = body.tree[0].content;
+      if (includeBackup) expect(body.tree[1]).toMatchObject({ path: 'forge/project.forja', sha: sha('e') });
       result = { sha: sha('c') };
     } else if (suffix === '/git/commits') {
       expect(body.tree).toBe(sha('c'));
@@ -60,6 +70,7 @@ test('opens a draft GitHub experiment and restores its saved settings', async ({
   await publish.getByLabel('Repository', { exact: true }).fill('forge-test/experiments');
   await publish.getByLabel('New experiment branch').fill('forge/trial');
   await publish.getByLabel('GitHub write token').fill('github_pat_example');
+  if (includeBackup) await publish.getByRole('checkbox', { name: 'Include a full project backup' }).check();
   await publish.getByRole('button', { name: 'Publish experiment' }).click();
   await expect(publish.getByRole('link', { name: 'Open draft pull request' })).toHaveAttribute('href', 'https://github.com/forge-test/experiments/pull/17');
   expect(branch).toBe('refs/heads/forge/trial');
@@ -68,15 +79,32 @@ test('opens a draft GitHub experiment and restores its saved settings', async ({
   expect(saved.samples).toBeUndefined();
   expect(saved.runs[0].metrics).toHaveLength(1);
   expect(saved.runs[0].predictions).toBeUndefined();
+  if (includeBackup) {
+    expect(saved.archive).toMatchObject({ sha: sha('e'), sha256: createHash('sha256').update(uploaded!).digest('hex') });
+    const files = Object.keys(unzipSync(uploaded!));
+    expect(files.some(path => path.startsWith('assets/') && path !== 'assets/test-rows.json')).toBe(true);
+    expect(files.some(path => path.endsWith('/weights.bin'))).toBe(true);
+  } else {
+    expect(saved.archive).toBeUndefined();
+    expect(uploaded).toBeUndefined();
+  }
   await publish.getByRole('button', { name: 'Close dialog' }).click();
   await page.getByRole('button', { name: 'Forge workspace' }).click();
   await page.getByRole('button', { name: 'Import a GitHub experiment' }).click();
   const pull = page.getByRole('dialog', { name: 'Import a GitHub experiment' });
   await pull.getByLabel('Repository', { exact: true }).fill('forge-test/experiments');
   await pull.getByLabel('Branch (optional)').fill('forge/trial');
+  if (includeBackup) await pull.getByRole('checkbox', { name: 'Restore dataset and checkpoints' }).check();
   await pull.getByRole('button', { name: 'Import experiment' }).click();
   await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();
   await modes.getByRole('button', { name: 'Train', exact: true }).click();
   await expect(page.getByRole('spinbutton', { name: 'Epochs', exact: true })).toHaveValue('1');
-  await expect(page.getByText('No training metrics yet')).toBeVisible();
+  if (includeBackup) {
+    await expect(page.getByRole('button', { name: 'Evaluate checkpoint' })).toBeVisible();
+    await modes.getByRole('button', { name: 'Play', exact: true }).click();
+    await page.getByRole('button', { name: 'Try an example' }).click();
+    await expect(page.getByRole('meter', { name: / confidence/ })).toHaveCount(3);
+  } else {
+    await expect(page.getByText('No training metrics yet')).toBeVisible();
+  }
 });

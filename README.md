@@ -86,7 +86,7 @@ To run locally, extract `train_lora.py` and `requirements.txt` from the job and 
 
 Use **Ship → Publish a GitHub experiment** to record an architecture, settings, and run measurements in `forge/project.json` on a new branch. An optional draft pull request makes experiments reviewable in GitHub. Use a fine-grained token with Contents write permission and Pull requests write permission when opening a draft. Branch creation follows the selected repository's rules. [GitHub REST API permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens)
 
-Use **Import a GitHub experiment** from the workspace to open the saved settings as a new local project. Dataset rows and model weights stay local during experiment publishing.
+Use **Import a GitHub experiment** from the workspace to open the saved settings as a new local project. To version a small dataset and its checkpoints with the experiment, select **Include a full project backup** before publishing. The branch receives a `forge/project.forja` backup of up to 32 MB. To recover its examples and weights, choose **Restore dataset and checkpoints** during import. [GitHub Git blob API](https://docs.github.com/en/rest/git/blobs)
 
 ### Hugging Face model repositories
 
