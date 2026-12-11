@@ -248,6 +248,11 @@ scope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
     case 'configure':
       baseUrl = request.baseUrl;
       break;
+    case 'import-weights':
+      void import('../bridge/import-weights').then(({ importWeights }) => importWeights(request.run, request.specs, request.weights))
+        .then(checkpoint => send({ type: 'checkpoint', checkpoint }))
+        .catch(error => send({ type: 'error', message: errorMessage(error) }));
+      break;
     case 'train':
       if (training) return;
       stopped = false;

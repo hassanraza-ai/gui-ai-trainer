@@ -1,6 +1,8 @@
 import Dexie, { type Table } from 'dexie';
 import type { Epoch, Preprocess, Project } from '../domain';
 
+import type { BridgeJobRecord } from '../bridge/types';
+
 export interface StoredAsset { hash: string; mime: string; bytes?: ArrayBuffer; blob?: Blob }
 export interface Checkpoint {
   runId: string;
@@ -18,12 +20,14 @@ class WorkspaceDatabase extends Dexie {
   assets!: Table<StoredAsset, string>;
   checkpoints!: Table<Checkpoint, [string, number]>;
   preferences!: Table<Preference, string>;
+  bridgeJobs!: Table<BridgeJobRecord, string>;
 
   constructor() {
     super('forge-workspace');
     this.version(1).stores({
       projects: 'id, updatedAt', assets: 'hash', checkpoints: '[runId+epoch], runId', preferences: 'key',
     });
+    this.version(2).stores({ bridgeJobs: 'id, projectId' });
   }
 }
 export const db = new WorkspaceDatabase();
@@ -83,11 +87,12 @@ export async function forgetProject(project: Project) {
     ...item.samples.map(sample => sample.hash), ...item.tests.flatMap(test => test.hash ? [test.hash] : []),
   ]));
   const hashes = new Set([...project.samples.map(sample => sample.hash), ...project.tests.flatMap(test => test.hash ? [test.hash] : [])]);
-  await db.transaction('rw', db.projects, db.checkpoints, db.assets, async () => {
+  await db.transaction('rw', db.projects, db.checkpoints, db.assets, db.bridgeJobs, async () => {
     for (const run of project.runs) await db.checkpoints.where('runId').equals(run.id).delete();
     for (const hash of hashes) {
       if (!retained.has(hash)) await db.assets.delete(hash);
     }
+    await db.bridgeJobs.where('projectId').equals(project.id).delete();
     await db.projects.delete(project.id);
   });
   try {
@@ -101,11 +106,12 @@ export async function forgetProject(project: Project) {
 }
 
 export async function clearWorkspaceData() {
-  await db.transaction('rw', db.projects, db.checkpoints, db.assets, db.preferences, async () => {
+  await db.transaction('rw', db.projects, db.checkpoints, db.assets, db.preferences, db.bridgeJobs, async () => {
     await db.projects.clear();
     await db.checkpoints.clear();
     await db.assets.clear();
     await db.preferences.clear();
+    await db.bridgeJobs.clear();
   });
   if (navigator.storage?.getDirectory) {
     const root = await navigator.storage.getDirectory().catch(() => undefined);

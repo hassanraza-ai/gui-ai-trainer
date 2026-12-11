@@ -266,7 +266,7 @@ export function App() {
           <Suspense fallback={<p role="status">Opening {modeLabels[mode]}…</p>}>
             {mode === 'design' ? <ModelBuilder key={project.id} project={project} update={update} navigate={show} /> :
               mode === 'data' ? <DataStudio key={project.id} project={project} update={update} log={log} next={() => show('design')} /> :
-              mode === 'train' ? <TrainStudio key={project.id} project={project} update={update} training={training} next={() => show('evaluate')} data={() => show('data')} /> :
+              mode === 'train' ? <TrainStudio key={project.id} project={project} update={update} log={log} training={training} next={() => show('evaluate')} data={() => show('data')} /> :
               mode === 'evaluate' ? <EvaluateStudio key={project.id} project={project} update={update} log={log} next={() => show('play')} train={() => show('train')} /> :
               mode === 'play' ? <PlayStudio key={project.id} project={project} update={update} log={log} next={() => show('ship')} train={() => show('train')} /> :
               <ShipStudio key={project.id} project={project} update={update} log={log} train={() => show('train')} />}

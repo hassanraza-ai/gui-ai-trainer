@@ -1,14 +1,18 @@
 import type { Epoch, Prediction, Preprocess, Project, Run } from '../domain';
 import type { Checkpoint } from '../data/db';
 
+import type { ExternalWeight } from '../bridge/results';
+
 export type WorkerRequest =
   | { type: 'configure'; baseUrl: string }
+  | { type: 'import-weights'; run: Run; specs: ExternalWeight[]; weights: ArrayBuffer }
   | { type: 'train'; project: Project; run: Run; resume?: Checkpoint }
   | { type: 'pause' | 'resume' | 'stop' }
   | { type: 'predict'; id: number; run: Run; input: Blob | Record<string, string>; checkpoint: Checkpoint }
   | { type: 'score'; project: Project; run: Run; checkpoint: Checkpoint };
 
 export type WorkerResponse =
+  | { type: 'checkpoint'; checkpoint: Checkpoint }
   | { type: 'state'; status: 'running' | 'paused'; message: string; backend?: string; preprocess?: Preprocess }
   | { type: 'progress'; message: string; fraction?: number }
   | { type: 'restore'; epoch: number; metrics: Epoch[]; bestEpoch: number; preprocess: Preprocess }

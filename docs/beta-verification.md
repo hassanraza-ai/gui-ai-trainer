@@ -9,6 +9,7 @@ The browser baseline uses small trainable CNNs and MLPs. Five locally generated 
 | Portable exports | Six original layer configurations and both transfer learning presets are compared to ONNX Runtime Web. CI checks the ONNX schema and executes the exported PyTorch packages. |
 | Pretrained transfer learning | Pinned timm sources match the ONNX extractors in the backbone build. Chromium trains a MobileNetV3-Small head, exports an ONNX model, and predicts offline with the cached backbone. |
 | Core workflow | Browser coverage includes image evaluation, model inference, test cases, a runnable static playground export, backup and restore, and offline inference. |
+| Compute Bridge | CI executes generated notebook cells using simulated Colab file controls, trains real PyTorch image and tabular jobs, and imports returned checkpoints into the browser. |
 | Workspace | Browser coverage includes the command palette, CSV import, a ZIP with 500 labeled images, the landing page accessibility scan, and a small-screen layout. |
 
 ## Release follow-up

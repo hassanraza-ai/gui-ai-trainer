@@ -1,4 +1,4 @@
-import { isImage, isRegression, outputSize, type Graph, type GraphNode, type Layer, type ModelSpec, type Preprocess, type Project } from '../domain';
+import { isImage, isRegression, outputSize, type Graph, type GraphNode, type Layer, type ModelSpec, type Preprocess, type Project, type Run } from '../domain';
 
 import { backbones } from './backbones';
 
@@ -61,6 +61,13 @@ export function inputShape(project: Project, preprocess?: Preprocess) {
   }
   if (preprocess?.kind === 'table') return [preprocess.inputSize];
   return [Math.max(1, project.columns.filter(column => column.name !== project.target).length)];
+}
+
+export function runInput(run: Run) {
+  if (run.preprocess?.kind === 'image' && run.preprocess.backbone) return [backbones[run.preprocess.backbone].features];
+  if (run.preprocess?.kind === 'image') return [run.preprocess.size, run.preprocess.size, 3];
+  if (run.preprocess?.kind === 'table') return [run.preprocess.inputSize];
+  throw new Error('This checkpoint has no input manifest.');
 }
 
 export function inspectModel(model: ModelSpec, shape: number[], outputs: number, batch: number) {

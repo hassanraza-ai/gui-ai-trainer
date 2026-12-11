@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { Activity, ArrowRight, Cpu, Gauge, Pause, Play, Square, Timer } from 'lucide-react';
-import { Empty, type UpdateProject } from '../App';
+import { lazy, Suspense, useState } from 'react';
+import { Activity, ArrowRight, Cloud, Cpu, Gauge, Pause, Play, Square, Timer } from 'lucide-react';
+import { Empty, type Log, type UpdateProject } from '../App';
 import { datasetHealth } from '../data/dataset';
 import { formatBytes, isRegression, type Epoch, type Project, type Run, type TrainConfig } from '../domain';
 import type { TrainingSession } from '../ml/session';
@@ -8,6 +8,8 @@ import { graphError, memoryLimit, projectModelInfo } from '../ml/spec';
 import { MetricsChart } from './MetricsChart';
 import { NumberField } from './ModelBuilder';
 import { AssetImage } from './media';
+
+const ComputeBridge = lazy(() => import('./ComputeBridge'));
 
 function smooth(values: Array<number | null>) {
   let last: number | null = null;
@@ -58,7 +60,8 @@ const presets = {
   Accuracy: { epochs: 30, batchSize: 12, learningRate: 0.001, patience: 6 },
 };
 
-export default function TrainStudio({ project, update, training, next, data }: { project: Project; update: UpdateProject; training: TrainingSession; next: () => void; data: () => void }) {
+export default function TrainStudio({ project, update, log, training, next, data }: { project: Project; update: UpdateProject; log: Log; training: TrainingSession; next: () => void; data: () => void }) {
+  const [bridge, setBridge] = useState(false);
   const [selection, setSelection] = useState('');
   const [smoothing, setSmoothing] = useState(false);
   const [chart, setChart] = useState<'loss' | 'score' | 'rate'>('loss');
@@ -105,6 +108,7 @@ export default function TrainStudio({ project, update, training, next, data }: {
             <button className="button primary" disabled={Boolean(blocked) || runningElsewhere} onClick={() => { setSelection(''); void training.start(project); }}><Play size={16} /> Train model</button>
             {recoverable && <button className="button" onClick={() => { void training.start(project, run); }}>{run.checkpoint ? `Resume from epoch ${run.checkpoint}` : 'Restart interrupted run'}</button>}
           </>}
+          {!active && <button className="button" onClick={() => setBridge(true)}><Cloud size={16} /> Compute Bridge</button>}
           {run?.checkpoint && <button className="button" onClick={next}>Evaluate checkpoint <ArrowRight size={15} /></button>}
         </div>
         {active && <><progress className="training-progress" value={training.fraction} max={1} aria-label="Training progress" /><div className="status-meta" role="status">{training.message}{remaining !== undefined && <span><Timer size={14} /> {remaining.toFixed(0)} s estimated left</span>}</div></>}
@@ -171,5 +175,6 @@ export default function TrainStudio({ project, update, training, next, data }: {
         </>}
       </section>
     </aside>
+    {bridge && <Suspense fallback={<p role="status">Opening Compute Bridge…</p>}><ComputeBridge project={project} update={update} log={log} close={() => { setBridge(false); setSelection(''); }} /></Suspense>}
   </div>;
 }

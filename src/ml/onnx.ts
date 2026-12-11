@@ -3,7 +3,7 @@ import apache from '../../LICENSE?raw';
 import type { Checkpoint } from '../data/db';
 import { isRegression, type Activation, type Layer, type Run } from '../domain';
 import { backbones } from './backbones';
-import { headActivation, inspectModel } from './spec';
+import { headActivation, inspectModel, runInput } from './spec';
 
 type Tensor = { name: string; shape: number[]; values: Float32Array<ArrayBuffer> };
 const elementCount = (shape: number[]) => shape.reduce((size, axis) => size * axis, 1);
@@ -24,13 +24,6 @@ export function checkpointWeights(checkpoint: Checkpoint): Tensor[] {
     offset += lengthBytes;
   }
   return results;
-}
-
-export function runInput(run: Run) {
-  if (run.preprocess?.kind === 'image' && run.preprocess.backbone) return [backbones[run.preprocess.backbone].features];
-  if (run.preprocess?.kind === 'image') return [run.preprocess.size, run.preprocess.size, 3];
-  if (run.preprocess?.kind === 'table') return [run.preprocess.inputSize];
-  throw new Error('This checkpoint has no input manifest.');
 }
 
 const attribute = onnx.AttributeProto.AttributeType;
