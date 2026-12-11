@@ -7,7 +7,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 const save = (file: Download, path: string) => file.saveAs(path).then(() => path);
 
 test('packages a private LoRA dataset and imports the adapter training report', async ({ page }, testInfo) => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   await page.goto('./');
   await page.getByRole('button', { name: 'LoRA fine-tuning' }).click();
   const dialog = page.getByRole('dialog', { name: 'LoRA fine-tuning' });
@@ -40,11 +40,28 @@ test('packages a private LoRA dataset and imports the adapter training report', 
   await dialog.getByRole('button', { name: 'Download Colab notebook' }).click();
   const notebook = await save(await wantedNotebook, testInfo.outputPath('forge-lora.ipynb'));
   expect(JSON.parse(await readFile(notebook, 'utf8')).metadata.accelerator).toBe('GPU');
+  const wantedGguf = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download GGUF conversion notebook' }).click();
+  const gguf = await save(await wantedGguf, testInfo.outputPath('forge-gguf.ipynb'));
+  expect((await readFile(gguf, 'utf8'))).toContain('forge-model-Q8_0.gguf');
   const python = process.env.FORGE_LORA_PYTHON;
   const resultPath = testInfo.outputPath('forge-lora-result.zip');
   if (python) {
     const { stdout } = await promisify(execFile)(python, ['tests/check_lora_notebook.py', notebook, job, resultPath], { timeout: 170_000 });
     expect(stdout).toContain('trained nonzero LoRA adapter weights');
+    if (process.env.FORGE_GGUF_TEST === '1') {
+      const model = testInfo.outputPath('converted.gguf');
+      await promisify(execFile)(python, ['tests/run_bridge_notebook.py', gguf, resultPath, model, 'forge-model-Q8_0.gguf'], { timeout: 160_000, maxBuffer: 10 * 1024 ** 2 });
+      const { open } = await import('node:fs/promises');
+      const artifact = await open(model);
+      try {
+        const header = Buffer.alloc(24);
+        await artifact.read(header, 0, header.length, 0);
+        expect(header.subarray(0, 4).toString('ascii')).toBe('GGUF');
+        expect(header.readBigUInt64LE(8)).toBeGreaterThan(50n);
+        expect((await artifact.stat()).size).toBeGreaterThan(100_000_000);
+      } finally { await artifact.close(); }
+    }
     await dialog.getByLabel('Import LoRA result (ZIP)').setInputFiles(resultPath);
   } else {
     const report = {

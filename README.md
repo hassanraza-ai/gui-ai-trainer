@@ -82,6 +82,8 @@ Open **LoRA fine-tuning** from the workspace or search commands. Import a JSONL 
 
 The notebook uses PEFT and a pinned SmolLM2-135M-Instruct base model. Its loss covers the completion tokens. The output ZIP contains the adapter configuration, Safetensors weights, and training measurements. Import the ZIP in Forge to compare validation loss before and after training. Extract the two adapter files to a folder and use PEFT to load the adapter on the pinned base revision in the metrics file. [SmolLM2 model card](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [PEFT checkpoints](https://huggingface.co/docs/peft/developer_guides/checkpoint)
 
+To ship a standalone quantized model, choose **Download GGUF conversion notebook** and upload the adapter ZIP when its file chooser opens. The notebook merges the adapter into the same base revision and returns a Q8_0 GGUF file. [llama.cpp converter](https://github.com/ggml-org/llama.cpp/blob/a7a98e0fffed794396b3fbad4dcdbbc184963645/convert_hf_to_gguf.py)
+
 To run locally, extract `train_lora.py` and `requirements.txt` from the job and install the requirements. Run `python train_lora.py project.forge-lora --device auto`. The runner downloads the base model on its first use and supports CPU and CUDA.
 
 ### GitHub experiments

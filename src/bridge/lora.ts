@@ -3,10 +3,12 @@ import { z } from 'zod';
 import { seeded } from '../data/dataset';
 import { digest } from '../data/db';
 import runner from './train_lora.py?raw';
+import ggufRunner from './lora_gguf.py?raw';
 
 export const loraModel = 'HuggingFaceTB/SmolLM2-135M-Instruct';
 export const loraRevision = '12fd25f77366fa6b3b4b768ec3050bf629380bac';
 const requirements = ['transformers==4.57.6', 'peft==0.18.0', 'accelerate>=1.6,<2'];
+const ggufRequirements = [...requirements, 'mistral-common>=1.8.3,<2', 'sentencepiece>=0.2,<0.3', 'protobuf>=4.21,<7'];
 const limit = 4 * 1024 ** 2;
 const row = z.object({
   prompt: z.string().trim().min(1).max(8000),
@@ -83,6 +85,31 @@ export function loraNotebook() {
         'subprocess.run([sys.executable, "train_lora.py", str(job)], check=True)',
       ].join('\n')),
       code('files.download("forge-lora-result.zip")\n'),
+    ],
+  }, null, 2);
+}
+
+export function ggufNotebook() {
+  const code = (source: string) => ({ cell_type: 'code', metadata: {}, execution_count: null, outputs: [], source: [source] });
+  const filename = 'forge-model-Q8_0.gguf';
+  return JSON.stringify({
+    nbformat: 4, nbformat_minor: 0, metadata: {
+      colab: { name: 'Forge GGUF conversion' }, kernelspec: { display_name: 'Python 3', language: 'python', name: 'python3' },
+    }, cells: [
+      { cell_type: 'markdown', metadata: {}, source: ['# Merge a Forge LoRA adapter into a GGUF model\n\nUpload the adapter ZIP from Forge LoRA. This notebook downloads the pinned base model, merges the adapter, and converts the result to Q8_0 GGUF. A CPU runtime is sufficient.'] },
+      code(`%pip install -q ${ggufRequirements.map(item => JSON.stringify(item)).join(' ')}\n`),
+      code([
+        'from google.colab import files', 'from pathlib import Path', 'import sys', 'import subprocess',
+        'uploaded = files.upload()',
+        'if len(uploaded) != 1 or not next(iter(uploaded)).endswith(".zip"):',
+        '    raise ValueError("Choose one Forge adapter ZIP.")',
+        'adapter = Path("forge-adapter.zip")',
+        'adapter.write_bytes(next(iter(uploaded.values())))', 'del uploaded',
+        `Path("lora_gguf.py").write_text(${JSON.stringify(ggufRunner)}, encoding="utf-8")`,
+        `Path("${filename}").unlink(missing_ok=True)`,
+        `subprocess.run([sys.executable, "lora_gguf.py", str(adapter), "--output", "${filename}"], check=True)`,
+      ].join('\n')),
+      code(`files.download("${filename}")\n`),
     ],
   }, null, 2);
 }

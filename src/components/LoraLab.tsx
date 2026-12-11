@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowDownToLine } from 'lucide-react';
 import { Modal } from '../App';
-import { loraJob, loraNotebook, readLoraDataset, readLoraReport, splitLoraDataset, type LoraMetrics, type LoraRow, type LoraSettings } from '../bridge/lora';
+import { ggufNotebook, loraJob, loraNotebook, readLoraDataset, readLoraReport, splitLoraDataset, type LoraMetrics, type LoraRow, type LoraSettings } from '../bridge/lora';
 import { download } from '../data/download';
 import { errorMessage } from '../domain';
 import { MetricsChart } from './MetricsChart';
@@ -58,6 +58,9 @@ export function LoraLab({ close }: { close: () => void }) {
         event.currentTarget.value = '';
         if (file) void run(async () => { setReport(undefined); setReport(await readLoraReport(file)); });
       }} /></label>
+      <button className="button" onClick={() => download(ggufNotebook(), 'forge-gguf.ipynb', 'application/json')}>
+        <ArrowDownToLine size={16} /> Download GGUF conversion notebook
+      </button>
       {error && <p role="alert" className="negative">{error}</p>}
       {report && <section className="form-stack" aria-label="LoRA training report">
         <h3>Training report</h3>
