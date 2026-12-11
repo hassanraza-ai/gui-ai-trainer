@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { spatialBridge } from './spatial-bridge';
 
 async function newDetection(page: Page, name: string) {
   await page.getByRole('button', { name: 'New project', exact: true }).first().click();
@@ -115,8 +116,10 @@ test('trains a spatial MobileNet detection head and exports the fused ONNX model
   await epochs.press('Tab');
   await page.getByText('Advanced settings', { exact: true }).click();
   await page.getByRole('combobox', { name: 'Backend', exact: true }).selectOption('cpu');
-  await page.getByRole('button', { name: 'Train model' }).click();
-  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 100_000 });
+  if (!process.env.FORGE_BRIDGE_SPATIAL || !(await spatialBridge(page, testInfo, 'detection'))) {
+    await page.getByRole('button', { name: 'Train model' }).click();
+    await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 100_000 });
+  }
   await page.getByRole('button', { name: 'Evaluate checkpoint' }).click();
   await expect(page.getByRole('table', { name: 'Per-class detection metrics' })).toContainText('Valve');
   await expect(page.getByText('mAP@0.50', { exact: true })).toBeVisible();

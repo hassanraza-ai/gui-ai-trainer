@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { spatialBridge } from './spatial-bridge';
 
 test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
@@ -59,8 +60,10 @@ test('annotates, trains, evaluates, and exports a pose model', async ({ page }, 
   await epochs.press('Tab');
   await page.getByText('Advanced settings', { exact: true }).tap();
   await page.getByRole('combobox', { name: 'Backend', exact: true }).selectOption('cpu');
-  await page.getByRole('button', { name: 'Train model' }).tap();
-  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 90_000 });
+  if (!process.env.FORGE_BRIDGE_SPATIAL || !(await spatialBridge(page, testInfo, 'pose'))) {
+    await page.getByRole('button', { name: 'Train model' }).tap();
+    await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 90_000 });
+  }
   await page.getByRole('button', { name: 'Evaluate checkpoint' }).tap();
   const metricTable = page.getByRole('table', { name: 'Per-landmark pose metrics' });
   await expect(metricTable.getByRole('row', { name: /Hand/ })).toContainText('1');

@@ -111,7 +111,7 @@ export default function TrainStudio({ project, update, log, training, next, data
             <button className="button primary" disabled={Boolean(blocked) || runningElsewhere} onClick={() => { setSelection(''); void training.start(project); }}><Play size={16} /> Train model</button>
             {recoverable && <button className="button" onClick={() => { void training.start(project, run); }}>{run.checkpoint ? `Resume from epoch ${run.checkpoint}` : 'Restart interrupted run'}</button>}
           </>)}
-          {!active && !search && !spatial && <button className="button" onClick={() => setBridge(true)}><Cloud size={16} /> Compute Bridge</button>}
+          {!active && !search && <button className="button" onClick={() => setBridge(true)}><Cloud size={16} /> Compute Bridge</button>}
           {run?.checkpoint && <button className="button" onClick={next}>Evaluate checkpoint <ArrowRight size={15} /></button>}
         </div>
         {active && <><progress className="training-progress" value={training.fraction} max={1} aria-label="Training progress" /><div className="status-meta" role="status">{training.message}{remaining !== undefined && <span><Timer size={14} /> {remaining.toFixed(0)} s estimated left</span>}</div></>}

@@ -22,6 +22,64 @@ def checksum(data):
     return hashlib.sha256(data).hexdigest()
 
 
+SPATIAL = {"detection", "segmentation", "pose"}
+DETECTION_GRID = 7
+ANCHORS = 3
+MASK_GRID = 28
+
+
+def detection_target(boxes, labels):
+    fields = 5 + labels
+    values = np.zeros((DETECTION_GRID ** 2, ANCHORS, fields), dtype=np.float32)
+    occupied = Counter()
+    for box in sorted(boxes, key=lambda item: item["width"] * item["height"], reverse=True):
+        x, y, width, height = (box[key] for key in ("x", "y", "width", "height"))
+        cx = (x + width / 2) * DETECTION_GRID
+        cy = (y + height / 2) * DETECTION_GRID
+        column = min(DETECTION_GRID - 1, int(cx))
+        row = min(DETECTION_GRID - 1, int(cy))
+        cell = row * DETECTION_GRID + column
+        anchor = occupied[cell]
+        occupied[cell] += 1
+        if anchor == ANCHORS:
+            raise ValueError("Too many objects occupy one detection grid cell.")
+        values[cell, anchor, :5] = (1, cx - column, cy - row, math.sqrt(width), math.sqrt(height))
+        values[cell, anchor, 5 + box["label"]] = 1
+    return values.reshape(-1)
+
+
+def decoded_boxes(raw, labels):
+    scores = 1 / (1 + np.exp(-np.clip(raw.reshape(-1, 5 + labels), -70, 70)))
+    candidates = []
+    for index, row in enumerate(scores):
+        cell = index // ANCHORS
+        label = int(row[5:].argmax())
+        score = float(row[0] * row[5 + label])
+        if score < 0.005:
+            continue
+        cx = (float(row[1]) + cell % DETECTION_GRID) / DETECTION_GRID
+        cy = (float(row[2]) + cell // DETECTION_GRID) / DETECTION_GRID
+        width, height = float(row[3]) ** 2, float(row[4]) ** 2
+        x, y = max(0.0, cx - width / 2), max(0.0, cy - height / 2)
+        width, height = min(1.0, cx + width / 2) - x, min(1.0, cy + height / 2) - y
+        if min(width, height) >= 0.003:
+            candidates.append(dict(x=x, y=y, width=width, height=height, label=label, score=score))
+
+    def overlap(a, b):
+        width = max(0, min(a["x"] + a["width"], b["x"] + b["width"]) - max(a["x"], b["x"]))
+        height = max(0, min(a["y"] + a["height"], b["y"] + b["height"]) - max(a["y"], b["y"]))
+        shared = width * height
+        return shared / (a["width"] * a["height"] + b["width"] * b["height"] - shared)
+
+    kept = []
+    for box in sorted(candidates, key=lambda item: item["score"], reverse=True):
+        if not any(other["label"] == box["label"] and overlap(other, box) > 0.5 for other in kept):
+            kept.append(box)
+            if len(kept) == 70:
+                break
+    return kept
+
+
 class ForgeDataset(torch.utils.data.Dataset):
     def __init__(self, archive, job, split):
         self.archive = archive
@@ -44,15 +102,16 @@ class ForgeDataset(torch.utils.data.Dataset):
     def image(self, sample, index):
         with Image.open(io.BytesIO(self.asset(sample))) as original:
             image = ImageOps.exif_transpose(original).convert("RGBA")
-        size = self.prep["size"]
+        spatial = self.prep["kind"] in SPATIAL
+        size = 224 if spatial else self.prep["size"]
         appearance = self.augmentation or {}
         epoch = 0 if self.prep.get("backbone") else self.epoch
         rng = random.Random(self.run["config"]["seed"] + epoch * len(self) + index)
         zoom = 1 + rng.random() * appearance.get("crop", 0)
         width, height = image.size
         side = min(width, height) / zoom
-        image = image.resize((size, size), Image.Resampling.BILINEAR,
-                             ((width-side)/2, (height-side)/2, (width+side)/2, (height+side)/2))
+        crop = None if spatial else ((width-side)/2, (height-side)/2, (width+side)/2, (height+side)/2)
+        image = image.resize((size, size), Image.Resampling.BILINEAR, crop)
         if appearance.get("flip") and rng.random() < 0.5:
             image = ImageOps.mirror(image)
         if appearance.get("rotate"):
@@ -105,11 +164,18 @@ class ForgeDataset(torch.utils.data.Dataset):
             from forge_spectrum import spectrum
 
             x = spectrum(self.asset(sample))
-        elif self.prep["kind"] == "image":
+        elif self.prep["kind"] == "image" or self.prep["kind"] in SPATIAL:
             x = self.image(sample, index)
         else:
             x, row = self.table(sample)
-        if self.prep.get("target"):
+        kind = self.prep["kind"]
+        if kind == "detection":
+            y = detection_target(sample["boxes"], len(self.order))
+        elif kind == "segmentation":
+            y = sample["mask"]
+        elif kind == "pose":
+            y = sample["points"]
+        elif self.prep.get("target"):
             target = self.prep["target"]
             y = [(self.number(row[self.target].strip()) - target["mean"]) / target["scale"]]
         else:
@@ -122,7 +188,7 @@ class ForgeDataset(torch.utils.data.Dataset):
         embeddings = []
         for start in range(0, len(self.samples), 8):
             batch = np.stack([self.image(self.samples[index], index) for index in range(start, min(start + 8, len(self)))])
-            embeddings.append(runner.run(["features"], {"input": batch})[0])
+            embeddings.append(runner.run(["spatial_features" if self.prep["kind"] in SPATIAL else "features"], {"input": batch})[0])
         self.embeddings = np.concatenate(embeddings)
 
 
@@ -159,7 +225,7 @@ class ForgeHead(nn.Module):
             elif kind == "dropout":
                 block = nn.Dropout(spec["rate"])
             self.blocks.append(block)
-        self.prediction = nn.Linear(shape[0], output_size)
+        self.prediction = nn.Linear(shape[-1], output_size)
 
     def forward(self, x):
         for spec, block in zip(self.specs, self.blocks):
@@ -218,6 +284,29 @@ class ForgeHead(nn.Module):
 
 
 def measure(logits, actual, run):
+    kind = run["preprocess"]["kind"]
+    classes = len(run["labels"])
+    if kind == "pose":
+        known = (actual >= 0).float()
+        loss = ((logits.sigmoid() - actual).square() * known).sum() / known.sum().clamp_min(1)
+        return loss, None
+    if kind == "segmentation":
+        target = actual.long()
+        scores = logits.reshape(-1, MASK_GRID ** 2, classes + 1).transpose(1, 2)
+        weights = torch.where(target == 0, 0.35, 1.0)
+        per_pixel = F.cross_entropy(scores, target, reduction="none")
+        return (per_pixel * weights).sum() / weights.sum().clamp_min(1), None
+    if kind == "detection":
+        truth = actual.reshape(-1, DETECTION_GRID ** 2 * ANCHORS, classes + 5)
+        prediction = logits.reshape_as(truth)
+        present = truth[..., :1]
+        positive = present.sum().clamp_min(1)
+        unseen = 1 - present
+        confidence = F.binary_cross_entropy_with_logits(prediction[..., :1], present, reduction="none")
+        object_loss = (confidence * present).sum() / positive + 0.5 * (confidence * unseen).sum() / unseen.sum().clamp_min(1)
+        box_loss = ((prediction[..., 1:5].sigmoid() - truth[..., 1:5]).square() * present).sum() / positive
+        class_loss = F.binary_cross_entropy_with_logits(prediction[..., 5:], truth[..., 5:], reduction="none")
+        return object_loss + 5 * box_loss + (class_loss * present).sum() / (positive * classes), None
     if run["task"] == "tabular-regression":
         loss = F.l1_loss if run["config"]["loss"] == "mae" else F.mse_loss
         return loss(logits, actual), F.l1_loss(logits, actual) * run["preprocess"]["target"]["scale"]
@@ -241,7 +330,7 @@ def rate_for(config, epoch):
 def batches(dataset, config, training=False):
     sampler = None
     if training and config["balance"] and dataset.order:
-        groups = [sample["labels"][0] for sample in dataset.samples]
+        groups = [next(iter(sample["labels"]), "") for sample in dataset.samples]
         counts = Counter(groups)
         sampler = torch.utils.data.WeightedRandomSampler([1 / counts[group] for group in groups], len(groups))
     return torch.utils.data.DataLoader(dataset, batch_size=config["batchSize"], num_workers=0,
@@ -255,7 +344,7 @@ def train_epoch(model, dataset, run, device, optimizer=None):
         for x, y in batches(dataset, run["config"], optimizer is not None):
             x, y = x.to(device), y.to(device)
             loss, score = measure(model(x), y, run)
-            if not torch.isfinite(loss).item() or not torch.isfinite(score).item():
+            if not torch.isfinite(loss).item() or (score is not None and not torch.isfinite(score).item()):
                 raise ValueError("Training diverged. Try reducing the learning rate.")
             if optimizer is not None:
                 optimizer.zero_grad(set_to_none=True)
@@ -263,18 +352,24 @@ def train_epoch(model, dataset, run, device, optimizer=None):
                 optimizer.step()
             count = len(x)
             loss_total += loss.item() * count
-            score_total += score.item() * count
+            if score is not None:
+                score_total += score.item() * count
             seen += count
-    return loss_total / seen, score_total / seen
+    return loss_total / seen, score_total / seen if run["preprocess"]["kind"] not in SPATIAL else None
 
 
 def predictions(model, dataset, run, device):
     model.eval()
     results = []
+    kind = run["preprocess"]["kind"]
+    classes = len(run["labels"])
+    max_examples = 250 if kind in SPATIAL else 3000
     with torch.inference_mode():
         for x, y in batches(dataset, run["config"]):
             values = model(x.to(device)).cpu()
-            if run["task"] == "image-multilabel":
+            if kind in {"detection", "segmentation"}:
+                pass
+            elif kind == "pose" or run["task"] == "image-multilabel":
                 values = values.sigmoid()
             elif run["task"] != "tabular-regression":
                 values = values.softmax(dim=-1)
@@ -282,10 +377,17 @@ def predictions(model, dataset, run, device):
                 target = run["preprocess"]["target"]
                 values = values * target["scale"] + target["mean"]
                 y = y * target["scale"] + target["mean"]
-            for actual, probs in zip(y.tolist(), values.tolist()):
+            for actual, probs in zip(y, values):
                 sample = dataset.samples[len(results)]
-                results.append({"sampleId": sample["id"], "actual": actual, "values": probs})
-                if len(results) >= 3000:
+                item = {"sampleId": sample["id"]}
+                if kind == "detection":
+                    item["objects"] = decoded_boxes(probs.numpy(), classes)
+                elif kind == "segmentation":
+                    item["mask"] = probs.reshape(-1, classes + 1).argmax(dim=1).tolist()
+                else:
+                    item.update(actual=actual.tolist(), values=probs.tolist())
+                results.append(item)
+                if len(results) >= max_examples:
                     return results
     return results
 
@@ -325,7 +427,15 @@ def run_job(source, destination, device):
             encoder = MiniLM(weights, tokenizer.decode("utf-8"))
             for data in (train_data, val_data):
                 data.embeddings = [encoder.encode(data.asset(sample).decode("utf-8"))[0] for sample in data.samples]
-        output_size = 1 if run["task"] == "tabular-regression" else len(run["labels"])
+        kind = run["preprocess"]["kind"]
+        classes = len(run["labels"])
+        output_size = 1 if run["task"] == "tabular-regression" else classes
+        if kind == "detection":
+            output_size = ANCHORS * (5 + classes)
+        elif kind == "segmentation":
+            output_size = classes + 1
+        elif kind == "pose":
+            output_size = 2 * classes
         model = ForgeHead(run["model"]["layers"], list(train_data[0][0].shape), output_size).to(device)
         optimizers = {"adam": torch.optim.Adam, "sgd": torch.optim.SGD, "rmsprop": torch.optim.RMSprop}
         optimizer = optimizers[config["optimizer"]](model.parameters(), lr=config["learningRate"])
@@ -353,11 +463,12 @@ def run_job(source, destination, device):
                 break
         model.load_state_dict(best)
         scored = val_data if len(val_data) else ForgeDataset(archive, job, "train")
-        if not len(val_data) and train_data.embeddings is not None:
-            scored.augmentation = None
-            scored.freeze(runner)
         if not len(val_data):
             scored.augmentation = None
+            if job.get("backboneHash"):
+                scored.freeze(runner)
+            elif kind == "text":
+                scored.embeddings = train_data.embeddings
         evaluation = predictions(model, scored, run, device)
 
     specs, packed = [], bytearray()

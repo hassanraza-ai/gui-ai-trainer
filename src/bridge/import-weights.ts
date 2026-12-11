@@ -7,7 +7,9 @@ import type { ExternalWeight } from './results';
 export async function importWeights(run: Run, specs: ExternalWeight[], weights: ArrayBuffer): Promise<Checkpoint> {
   const shape = runInput(run);
   const count = outputSize(run.task, run.labels);
-  const info = inspectModel(run.model, shape, count, 1);
+  const kind = run.preprocess?.kind;
+  const grid = kind === 'detection' || kind === 'segmentation' ? kind : undefined;
+  const info = inspectModel(run.model, shape, count, 1, grid);
   if (info.error) throw new Error(info.error);
   await setBackend('cpu');
   const model = buildModel(run.model, shape, count, run.task, run.config);

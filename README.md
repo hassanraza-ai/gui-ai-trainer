@@ -120,7 +120,7 @@ For local Python training, extract the Python files and `requirements.txt` from 
 python train_forge.py my-project.forge-job --device auto --output my-model.forge-result
 ```
 
-The Python runner uses PyTorch for training and CPU ONNX Runtime for frozen feature extraction. The result contains the best weights and recorded metrics. [Colab file controls](https://colab.research.google.com/notebooks/io.ipynb)
+The Python runner uses PyTorch for training and CPU ONNX Runtime for frozen feature extraction. Detection, segmentation, and pose packages include spatial MobileNet features and the annotations for the included splits. The result contains the best weights and recorded metrics. [Colab file controls](https://colab.research.google.com/notebooks/io.ipynb)
 
 ## Team workspaces
 

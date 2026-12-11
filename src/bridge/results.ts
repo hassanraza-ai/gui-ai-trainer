@@ -2,14 +2,19 @@ import { strFromU8, unzipSync } from 'fflate';
 import { z } from 'zod';
 import { db, digest, type Checkpoint } from '../data/db';
 import { datasetHash, datasetHealth } from '../data/dataset';
-import { isRegression, type Project, type Run } from '../domain';
+import { isRegression, outputSize, type Project, type Run } from '../domain';
 import { askWorker, newModelWorker } from '../ml/session';
+import { detectionTargets } from '../detection/encoding';
+import { maskPixels, rasterize } from '../segmentation/masks';
+import { poseTargets } from '../pose/points';
 import type { WorkerResponse } from '../ml/protocol';
 
 const finite = z.number().finite();
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const id = z.string().min(1).max(128).regex(/^[\w-]+$/);
 const epoch = z.number().int().min(1).max(200);
+const unit = finite.min(0).max(1);
+const box = z.object({ x: unit, y: unit, width: unit.positive(), height: unit.positive(), label: z.int().min(0).max(127), score: unit });
 const format = z.object({
   version: z.literal(1), jobId: id, datasetHash: hash, device: z.enum(['cpu', 'cuda']),
   epoch, evaluatedOn: z.enum(['train', 'val']), weightsHash: hash,
@@ -18,11 +23,12 @@ const format = z.object({
     shape: z.array(z.number().int().min(1).max(2_000_000)).min(1).max(4),
   })).min(1).max(200),
   metrics: z.array(z.object({
-    epoch, loss: finite, score: finite, valLoss: finite.nullable(), valScore: finite.nullable(),
+    epoch, loss: finite, score: finite.nullable(), valLoss: finite.nullable(), valScore: finite.nullable(),
     seconds: finite.nonnegative(), learningRate: finite.positive(), samplesPerSecond: finite.nonnegative(),
   })).min(1).max(200),
   predictions: z.array(z.object({
-    sampleId: id, actual: z.array(finite).max(128), values: z.array(finite).max(128),
+    sampleId: id, actual: z.array(finite).max(128).optional(), values: z.array(finite).max(128).optional(),
+    objects: z.array(box).max(70).optional(), mask: z.array(z.int().min(0).max(16)).length(maskPixels).optional(),
   })).min(1).max(3000),
 });
 const limit = 128 * 1024 ** 2;
@@ -70,20 +76,34 @@ export async function importResult(file: Blob, project: Project) {
     throw new Error('The result contains an inconsistent training history.');
   }
   const eligible = new Map(datasetHealth(project).labeled.filter(sample => sample.split === result.evaluatedOn).map(sample => [sample.id, sample]));
-  const width = isRegression(job.run.task) ? 1 : job.run.labels.length;
+  const { labels, task, preprocess } = job.run;
+  const width = outputSize(task, labels);
   if (new Set(result.predictions.map(sample => sample.sampleId)).size !== result.predictions.length) {
     throw new Error('The training result contains duplicate predictions.');
   }
   const predictions = result.predictions.map(item => {
     const sample = eligible.get(item.sampleId);
-    if (!sample || item.actual.length !== width || item.values.length !== width) throw new Error('The result contains a prediction outside the recorded dataset split.');
-    if (!isRegression(job.run.task)) {
-      const expected = job.run.labels.map(label => Number(sample.labels.includes(label.id)));
-      if (item.values.some(value => value < 0 || value > 1) || item.actual.some((value, index) => value !== expected[index])) {
-        throw new Error('The result contains invalid class predictions.');
+    if (!sample) throw new Error('The result contains a prediction outside the recorded dataset split.');
+    const record = { sampleId: sample.id, name: sample.name, group: sample.group };
+    if (preprocess.kind === 'detection') {
+      if (!item.objects || item.objects.some(box => box.label >= labels.length || box.x + box.width > 1.000001 || box.y + box.height > 1.000001)) {
+        throw new Error('The result contains invalid detection boxes.');
+      }
+      return { ...record, actual: [], values: [], objects: item.objects, truth: detectionTargets(sample.boxes ?? [], labels) };
+    }
+    if (preprocess.kind === 'segmentation') {
+      if (!item.mask || item.mask.some(label => label > labels.length)) throw new Error('The result contains an invalid segmentation mask.');
+      return { ...record, actual: [], values: [], mask: item.mask, actualMask: rasterize(sample.regions ?? [], labels) };
+    }
+    const { actual, values } = item;
+    if (actual?.length !== width || values?.length !== width) throw new Error('The result contains invalid prediction dimensions.');
+    if (!isRegression(task)) {
+      const expected = preprocess.kind === 'pose' ? poseTargets(sample.keypoints ?? [], labels) : labels.map(label => Number(sample.labels.includes(label.id)));
+      if (values.some(value => value < 0 || value > 1) || actual.some((value, index) => Math.abs(value - expected[index]) > 1e-6)) {
+        throw new Error('The result contains invalid predictions or targets.');
       }
     }
-    return { ...item, name: sample.name, group: sample.group };
+    return { ...record, actual, values };
   });
   const weights = new Uint8Array(entries['weights.bin']).buffer;
   const total = result.weights.reduce((sum, item) => sum + 4 * item.shape.reduce((count, dim) => count * dim, 1), 0);

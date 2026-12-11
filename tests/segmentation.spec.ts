@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { unzipSync } from 'fflate';
 import { expect, test } from '@playwright/test';
+import { spatialBridge } from './spatial-bridge';
 
 test('trains and exports a segmentation model from polygon annotations', async ({ page, context }, testInfo) => {
   test.setTimeout(150_000);
@@ -51,8 +52,10 @@ test('trains and exports a segmentation model from polygon annotations', async (
   await epochs.press('Tab');
   await page.getByText('Advanced settings', { exact: true }).click();
   await page.getByRole('combobox', { name: 'Backend', exact: true }).selectOption('cpu');
-  await page.getByRole('button', { name: 'Train model' }).click();
-  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 90_000 });
+  if (!(await spatialBridge(page, testInfo, 'segmentation'))) {
+    await page.getByRole('button', { name: 'Train model' }).click();
+    await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 90_000 });
+  }
   await page.getByRole('button', { name: 'Evaluate checkpoint' }).click();
   await expect(page.getByRole('table', { name: 'Per-class segmentation metrics' })).toContainText('Timber');
   await page.getByRole('button', { name: 'Evaluate test split' }).click();
