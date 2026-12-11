@@ -51,6 +51,66 @@ async function playExportedDemo(page: Page, context: BrowserContext, testInfo: T
   await demo.close();
 }
 
+test('MiniLM classifies text locally, exports a runnable demo, and restores an offline project', async ({ page, context }, testInfo) => {
+  test.setTimeout(150_000);
+  await openTemplate(page, 'Topic classifier');
+  const choose = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose text files' }).click();
+  await (await choose).setFiles({ name: 'examples.jsonl', mimeType: 'application/jsonl', buffer: Buffer.from(
+    '{"text":"Set the oven to 180 degrees","label":"Cooking"}\n{"text":"Pack your passport","label":"Travel"}\n',
+  ) });
+  await expect(page.locator('#main').getByText('2 imported · 0 duplicates skipped · 0 invalid')).toBeVisible();
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  await configureTraining(page, 12);
+  await page.getByRole('button', { name: 'Train model' }).click();
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 65_000 });
+  await page.getByRole('button', { name: 'Evaluate checkpoint' }).click();
+  await page.getByRole('button', { name: 'Evaluate test split' }).click();
+  await expect(page.getByText(/Held-out test split/)).toBeVisible();
+  await page.getByRole('button', { name: 'Open Play', exact: true }).click();
+  const sentence = 'Bake the cake in the oven';
+  await page.getByRole('textbox', { name: 'Text to classify' }).fill(sentence);
+  await page.getByRole('button', { name: 'Predict', exact: true }).click();
+  await expect(page.getByRole('meter', { name: /confidence/ }).first()).toHaveAccessibleName('Cooking confidence');
+  const modes = page.getByRole('navigation', { name: 'Editor modes' });
+  await modes.getByRole('button', { name: 'Ship', exact: true }).click();
+  const demoDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download static playground' }).click();
+  const demoPath = testInfo.outputPath('text-playground.zip');
+  await (await demoDownload).saveAs(demoPath);
+  const [fs, archive] = await Promise.all([import('node:fs/promises'), import('fflate')]);
+  const files = archive.unzipSync(await fs.readFile(demoPath));
+  const origin = new URL(page.url()).origin;
+  const demo = await context.newPage();
+  await demo.route(`${origin}/text-export/**`, async route => {
+    const name = new URL(route.request().url()).pathname.split('/').at(-1) ?? '';
+    const file = files[name];
+    const types: Record<string, string> = { js: 'text/javascript', mjs: 'text/javascript', json: 'application/json', html: 'text/html', css: 'text/css', wasm: 'application/wasm' };
+    await route.fulfill(file ? { contentType: types[name.split('.').at(-1) ?? ''] ?? 'application/octet-stream', body: Buffer.from(file) } : { status: 404 });
+  });
+  await demo.goto(`${origin}/text-export/index.html`);
+  await demo.getByRole('textbox', { name: 'Text to classify' }).fill(sentence);
+  await demo.getByRole('button', { name: 'Predict', exact: true }).click();
+  await expect(demo.locator('output')).toHaveText(/^Cooking\s+\d+(\.\d+)?%/);
+  await demo.close();
+  const backupDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download project (.forja)' }).click();
+  const backupPath = testInfo.outputPath('topics.forja');
+  await (await backupDownload).saveAs(backupPath);
+  await context.setOffline(true);
+  await page.reload();
+  await page.getByRole('button', { name: 'Forge workspace' }).click();
+  const importBackup = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Import project', exact: true }).click();
+  await (await importBackup).setFiles(backupPath);
+  await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();
+  await modes.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Text to classify' }).fill(sentence);
+  await page.getByRole('button', { name: 'Predict', exact: true }).click();
+  await expect(page.getByRole('meter', { name: /confidence/ }).first()).toHaveAccessibleName('Cooking confidence');
+});
+
 test('Play explains an image prediction and clears the overlay for a new input', async ({ page }, testInfo) => {
   await openTemplate(page, 'Shape sorter');
   await configureTraining(page, 3);

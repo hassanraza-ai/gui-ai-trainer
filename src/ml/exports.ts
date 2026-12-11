@@ -8,6 +8,25 @@ import { checkpointWeights, toOnnx } from './onnx';
 import license from '../../LICENSE?raw';
 import { backboneBytes, backbones } from './backbones';
 import { pytorchFiles } from './pytorch';
+import { textAsset, textModelFile, textSource, textTokenizerFile } from '../text/format';
+import embeddingSource from '../text/embedding.mjs?raw';
+import tokenizerLicense from '../../node_modules/@huggingface/tokenizers/LICENSE?raw';
+import tokenizerUrl from '../../node_modules/@huggingface/tokenizers/dist/tokenizers.mjs?url';
+
+export async function textModelFiles(): Promise<Record<string, Uint8Array>> {
+  const [model, tokenizer] = await Promise.all([textAsset(textModelFile), textAsset(textTokenizerFile)]);
+  return {
+    [textModelFile]: new Uint8Array(model), [textTokenizerFile]: new Uint8Array(tokenizer),
+    'minilm-LICENSE.txt': strToU8(license), 'minilm-NOTICE.txt': strToU8(`Quantized MiniLM encoder and tokenizer from Xenova and the Sentence Transformers contributors.\nApache-2.0.\nSource: ${textSource}\n`),
+  };
+}
+
+export async function textBrowserFiles() {
+  const response = await fetch(tokenizerUrl);
+  if (!response.ok) throw new Error('Could not prepare the tokenizer runtime.');
+  return { ...await textModelFiles(), 'forge-embedding.mjs': strToU8(embeddingSource), 'tokenizers.mjs': new Uint8Array(await response.arrayBuffer()),
+    'tokenizers-LICENSE.txt': strToU8(tokenizerLicense) };
+}
 
 const text = (value: unknown) => strToU8(JSON.stringify(value, null, 2));
 const zip = (files: Record<string, Uint8Array>) => new Uint8Array(zipSync(files, { level: 0 }));
@@ -31,7 +50,8 @@ export function tfFiles(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer
       weightsManifest: [{ paths: ['weights.bin'], weights: tensors.map(({ name, shape }) => ({ name, shape, dtype: 'float32' })) }],
     }),
     'preprocess.json': text({ task: run.task, labels: run.labels.map(label => label.name), ...run.preprocess }),
-    'README.md': strToU8((backbone ? '# Forge TensorFlow.js transfer learning export\n\nUse ONNX Runtime to run backbone.onnx. Its input is named input and has shape [batch, 224, 224, 3]. Pass RGB values in [0, 1] after center cropping and resizing. Feed the features output to the TensorFlow.js model.\n\n' : '# Forge TensorFlow.js export\n\n') + 'Serve these files over HTTP and load model.json with tf.loadLayersModel(). Image inputs are channels-last RGB, center-cropped and scaled to [0, 1]. Use preprocess.json for input dimensions, tabular normalization and target scaling. Audio models include forge-spectrum.mjs for decoding and log-mel preprocessing.\n'),
+    'README.md': strToU8((backbone ? '# Forge TensorFlow.js transfer learning export\n\nUse ONNX Runtime to run backbone.onnx. Its input is named input and has shape [batch, 224, 224, 3]. Pass RGB values in [0, 1] after center cropping and resizing. Feed the features output to the TensorFlow.js model.\n\n' : '# Forge TensorFlow.js export\n\n') + 'Serve these files over HTTP and load model.json with tf.loadLayersModel(). Image inputs are channels-last RGB, center-cropped and scaled to [0, 1]. Use preprocess.json for input dimensions, tabular normalization and target scaling. Audio models include forge-spectrum.mjs for decoding and log-mel preprocessing.\n' +
+      (run.preprocess?.kind === 'text' ? 'Text models take 384 normalized MiniLM features. Load minilm-v1.onnx in ONNX Runtime, construct a Tokenizer from minilm-v1-tokenizer.json and call embedText from forge-embedding.mjs with the tokenizer, Tensor constructor and ONNX session.\n' : '')),
   };
 }
 
@@ -53,6 +73,7 @@ export function modelCard(project: Project, run: Run) {
     `- Random seed: ${run.config.seed}`, `- Optimizer: ${run.config.optimizer}`, `- Learning rate: ${run.config.learningRate}`,
     `- Batch size: ${run.config.batchSize}`, '', '## License and provenance', '',
     ...(run.model.backbone ? [`Frozen ImageNet-1k backbone: ${backbones[run.model.backbone].source} (Apache-2.0).`, ''] : []),
+    ...(run.preprocess?.kind === 'text' ? [`Frozen English MiniLM encoder: ${textSource} (Apache-2.0). The encoder uses the first 126 WordPieces.`, ''] : []),
     'Review the rights for the training data and intended use before distributing this model. The project owner sets the model license.', '',
   ].join('\n');
 }
@@ -75,9 +96,9 @@ export async function exportModel(type: ExportType, project: Project, run: Run, 
   const frozen = run.model.backbone;
   const backbone = frozen && (type === 'tfjs' || type === 'pytorch') ? await backboneBytes(frozen) : undefined;
   switch (type) {
-    case 'tfjs': return zip({ ...tfFiles(run, checkpoint, backbone), ...backboneNotices(run) });
+    case 'tfjs': return zip({ ...tfFiles(run, checkpoint, backbone), ...backboneNotices(run), ...(run.preprocess?.kind === 'text' ? await textBrowserFiles() : {}) });
     case 'onnx': return completeOnnx(run, checkpoint);
-    case 'pytorch': return zip({ ...pytorchFiles(run, checkpoint, backbone), ...backboneNotices(run) });
+    case 'pytorch': return zip({ ...pytorchFiles(run, checkpoint, backbone), ...backboneNotices(run), ...(run.preprocess?.kind === 'text' ? await textModelFiles() : {}) });
     case 'card': return modelCard(project, run);
     case 'repro': return zip({
       'run.json': text(reproducibility(project, run)),

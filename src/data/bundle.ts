@@ -4,6 +4,7 @@ import { db, digest, getAsset, putAsset, type Checkpoint } from './db';
 import { readClip } from '../audio/clips';
 import { encodedImage } from './dataset';
 import { parseCheckpoint, parseProject, parseRecipe } from './schema';
+import { cleanText } from '../text/format';
 
 const maximum = 220 * 1024 ** 2;
 const json = (value: unknown) => strToU8(JSON.stringify(value, null, 2));
@@ -92,6 +93,8 @@ export async function importBundle(file: Blob, progress?: (message: string) => v
       if ((await encodedImage(blob)).type !== mime) throw new Error('A backup image has an invalid file type.');
     } else if (mime === 'audio/wav') {
       await readClip(blob);
+    } else if (mime === 'text/plain' && project.task === 'text-classification') {
+      cleanText(await blob.text());
     } else if (mime === 'application/json') {
       const row = JSON.parse(await blob.text());
       if (!Array.isArray(row) || row.length !== project.columns.length || !row.every(cell => typeof cell === 'string')) throw new Error('The backup contains an invalid table row.');

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { ArrowRight, Camera, Database, Flag, FolderOpen, ImagePlus, Images, Link2, Mic, Plus, Search, Split as SplitIcon, Tags, Trash2, Upload } from 'lucide-react';
+import { ArrowRight, Camera, Database, Flag, FolderOpen, ImagePlus, Images, Link2, Mic, Plus, Search, Split as SplitIcon, Tags, Text, Trash2, Upload } from 'lucide-react';
 import { Empty, Modal, type Log, type UpdateProject } from '../App';
-import { errorMessage, isAudio, isImage, isRegression, makeLabel, splitNames, type Augment, type Column, type Project, type Sample, type Split } from '../domain';
+import { errorMessage, isAudio, isImage, isRegression, isText, makeLabel, splitNames, type Augment, type Column, type Project, type Sample, type Split } from '../domain';
 import {
   canvasBlob, datasetHealth, droppedFiles, expandImages, imageCanvas, importImages, parseTable, readRow, seeded,
   similarImages, splitDataset, splitOptions, storeTable, type InputImage,
@@ -12,6 +12,8 @@ import { audioAccept, importClips } from '../audio/clips';
 import { AudioClip, Microphone } from './AudioClip';
 import { AssetImage, CameraCapture, useObjectUrl } from './media';
 import { TablePreprocessing } from './TablePreprocessing';
+import { storeText, textFile, type TextExample } from '../text/examples';
+import { textLimit } from '../text/format';
 
 type StudioProps = { project: Project; update: UpdateProject; log: Log; next: () => void };
 type PendingTable = { columns: Column[]; rows: string[][]; name: string };
@@ -54,7 +56,7 @@ function DataSample({ sample, selectSample, selected, inspect, project }: {
 }) {
   return <article className={selected ? 'sample-card selected' : 'sample-card'}>
     <button className="sample-media" onClick={inspect} aria-label={`Inspect ${sample.name}`}>
-      {isImage(project.task) ? <AssetImage hash={sample.hash} alt={sample.name} /> : isAudio(project.task) ? <Mic size={26} /> : <Database size={26} />}
+      {isImage(project.task) ? <AssetImage hash={sample.hash} alt={sample.name} /> : isAudio(project.task) ? <Mic size={26} /> : isText(project.task) ? <Text size={26} /> : <Database size={26} />}
     </button>
     <label className="sample-select"><input type="checkbox" checked={selected} onChange={selectSample} aria-label={`Select ${sample.name}`} /></label>
     <div className="sample-copy"><strong title={sample.name}>{sample.name}</strong><small>{sample.excluded ? 'Excluded' : splitNames[sample.split]}</small>
@@ -65,20 +67,24 @@ function DataSample({ sample, selectSample, selected, inspect, project }: {
 
 function InspectSample({ project, sample, close, update }: { project: Project; sample: Sample; close: () => void; update: UpdateProject }) {
   const [row, setRow] = useState<string[]>();
+  const [content, setContent] = useState('');
   const [readError, setReadError] = useState('');
   const image = isImage(project.task);
   const audio = isAudio(project.task);
+  const text = isText(project.task);
   useEffect(() => {
     if (image || audio) return;
     let alive = true;
-    void readRow(sample.hash).then(values => { if (alive) setRow(values); }).catch(error => { if (alive) setReadError(errorMessage(error)); });
+    const read = text ? getAsset(sample.hash).then(asset => asset.text()).then(value => { if (alive) setContent(value); }) :
+      readRow(sample.hash).then(values => { if (alive) setRow(values); });
+    void read.catch(error => { if (alive) setReadError(errorMessage(error)); });
     return () => { alive = false; };
-  }, [image, audio, sample.hash]);
+  }, [image, audio, text, sample.hash]);
   function apply(changes: Partial<Sample>) {
     update(value => ({ ...value, samples: value.samples.map(item => item.id === sample.id ? { ...item, ...changes } : item) }));
   }
   return <Modal title={sample.name} close={close}><div className="form-stack">
-    {image ? <AssetImage className="inspect-image" alt={sample.name} hash={sample.hash} /> : audio ? <AudioClip hash={sample.hash} visuals /> : row && <dl className="shortcuts">{project.columns.map((column, index) => <div key={column.name}><dt>{column.name}</dt><dd>{row[index]}</dd></div>)}</dl>}
+    {image ? <AssetImage className="inspect-image" alt={sample.name} hash={sample.hash} /> : audio ? <AudioClip hash={sample.hash} visuals /> : text ? <p className="source-text">{content}</p> : row && <dl className="shortcuts">{project.columns.map((column, index) => <div key={column.name}><dt>{column.name}</dt><dd>{row[index]}</dd></div>)}</dl>}
     {readError && <p className="negative" role="alert">{readError}</p>}
     {sample.width && <p className="mono muted">{sample.width} × {sample.height} px</p>}
     {!isRegression(project.task) && <fieldset className="field"><legend>Labels</legend>
@@ -98,6 +104,9 @@ function InspectSample({ project, sample, close, update }: { project: Project; s
 export default function DataStudio({ project, update, log, next }: StudioProps) {
   const image = isImage(project.task);
   const audio = isAudio(project.task);
+  const text = isText(project.task);
+  const [textDraft, setTextDraft] = useState<string>();
+  const [textLabel, setTextLabel] = useState('');
   const files = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
@@ -157,6 +166,25 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     log(message);
   }
 
+  async function importText(entries: TextExample[]) {
+    const data = await storeText(project, entries, index => setBusy(`Importing ${index} / ${entries.length} examples…`));
+    if (data.items.length) update(value => ({ ...value, labels: data.labels, samples: [...value.samples, ...data.items] }));
+    const message = `${data.items.length} imported · ${data.duplicates} duplicates skipped · ${data.errors.length} invalid`;
+    setIssues(data.errors);
+    setResult(message);
+    log(message);
+  }
+
+  async function importTextFiles(chosen: File[]) {
+    const entries: TextExample[] = [];
+    for (const file of chosen) {
+      const records = await textFile(file, defaultLabel);
+      if (entries.length + records.length + project.samples.length > 10_000) throw new Error('A text project can hold up to 10,000 examples.');
+      entries.push(...records);
+    }
+    await importText(entries);
+  }
+
   function onFiles(event: ChangeEvent<HTMLInputElement>) {
     const chosen = Array.from(event.target.files ?? []);
     event.target.value = '';
@@ -164,6 +192,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     void runImport(async () => {
       if (image) await media(await expandImages(chosen));
       else if (audio) await media(chosen.map(blob => ({ blob, name: blob.name, path: blob.webkitRelativePath })));
+      else if (text) await importTextFiles(chosen);
       else {
         const file = chosen[0];
         if (file.size > 14 * 1024 ** 2) throw new Error('Choose a CSV or TSV under 14 MB.');
@@ -177,6 +206,11 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
 
   function onDrop(event: DragEvent) {
     event.preventDefault();
+    if (text) {
+      const chosen = Array.from(event.dataTransfer.files);
+      if (chosen.length) void runImport(() => importTextFiles(chosen));
+      return;
+    }
     if (audio) {
       const files = Array.from(event.dataTransfer.files);
       void runImport(() => media(files.map(blob => ({ blob, name: blob.name }))));
@@ -263,7 +297,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
 
   function sampleData() {
     void runImport(async () => {
-      const id = audio ? 'tones' : image ? project.task === 'image-multilabel' ? 'badges' : 'shapes' : isRegression(project.task) ? 'energy' : 'flowers';
+      const id = text ? 'topics' : audio ? 'tones' : image ? project.task === 'image-multilabel' ? 'badges' : 'shapes' : isRegression(project.task) ? 'energy' : 'flowers';
       const next = await templateDataset(project, id);
       update(value => ({ ...value, labels: next.labels, samples: next.samples, columns: next.columns, target: next.target }));
       setResult(`Added ${next.samples.length - project.samples.length} examples from the sample dataset.`);
@@ -274,24 +308,25 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   return <div className="studio-grid">
     <div className="flow-stack">
       <section className="panel padding" onDragOver={event => event.preventDefault()} onDrop={onDrop}>
-        <div className="section-title"><div><h2>Import examples</h2><p>{image ? 'Drop images or folders here. Folder names become labels.' : audio ? 'Drop audio clips or import folders with one label per folder. Forge uses the first second of each clip.' : 'Drop a CSV or TSV and choose the column to predict.'}</p></div><span className="tile-icon"><Upload size={19} /></span></div>
-        <input type="file" ref={files} hidden multiple={image || audio} accept={audio ? audioAccept : image ? 'image/png,image/jpeg,image/webp,image/bmp,image/gif,.zip' : '.csv,.tsv,text/csv'} onChange={onFiles} />
+        <div className="section-title"><div><h2>Import examples</h2><p>{image ? 'Drop images or folders here. Folder names become labels.' : audio ? 'Drop audio clips or import folders with one label per folder. Forge uses the first second of each clip.' : text ? 'Paste text, add TXT files, or import CSV, TSV or JSONL with text and label fields.' : 'Drop a CSV or TSV and choose the column to predict.'}</p></div><span className="tile-icon"><Upload size={19} /></span></div>
+        <input type="file" ref={files} hidden multiple={image || audio || text} accept={audio ? audioAccept : image ? 'image/png,image/jpeg,image/webp,image/bmp,image/gif,.zip' : text ? '.txt,.csv,.tsv,.jsonl' : '.csv,.tsv,text/csv'} onChange={onFiles} />
         <input type="file" ref={folder} hidden multiple {...{ webkitdirectory: '' }} onChange={onFiles} />
         <div className="row-actions">
-          <button className="button primary" disabled={!!busy} onClick={() => files.current?.click()}><ImagePlus size={16} /> {audio ? 'Choose audio files' : image ? 'Choose files' : 'Choose CSV'}</button>
+          <button className="button primary" disabled={!!busy} onClick={() => files.current?.click()}><ImagePlus size={16} /> {audio ? 'Choose audio files' : image ? 'Choose files' : text ? 'Choose text files' : 'Choose CSV'}</button>
+          {text && <><button className="button" disabled={!!busy} onClick={() => { setTextLabel(defaultLabel); setTextDraft(''); }}><Plus size={16} /> Add text</button><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button></>}
           {image && <><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button>
             <button className="button" disabled={!!busy} onClick={() => setCamera(true)}><Camera size={16} /> Camera</button><button className="button" disabled={!!busy} onClick={() => setUrlDialog(true)}><Link2 size={16} /> URL</button></>}
           {audio && <><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button><button className="button" disabled={!!busy} onClick={() => setRecording(true)}><Mic size={16} /> Microphone</button></>}
           {!project.samples.length && <button className="button ghost" disabled={!!busy} onClick={sampleData}>Use sample data</button>}
         </div>
-        {(image || audio) && project.labels.length > 0 && <label className="field top-gap">{audio ? 'Label new clips' : 'Label new images'}<select value={defaultLabel} onChange={event => setDefaultLabel(event.target.value)}><option value="">Infer from folder or leave unlabeled</option>{project.labels.map(label => <option key={label.id} value={label.name}>{label.name}</option>)}</select></label>}
+        {(image || audio || text) && project.labels.length > 0 && <label className="field top-gap">{text ? 'Label new TXT files' : audio ? 'Label new clips' : 'Label new images'}<select value={defaultLabel} onChange={event => setDefaultLabel(event.target.value)}><option value="">Infer from folder or leave unlabeled</option>{project.labels.map(label => <option key={label.id} value={label.name}>{label.name}</option>)}</select></label>}
         {(busy || result) && <p className="muted top-gap" role="status">{busy || result}</p>}
         {issues.length > 0 && <details className="top-gap"><summary>Review unreadable files</summary><ul className="issues">{issues.slice(0, 100).map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
       </section>
 
       <section className="panel padding">
-        <div className="section-title"><div><h2>{image ? 'Image library' : audio ? 'Audio library' : 'Dataset rows'}</h2><p>{project.samples.length} examples{project.target && ` · Target: ${project.target}`}</p></div><button className="button small" onClick={next}>Model design <ArrowRight size={15} /></button></div>
-        {!project.samples.length ? <Empty icon={<Images size={25} />} title="This dataset is empty" description={image ? 'Import labeled folders or use the sample images to get started.' : audio ? 'Record or import labeled clips, or use the sample tones.' : 'Import a table with features and a target you want to predict.'} /> : <>
+        <div className="section-title"><div><h2>{image ? 'Image library' : audio ? 'Audio library' : text ? 'Text library' : 'Dataset rows'}</h2><p>{project.samples.length} examples{project.target && ` · Target: ${project.target}`}</p></div><button className="button small" onClick={next}>Model design <ArrowRight size={15} /></button></div>
+        {!project.samples.length ? <Empty icon={<Images size={25} />} title="This dataset is empty" description={image ? 'Import labeled folders or use the sample images to get started.' : audio ? 'Record or import labeled clips, or use the sample tones.' : text ? 'Add labeled text or use the sample topics.' : 'Import a table with features and a target you want to predict.'} /> : <>
           <div className="filters"><label className="search-field"><Search size={16} /><input aria-label="Search examples" placeholder="Search examples…" value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} /></label>
             <select aria-label="Filter examples" value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }}><option value="all">All examples</option>{splitOptions.map(split => <option key={split} value={split}>{splitNames[split]}</option>)}{!isRegression(project.task) && <option value="unlabeled">Unlabeled</option>}</select>
             <button className="button small" onClick={() => setSelected(selected.size ? new Set() : new Set(displayed.map(item => item.id)))}>{selected.size ? 'Clear selection' : 'Select page'}</button>
@@ -313,7 +348,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
         </>}
       </section>
 
-      {!image && !audio && project.columns.length > 0 && <TablePreprocessing project={project} update={update} />}
+      {!image && !audio && !text && project.columns.length > 0 && <TablePreprocessing project={project} update={update} />}
 
       {image && <section className="panel padding">
         <div className="section-title"><div><h2>Augmentation</h2><p>Random variations applied to training examples.</p></div><button className="button small" disabled={!augmentSample} onClick={() => setPreview(value => !value)}>{preview ? 'Hide preview' : 'Preview variations'}</button></div>
@@ -364,7 +399,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
         <div className="section-title"><h2>Dataset health</h2><Flag size={17} /></div>
         <ul className="health-list">
           <li><span>Unlabeled</span><strong>{health.unlabeled}</strong></li>
-          <li><span>Unusual image sizes</span><strong>{health.unusual.length}</strong></li>
+          {image && <li><span>Unusual image sizes</span><strong>{health.unusual.length}</strong></li>}
           <li><span>Exact split leaks</span><strong>{health.exactLeaks}</strong></li>
           <li><span>Class balance</span><strong className={health.imbalanced ? 'negative' : ''}>{health.imbalanced ? 'Imbalanced' : 'OK'}</strong></li>
         </ul>
@@ -372,6 +407,14 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       </section>
     </aside>
     {sample && <InspectSample key={sample.id} project={project} sample={sample} close={() => setInspected('')} update={update} />}
+    {textDraft !== undefined && <Modal title="Add text example" close={() => setTextDraft(undefined)}><form className="form-stack" onSubmit={event => {
+      event.preventDefault();
+      setTextDraft(undefined);
+      void runImport(() => importText([{ text: textDraft, label: textLabel }]));
+    }}><label>Text<textarea autoFocus required rows={5} maxLength={textLimit} value={textDraft} onChange={event => setTextDraft(event.target.value)} /></label>
+      <label>Label<input required maxLength={180} value={textLabel} onChange={event => setTextLabel(event.target.value)} /></label>
+      <button className="button primary" disabled={!textDraft.trim() || !textLabel.trim()}>Save example</button>
+    </form></Modal>}
     {table && <Modal title="Configure CSV import" close={() => setTable(undefined)}><div className="form-stack">
       <p className="muted">{table.rows.length} rows across {table.columns.length} columns. Choose the value the model should predict.</p>
       <label>Target column<select value={target} disabled={!!project.samples.length} onChange={event => setTarget(event.target.value)}>{table.columns.map(column => <option key={column.name} value={column.name} disabled={isRegression(project.task) && column.kind !== 'number'}>{column.name} ({column.kind})</option>)}</select></label>

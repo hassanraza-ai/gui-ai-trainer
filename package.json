@@ -7,13 +7,15 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build && node scripts/offline.mjs",
+    "fetch:models": "node scripts/fetch-minilm.mjs",
+    "dev": "npm run fetch:models && vite",
+    "build": "tsc --noEmit && npm run fetch:models && vite build && node scripts/offline.mjs",
     "preview": "vite preview",
     "test": "vitest run --maxWorkers=1 tests/exports.test.ts",
     "test:e2e": "playwright test --workers=1"
   },
   "dependencies": {
+    "@huggingface/tokenizers": "0.2.0",
     "@tensorflow/tfjs": "^4.22.0",
     "@xyflow/react": "^13.1.0",
     "dexie": "^4.4.7",

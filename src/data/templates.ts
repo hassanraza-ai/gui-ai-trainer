@@ -3,12 +3,14 @@ import { sampleClips } from '../audio/clips';
 import { backboneNames, backbones } from '../ml/backbones';
 import { zlibSync } from 'fflate';
 import { importImages, seeded, splitDataset, storeTable, type InputImage } from './dataset';
+import { storeText } from '../text/examples';
 
 export const templates = [
   { id: 'shapes', name: 'Shape sorter', task: 'image-classification', description: 'Teach a camera to tell circles from squares and triangles.', color: 'orange' },
   { id: 'textures', name: 'Surface inspector', task: 'image-classification', description: 'Sort woven, striped and speckled surfaces.', color: 'green' },
   { id: 'badges', name: 'Badge tagger', task: 'image-multilabel', description: 'Apply several tags to a single image.', color: 'purple' },
   { id: 'tones', name: 'Sound classifier', task: 'audio-classification', description: 'Classify two kinds of beep and background audio.', color: 'blue' },
+  { id: 'topics', name: 'Topic classifier', task: 'text-classification', description: 'Classify short messages with frozen MiniLM embeddings.', color: 'green' },
   { id: 'flowers', name: 'Flower classifier', task: 'tabular-classification', description: 'Identify a flower from measurements in a CSV.', color: 'blue' },
   { id: 'energy', name: 'Energy estimator', task: 'tabular-regression', description: 'Predict a number from a mix of numeric and categorical features.', color: 'gold' },
 ] as const satisfies ReadonlyArray<{ id: string; name: string; task: Task; description: string; color: string }>;
@@ -137,6 +139,17 @@ function makeImageData(id: Template['id']): InputImage[] {
 }
 
 export async function templateDataset(project: Project, id: Template['id']) {
+  if (id === 'topics') {
+    const examples = {
+      Gardening: ['Water the seedlings before sunrise', 'The roses are covered in aphids', 'Fill the planter with compost', 'Prune the apple tree in winter', 'My tomatoes are finally ripe', 'Plant tulip bulbs before the first frost', 'The basil needs a larger pot', 'Spread mulch to keep the soil moist', 'Thin the carrot seedlings to leave room', 'Pick the cucumbers before they turn yellow'],
+      Travel: ['The flight to Lisbon leaves at noon', 'Can we check into the hotel early?', 'I booked a train to the airport', 'The airline lost my suitcase', 'Do I need a visa for this trip?', 'Our tour bus stops at the museum', 'Please send me the itinerary', 'We missed the ferry to the island', 'My passport expires in October', 'Rent a car after we land'],
+      Cooking: ['Whisk the eggs with melted butter', 'Bake the bread for half an hour', 'Taste the sauce before adding salt', 'Chop the onion into small pieces', 'Simmer the soup over low heat', 'The recipe calls for a cup of flour', 'Add olive oil to the hot pan', 'Knead the dough until it feels smooth', 'Toast the spices before grinding them', 'Let the cake cool on a wire rack'],
+    };
+    const stored = await storeText(project, Object.entries(examples).flatMap(([label, texts]) => texts.map(text => ({ text, label, group: 'Forge sample data' }))));
+    if (!stored.items.length) throw new Error(stored.errors[0] ?? 'Sample text is already in this project.');
+    const next = { ...project, labels: stored.labels, samples: [...project.samples, ...stored.items] };
+    return { ...next, samples: splitDataset(next, 0.7, 0.15) };
+  }
   if (id === 'tones') {
     const data = await sampleClips(project);
     if (!data.items.length) throw new Error(data.errors[0] ?? 'Sample clips are already in this project.');

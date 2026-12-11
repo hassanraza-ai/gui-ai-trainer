@@ -9,3 +9,5 @@ https://huggingface.co/timm/tf_efficientnet_lite0.in1k/tree/e074755b39c3cd8ca77d
 
 Forge removed the original classifiers, added input normalization, and
 converted the frozen feature extractors to ONNX. See LICENSE.txt.
+MiniLM: all-MiniLM-L6-v2 by Sentence Transformers contributors, quantized ONNX release by Xenova. Apache-2.0.
+https://huggingface.co/Xenova/all-MiniLM-L6-v2/tree/751bff37182d3f1213fa05d7196b954e230abad9

@@ -87,7 +87,7 @@ jobs:
           RAYON_NUM_THREADS: 1
       - run: npx playwright install --with-deps chromium
       - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
-      - run: python -m pip install numpy pillow onnxruntime
+      - run: python -m pip install numpy pillow onnxruntime tokenizers
       - run: npm run test:e2e -- tests/bridge.spec.ts
         env:
           FORGE_BRIDGE_PYTHON: python

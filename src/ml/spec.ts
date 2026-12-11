@@ -1,7 +1,8 @@
-import { isAudio, isImage, isRegression, outputSize, type Graph, type GraphNode, type Layer, type ModelSpec, type Preprocess, type Project, type Run } from '../domain';
+import { isAudio, isImage, isRegression, isText, outputSize, type Graph, type GraphNode, type Layer, type ModelSpec, type Preprocess, type Project, type Run } from '../domain';
 
 import { bands, frames } from '../audio/spectrum.mjs';
 import { backbones } from './backbones';
+import { textFeatures } from '../text/format';
 
 export const layerNames: Record<Layer['type'], string> = {
   conv: 'Conv2D', depthwise: 'Depthwise Conv2D', maxpool: 'Max Pool', avgpool: 'Average Pool', gap: 'Global Average Pool',
@@ -54,6 +55,7 @@ function applyLayer(shape: number[], layer: Layer): { shape: number[]; params: n
 }
 
 export function inputShape(project: Project, preprocess?: Preprocess) {
+  if (isText(project.task)) return [textFeatures];
   if (isAudio(project.task)) return [bands, frames, 1];
   if (isImage(project.task)) {
     const backbone = preprocess?.kind === 'image' ? preprocess.backbone : project.model.backbone;
@@ -66,6 +68,7 @@ export function inputShape(project: Project, preprocess?: Preprocess) {
 }
 
 export function runInput(run: Run) {
+  if (run.preprocess?.kind === 'text') return [textFeatures];
   if (run.preprocess?.kind === 'audio') return [bands, frames, 1];
   if (run.preprocess?.kind === 'image' && run.preprocess.backbone) return [backbones[run.preprocess.backbone].features];
   if (run.preprocess?.kind === 'image') return [run.preprocess.size, run.preprocess.size, 3];
@@ -147,6 +150,7 @@ export function usesAugmentation(graph: Graph) {
 
 export function projectModelInfo(project: Project, preprocess?: Preprocess) {
   const info = inspectModel(project.model, inputShape(project, preprocess), outputSize(project.task, project.labels), project.config.batchSize);
+  if (isText(project.task)) return { ...info, memory: info.memory + 96 * 1024 ** 2 };
   const backbone = project.model.backbone && backbones[project.model.backbone];
   if (!backbone) return info;
   const error = !isImage(project.task) || project.model.imageSize !== backbone.size ? 'The pretrained backbone needs 224 × 224 image input.' : info.error;

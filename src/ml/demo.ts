@@ -7,7 +7,7 @@ import ortLicense from '../../public/backbones/onnxruntime-LICENSE.txt?raw';
 import { safeFilename } from '../data/download';
 import type { Project } from '../domain';
 
-const css = `body{color:#f5efe4;background:#151412;font:16px system-ui,sans-serif;margin:0;padding:22px}main{max-width:680px;margin:40px auto;background:#201e1a;border:1px solid #54483a;border-radius:12px;padding:22px}h1{margin:0;color:#ffbc72}form{display:grid;gap:12px;margin-top:18px}label{display:grid;gap:4px}input,select,button{font:inherit;padding:8px;border-radius:6px;border:1px solid #685848;background:#28251f;color:inherit}button{width:max-content;background:#ffbc72;color:#22160c;cursor:pointer}output{display:block;white-space:pre-wrap;margin-top:15px}img{display:block;max-width:100%;max-height:320px;margin-top:12px}`;
+const css = `body{color:#f5efe4;background:#151412;font:16px system-ui,sans-serif;margin:0;padding:22px}main{max-width:680px;margin:40px auto;background:#201e1a;border:1px solid #54483a;border-radius:12px;padding:22px}h1{margin:0;color:#ffbc72}form{display:grid;gap:12px;margin-top:18px}label{display:grid;gap:4px}input,select,textarea,button{font:inherit;padding:8px;border-radius:6px;border:1px solid #685848;background:#28251f;color:inherit}button{width:max-content;background:#ffbc72;color:#22160c;cursor:pointer}output{display:block;white-space:pre-wrap;margin-top:15px}img{display:block;max-width:100%;max-height:320px;margin-top:12px}`;
 const js = `/* Forge static playground */
 import * as tf from './tf-runtime.js';
 const form = document.querySelector('form');
@@ -29,7 +29,11 @@ const setup = Promise.all(['settings.json','preprocess.json'].map(async path => 
     form.insertBefore(label, button);
     return node;
   }
-  if (prep.kind === 'audio') {
+  if (prep.kind === 'text') {
+    const input = document.createElement('textarea');
+    input.required = true; input.rows = 6; input.maxLength = 8000;
+    controls.set('text', field('Text to classify', input));
+  } else if (prep.kind === 'audio') {
     const input = document.createElement('input');
     input.type = 'file'; input.accept = 'audio/*'; input.required = true;
     controls.set('clip', field('Input audio clip', input));
@@ -51,19 +55,25 @@ const setup = Promise.all(['settings.json','preprocess.json'].map(async path => 
     }
   }
   const model = prep.backbone ? undefined : await tf.loadLayersModel(new URL('model.json', location.href).href);
-  let ort, session;
-  if (prep.backbone) {
+  let ort, session, encodeText;
+  if (prep.backbone || prep.kind === 'text') {
     ort = await import('./ort-runtime.mjs');
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.wasmPaths = {
       wasm: new URL('./ort.wasm', location.href).href,
       mjs: new URL('./ort-wasm.mjs', location.href).href,
     };
-    session = await ort.InferenceSession.create(new URL('./playground.onnx', location.href).href);
+    if (prep.kind === 'text') {
+      const [{ Tokenizer }, { embedText, textTokens }, config, encoder] = await Promise.all([
+        import('./tokenizers.mjs'), import('./forge-embedding.mjs'), fetch('minilm-v1-tokenizer.json').then(response => response.json()),
+        ort.InferenceSession.create(new URL('./minilm-v1.onnx', location.href).href),
+      ]);
+      encodeText = embedText(new Tokenizer(config, {model_max_length: textTokens}), ort.Tensor, encoder);
+    } else session = await ort.InferenceSession.create(new URL('./playground.onnx', location.href).href);
   }
   button.disabled = false;
   feedback.textContent = 'Ready';
-  return {model, ort, session, prep, controls};
+  return {model, ort, session, prep, controls, encodeText};
 });
 setup.catch(error => { feedback.textContent = error.message; });
 form.addEventListener('submit', async event => {
@@ -71,7 +81,7 @@ form.addEventListener('submit', async event => {
   button.disabled = true;
   let bitmap;
   try {
-    const {model, ort, session, prep, controls} = await setup;
+    const {model, ort, session, prep, controls, encodeText} = await setup;
     let canvas;
     if (prep.kind === 'image') {
       const input = controls.get('image').files[0];
@@ -86,6 +96,12 @@ form.addEventListener('submit', async event => {
       preview.src = canvas.toDataURL(); preview.hidden = false;
     }
     async function run() {
+      if (encodeText) {
+        const vector = await encodeText(controls.get('text').value);
+        const prediction = tf.tidy(() => model.predict(tf.tensor2d(vector, [1, vector.length])));
+        try { return Array.from(await prediction.data()); }
+        finally { prediction.dispose(); }
+      }
       if (prep.kind === 'audio') {
         const {decodeMono, logMel, bands, frames} = await import('./forge-spectrum.mjs');
         const pcm = await decodeMono(controls.get('clip').files[0]);
@@ -140,8 +156,8 @@ export async function staticDemo(project: Project, files: Record<string, Uint8Ar
     return new Uint8Array(await response.arrayBuffer());
   }
   const tf = await runtime(tfjsUrl);
-  const ort: Record<string, Uint8Array> = onnx ? {
-    'playground.onnx': onnx,
+  const ort: Record<string, Uint8Array> = onnx || 'minilm-v1.onnx' in files ? {
+    ...(onnx ? { 'playground.onnx': onnx } : {}),
     'ort-runtime.mjs': await runtime(ortUrl),
     'ort-wasm.mjs': await runtime(ortModuleUrl),
     'ort.wasm': await runtime(ortWasmUrl),

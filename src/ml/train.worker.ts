@@ -2,11 +2,12 @@ import { readClip } from '../audio/clips';
 import { logMel } from '../audio/spectrum.mjs';
 import { db, type Checkpoint } from '../data/db';
 import { imageVector, seeded } from '../data/dataset';
-import { errorMessage, outputSize, type Augment, type Backbone, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
+import { errorMessage, isText, outputSize, type Augment, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
 import { exampleVector, epochOrder, prepare, tableVector, type Example } from './preprocess';
 import { buildModel, layers, loadModel, saveModel, setBackend, tf, updateLearningRate } from './tensorflow';
 import { backboneNames } from './backbones';
 import type { Extractor } from './backbone-runtime';
+import type { TextEncoderSession } from '../text/minilm';
 import { elements } from './spec';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 import { gradCam } from './grad-cam';
@@ -18,7 +19,8 @@ let stopped = false;
 let paused = false;
 let pauseResolve: (() => void) | undefined;
 let training = false;
-let cachedModel: { key: string; model: layers.LayersModel; extractor?: Extractor } | undefined;
+type Encoders = { image?: Extractor; text?: TextEncoderSession };
+let cachedModel: { key: string; model: layers.LayersModel; encoders: Encoders } | undefined;
 let predictionQueue = Promise.resolve();
 
 function send(message: WorkerResponse) {
@@ -109,11 +111,21 @@ function learningRate(run: Run, epoch: number) {
   return base;
 }
 
-async function extractorFor(id?: Backbone) {
-  if (!id) return;
+async function encodersFor(run: Run): Promise<Encoders> {
+  if (isText(run.task)) {
+    send({ type: 'progress', message: 'Loading frozen MiniLM weights…' });
+    const { createTextEncoder } = await import('../text/minilm');
+    return { text: await createTextEncoder(baseUrl) };
+  }
+  const id = run.model.backbone;
+  if (!id) return {};
   send({ type: 'progress', message: `Loading ${backboneNames[id]} pretrained weights…` });
   const { createExtractor } = await import('./backbone-runtime');
-  return createExtractor(id, baseUrl);
+  return { image: await createExtractor(id, baseUrl) };
+}
+
+async function releaseEncoders(encoders: Encoders | undefined) {
+  await (encoders?.image?.release() ?? encoders?.text?.release());
 }
 
 async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu = false) {
@@ -122,9 +134,9 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
   const aug = run.augment;
   let model: layers.LayersModel | undefined;
   try {
-    const extractor = await extractorFor(run.model.backbone);
-    const prepared = await prepare(project, aug, message => send({ type: 'progress', message }), () => stopped, checkpoint?.progress?.preprocess ?? run.preprocess, extractor)
-      .finally(() => extractor?.release());
+    const encoders = await encodersFor(run);
+    const prepared = await prepare(project, aug, message => send({ type: 'progress', message }), () => stopped, checkpoint?.progress?.preprocess ?? run.preprocess, encoders)
+      .finally(() => releaseEncoders(encoders));
     const { preprocess, shape, samples, useAugment } = prepared;
     model = checkpoint ? await loadModel(checkpoint, true) : buildModel(run.model, shape, outputSize(run.task, run.labels), run.task, run.config);
     const config = run.config;
@@ -198,9 +210,9 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
 
 async function score(request: Extract<WorkerRequest, { type: 'score' }>) {
   await setBackend(request.run.config.backend);
-  const extractor = await extractorFor(request.run.model.backbone);
-  const prepared = await prepare(request.project, undefined, message => send({ type: 'progress', message }), () => false, request.run.preprocess, extractor, 'test')
-    .finally(() => extractor?.release());
+  const encoders = await encodersFor(request.run);
+  const prepared = await prepare(request.project, undefined, message => send({ type: 'progress', message }), () => false, request.run.preprocess, encoders, 'test')
+    .finally(() => releaseEncoders(encoders));
   if (!prepared.samples.test.length) throw new Error('This dataset has no held-out test examples.');
   const model = await loadModel(request.checkpoint);
   try {
@@ -217,26 +229,29 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
   const key = `${run.id}:${checkpoint.epoch}`;
   if (cachedModel?.key !== key) {
     cachedModel?.model.dispose();
-    await cachedModel?.extractor?.release();
+    await releaseEncoders(cachedModel?.encoders);
     cachedModel = undefined;
     await setBackend(run.config.backend);
     const model = await loadModel(checkpoint);
     try {
-      cachedModel = { key, model, extractor: await extractorFor(run.model.backbone) };
+      cachedModel = { key, model, encoders: await encodersFor(run) };
     } catch (error) {
       model.dispose();
       throw error;
     }
   }
-  const model = cachedModel.model;
+  const { model, encoders } = cachedModel;
   let values: Float32Array;
-  if (preprocess.kind === 'audio') {
+  if (preprocess.kind === 'text') {
+    if (!(input instanceof Blob) || !encoders.text) throw new Error('Enter text to classify.');
+    values = await encoders.text.encode(await input.text());
+  } else if (preprocess.kind === 'audio') {
     if (!(input instanceof Blob)) throw new Error('Choose an audio clip first.');
     values = logMel(await readClip(input));
   } else if (preprocess.kind === 'image') {
     if (!(input instanceof Blob)) throw new Error('Choose an image first.');
     const pixels = await imageVector(input, preprocess.size);
-    values = cachedModel.extractor ? await cachedModel.extractor.encode(pixels) : pixels;
+    values = encoders.image ? await encoders.image.encode(pixels) : pixels;
   } else {
     if (input instanceof Blob) throw new Error('Enter the table features first.');
     values = tableVector(preprocess, input);
@@ -248,11 +263,11 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
   try {
     result = model.predict(tensor) as tf.Tensor;
     if (explainClass !== undefined) {
-      if (preprocess.kind !== 'image' || cachedModel.extractor) throw new Error('Grad-CAM requires a local image model with a convolutional layer.');
+      if (preprocess.kind !== 'image' || encoders.image) throw new Error('Grad-CAM requires a local image model with a convolutional layer.');
       heat = gradCam(model, tensor, explainClass);
     }
     const heatmap = heat && { width: heat.shape[1], height: heat.shape[0], values: Float32Array.from(await heat.data()) };
-    send({ type: 'prediction', id, values: unscale(Array.from(await result.data()), preprocess), milliseconds: performance.now() - start, backend: cachedModel.extractor ? `${tf.getBackend()} + WASM` : tf.getBackend(), heatmap });
+    send({ type: 'prediction', id, values: unscale(Array.from(await result.data()), preprocess), milliseconds: performance.now() - start, backend: encoders.image || encoders.text ? `${tf.getBackend()} + WASM` : tf.getBackend(), heatmap });
   } finally { tf.dispose([tensor, result, heat]); }
 }
 
