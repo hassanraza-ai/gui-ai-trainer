@@ -1,4 +1,5 @@
-import { isRegression, type Run } from '../domain';
+import { isDetection, isRegression, type Run } from '../domain';
+import { detectionMetrics } from '../detection/metrics';
 import { classification, comparablePredictions, regression } from '../ml/metrics';
 
 const splitName = { train: 'Training', val: 'Validation', test: 'Held-out test' };
@@ -24,9 +25,14 @@ function ComparisonTable({ run, baseline, comparison, threshold }: {
   run: Run; baseline: Run; comparison: Extract<ReturnType<typeof comparablePredictions>, { split: unknown }>; threshold: number;
 }) {
   const numeric = isRegression(run.task);
+  const detection = isDetection(run.task);
   const multi = run.task === 'image-multilabel';
   const places = numeric ? 3 : 1;
   const score = (predictions: typeof comparison.current) => {
+    if (detection) {
+      const result = detectionMetrics(predictions.map(item => ({ predicted: item.objects ?? [], expected: item.truth ?? [] })), run.labels.length, threshold);
+      return [result.map50 === null ? null : result.map50 * 100, result.map === null ? null : result.map * 100, result.precision * 100, result.recall * 100];
+    }
     if (numeric) {
       const result = regression(predictions);
       return [result.mae, result.rmse, result.r2];
@@ -36,7 +42,7 @@ function ComparisonTable({ run, baseline, comparison, threshold }: {
   };
   const current = score(comparison.current);
   const previous = score(comparison.baseline);
-  const rows = numeric ? ['MAE', 'RMSE', 'R²'] : [multi ? 'Exact-match accuracy' : 'Accuracy', 'Macro precision', 'Macro recall', 'Macro F1'];
+  const rows = detection ? ['mAP@0.50', 'mAP@0.50–0.95', 'Precision', 'Recall'] : numeric ? ['MAE', 'RMSE', 'R²'] : [multi ? 'Exact-match accuracy' : 'Accuracy', 'Macro precision', 'Macro recall', 'Macro F1'];
 
   return <div className="table-wrap"><table aria-label="Metrics for matched examples"><thead><tr>
     <th scope="col">Metric</th><th scope="col">{baseline.name} <small>(baseline)</small></th>

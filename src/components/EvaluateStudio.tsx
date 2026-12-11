@@ -4,7 +4,7 @@ import Papa from 'papaparse';
 import { Empty, type Log, type UpdateProject } from '../App';
 import { datasetHash } from '../data/dataset';
 import { download, safeFilename } from '../data/download';
-import { errorMessage, isAudio, isImage, isRegression, type Prediction, type Project, type Run } from '../domain';
+import { errorMessage, isAudio, isDetection, isImage, isRegression, type Prediction, type Project, type Run } from '../domain';
 import { classification, regression } from '../ml/metrics';
 import { askWorker, getRunCheckpoint, newModelWorker } from '../ml/session';
 import type { WorkerResponse } from '../ml/protocol';
@@ -12,11 +12,19 @@ import { AudioClip } from './AudioClip';
 import { AssetImage } from './media';
 import { MetricsChart } from './MetricsChart';
 import { RunComparison } from './RunComparison';
+import { DetectedObjects } from './DetectedObjects';
+import { detectionMetrics } from '../detection/metrics';
 
 const percent = (value: number) => `${(100 * value).toFixed(1)}%`;
 const fixed = (value: number | null) => value === null ? '—' : value.toFixed(3);
 
 function stats(run: Run, predictions: Prediction[], threshold: number) {
+  if (isDetection(run.task)) {
+    const metrics = detectionMetrics(predictions.map(item => ({ predicted: item.objects ?? [], expected: item.truth ?? [] })), run.labels.length, threshold);
+    return [{ label: 'mAP@0.50', value: metrics.map50 === null ? '—' : percent(metrics.map50) },
+      { label: 'mAP@0.50–0.95', value: metrics.map === null ? '—' : percent(metrics.map) },
+      { label: 'Precision', value: percent(metrics.precision) }, { label: 'Recall', value: percent(metrics.recall) }];
+  }
   if (isRegression(run.task)) {
     const result = regression(predictions);
     return [{ label: 'MAE', value: fixed(result.mae) }, { label: 'RMSE', value: fixed(result.rmse) }, { label: 'R²', value: fixed(result.r2) }, { label: 'Evaluated examples', value: String(predictions.length) }];
@@ -49,9 +57,13 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
   const groups = [...new Set(supervised.flatMap(item => item.group ? [item.group] : []))];
   const multi = run?.task === 'image-multilabel';
   const isReg = run && isRegression(run.task);
-  const accuracy = useMemo(() => run && !isReg ? classification(examples, run.labels.length, multi, threshold) : undefined, [run, isReg, examples, multi, threshold]);
+  const detection = run && isDetection(run.task);
+  const accuracy = useMemo(() => run && !isReg && !detection ? classification(examples, run.labels.length, multi, threshold) : undefined, [run, isReg, detection, examples, multi, threshold]);
   const errors = accuracy?.examples.filter(item => cell ? item.expected.includes(cell[0]) && item.result.includes(cell[1]) : !item.matched)
     .sort((a, b) => order === 'uncertain' ? a.confidence - b.confidence : b.confidence - a.confidence);
+  const detectionReport = useMemo(() => run && detection && examples.length ? detectionMetrics(examples.map(item => ({
+    predicted: item.objects ?? [], expected: item.truth ?? [],
+  })), run.labels.length, threshold) : undefined, [run, detection, examples, threshold]);
   const residuals = isReg ? regression(examples).examples.toSorted((a, b) => Math.abs(b.residual) - Math.abs(a.residual)) : [];
   const candidates = runs.filter(item => item.id !== run?.id && item.predictions?.length);
   const comparison = candidates.find(item => item.id === compare);
@@ -96,7 +108,7 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
     if (format === 'json') {
       download(JSON.stringify({ task: run.task, split: run.evaluatedOn, labels: run.labels, threshold, metrics: stats(run, examples, threshold), examples }, null, 2), `${name}.json`, 'application/json');
     } else {
-      download(Papa.unparse(examples.map(item => ({ example: item.name, actual: JSON.stringify(item.actual), prediction: JSON.stringify(item.values), source: item.group ?? '' })), { escapeFormulae: true }), `${name}.csv`, 'text/csv');
+      download(Papa.unparse(examples.map(item => ({ example: item.name, actual: JSON.stringify(item.truth ?? item.actual), prediction: JSON.stringify(item.objects ?? item.values), source: item.group ?? '' })), { escapeFormulae: true }), `${name}.csv`, 'text/csv');
     }
   }
 
@@ -113,6 +125,19 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
         </div>}
       </section>
       {comparison && <RunComparison run={run} baseline={comparison} group={group} threshold={threshold} />}
+      {detectionReport && <section className="panel padding">
+        <div className="section-title"><div><h2>Detection results</h2><p>Dashed boxes are annotations. Solid boxes are predictions at the selected confidence.</p></div></div>
+        <div className="table-wrap"><table aria-label="Per-class detection metrics"><thead><tr><th>Class</th><th>Objects</th><th>AP@0.50</th><th>AP@0.50–0.95</th></tr></thead>
+          <tbody>{detectionReport.perClass.map(item => <tr key={run.labels[item.label].id}><th scope="row">{run.labels[item.label].name}</th><td>{item.support}</td><td>{item.ap50 === null ? '—' : percent(item.ap50)}</td><td>{item.ap === null ? '—' : percent(item.ap)}</td></tr>)}</tbody>
+        </table></div>
+        <div className="sample-grid top-gap">{examples.slice(0, 16).flatMap(item => {
+          const sample = project.samples.find(entry => entry.id === item.sampleId);
+          return sample ? [<article className="sample-card" key={sample.id}>
+            <div className="detection-frame"><AssetImage hash={sample.hash} alt={sample.name} /><DetectedObjects labels={run.labels} predicted={(item.objects ?? []).filter(box => box.score >= threshold)} expected={item.truth} /></div>
+            <div className="sample-copy"><strong>{sample.name}</strong><small>{item.truth?.length ?? 0} objects annotated</small></div>
+          </article>] : [];
+        })}</div>
+      </section>}
       {accuracy && examples.length > 0 && <>
         {!multi && <section className="panel padding">
           <div className="section-title"><div><h2>Confusion matrix</h2><p>Rows are actual classes. Columns are predictions.</p></div><label className="checkline"><input type="checkbox" checked={normalized} onChange={event => setNormalized(event.target.checked)} /> Normalize rows</label></div>
@@ -161,7 +186,7 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
       <section className="panel padding form-stack"><h2>Evaluate a run</h2>
         <label>Run<select value={run.id} onChange={event => { setSelected(event.target.value); setGroup(''); setCell(undefined); }} disabled={Boolean(busy)}>{runs.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
         {groups.length > 0 && <label>Source group<select value={group} onChange={event => { setGroup(event.target.value); setCell(undefined); }}><option value="">All groups</option>{groups.map(item => <option key={item}>{item}</option>)}</select></label>}
-        {multi && <label>Label threshold <strong className="mono">{threshold.toFixed(2)}</strong><input type="range" min={0.05} max={0.95} step={0.05} value={threshold} onChange={event => setThreshold(Number(event.target.value))} /></label>}
+        {(multi || detection) && <label>{detection ? 'Detection confidence' : 'Label threshold'} <strong className="mono">{threshold.toFixed(2)}</strong><input type="range" min={0.05} max={0.95} step={0.05} value={threshold} onChange={event => setThreshold(Number(event.target.value))} /></label>}
         <button className="button" disabled={Boolean(busy) || !project.samples.some(item => item.split === 'test' && !item.excluded) || ['running', 'paused'].includes(run.status)} onClick={() => { void evaluateTest(); }}><FlaskConical size={16} /> Evaluate test split</button>
         {busy && <p className="muted" role="status">{busy}</p>}
         <small>Test set used {run.holdoutUses ?? 0} times for this run.</small>

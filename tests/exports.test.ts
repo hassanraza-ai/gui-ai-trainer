@@ -10,6 +10,7 @@ import { parseProject, parseRecipe } from '../src/data/schema';
 import { classification, regression } from '../src/ml/metrics';
 import { graphError } from '../src/ml/spec';
 import { gradCam } from '../src/ml/grad-cam';
+import { detectionMetrics, overlap, suppressBoxes } from '../src/detection/metrics';
 import { fitTable, tableVector } from '../src/ml/preprocess';
 
 ort.env.wasm.numThreads = 1;
@@ -111,6 +112,20 @@ test('tabular preprocessing fits training categories and encodes missing values 
   expect(prep.inputSize).toBe(5);
   expect([...tableVector(prep, { area: 'bad', quality: ' Medium ', color: 'Red' })]).toEqual([0, 2, 0, 1, 0]);
   expect([...tableVector(prep, { area: '6', quality: 'Low', color: '' })]).toEqual([1, 0, 0, 0, 1]);
+});
+
+test('detection metrics match each target once and exclude unsupported classes from mean AP', () => {
+  const expected = { x: 0.1, y: 0.2, width: 0.3, height: 0.4, label: 0 };
+  const accurate = { ...expected, score: 0.9 };
+  const duplicate = { ...expected, score: 0.8 };
+  const wrongClass = { ...expected, label: 1, score: 0.7 };
+  expect(overlap(accurate, expected)).toBeCloseTo(1);
+  expect(suppressBoxes([duplicate, wrongClass, accurate], 0.5)).toEqual([accurate, wrongClass]);
+  const result = detectionMetrics([{ expected: [expected], predicted: [accurate, duplicate, wrongClass] }], 2);
+  expect(result.map).toBeCloseTo(1);
+  expect(result.precision).toBeCloseTo(1 / 3);
+  expect(result.recall).toBeCloseTo(1);
+  expect(result.perClass[1].ap).toBeNull();
 });
 
 test('evaluation metrics account for false positives, residuals and top-k', () => {

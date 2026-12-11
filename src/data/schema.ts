@@ -48,6 +48,7 @@ const feature = z.discriminatedUnion('kind', [
 const preprocess = z.discriminatedUnion('kind', [
   z.looseObject({ kind: z.literal('audio'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('text'), version: z.literal(1) }),
+  z.looseObject({ kind: z.literal('detection'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('image'), size: whole(16, 224), backbone: z.enum(backboneIds).optional() }),
   z.looseObject({ kind: z.literal('table'), features: z.array(feature).min(1).max(48), inputSize: whole(1, 1024),
     target: z.looseObject({ mean: finite, scale: finite.positive() }).optional() }),
@@ -63,11 +64,14 @@ const sample = z.looseObject({
   width: whole(1, 36_000_000).optional(), height: whole(1, 36_000_000).optional(),
   fingerprint: z.string().regex(/^[a-f0-9]{16}$/).optional(), group: z.string().max(1000).optional(),
 });
+const detectionTarget = z.looseObject({ label: whole(0, 127), x: decimal(0, 1), y: decimal(0, 1), width: decimal(0, 1), height: decimal(0, 1) });
 const run = z.looseObject({
   id: key, name: z.string().max(100), notes: z.string().max(1000), createdAt: z.string().datetime(),
   status: z.enum(['running', 'paused', 'completed', 'stopped', 'failed']), config, model, task, labels, augment,
   datasetHash: hash, preprocess: preprocess.optional(), metrics, evaluatedOn: split.optional(),
-  predictions: z.array(z.looseObject({ sampleId: key, name: z.string().max(1000), actual: z.array(finite).max(128), values: z.array(finite).max(128), group: z.string().optional() })).max(3000).optional(),
+  predictions: z.array(z.looseObject({ sampleId: key, name: z.string().max(1000), actual: z.array(finite).max(128), values: z.array(finite).max(128), group: z.string().optional(),
+    objects: z.array(detectionTarget.extend({ score: decimal(0, 1) })).max(100).optional(), truth: z.array(detectionTarget).max(300).optional(),
+  })).max(3000).optional(),
   holdoutUses: whole(0, 1_000_000).optional(), backend: z.string().max(40).optional(),
   checkpoint: whole(1, 200).optional(), bestEpoch: whole(1, 200).optional(), error: z.string().max(20000).optional(),
   trial: z.looseObject({ id: key, index: whole(1, 20), total: whole(8, 20), width: decimal(0.5, 2), dropout: decimal(0, 0.95).nullable(), augmentation: decimal(0, 2).nullable() }).optional(),

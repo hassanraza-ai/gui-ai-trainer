@@ -32,6 +32,10 @@ Create an **Object detection** project. Add classes in Data, open an image, and 
 
 The **Detection dataset formats** panel imports and exports ZIP archives with images, boxes, and dataset splits. It supports COCO bounding-box JSON, YOLO detection labels, and Pascal VOC XML. COCO crowd regions are omitted. Pascal VOC exports round coordinates to whole pixels. [COCO format](https://cocodataset.org/#format-data) · [YOLO format](https://docs.ultralytics.com/datasets/detect/) · [Pascal VOC](http://host.robots.ox.ac.uk/pascal/VOC/)
 
+Use **Train** to fit a convolutional detection head on spatial features from frozen MobileNetV3-Small. The detector supports up to 700 reviewed images per training or evaluation job and up to three objects centered in each grid cell. **Evaluate** shows per-class AP and mAP at IoU thresholds from 0.50 through 0.95. The displayed results use up to 250 examples from the selected split. **Play** overlays boxes and filters them by confidence.
+
+ONNX combines the frozen encoder and trained head. The TensorFlow.js and PyTorch archives include both stages. Detector exports return grid logits with their input and decoding conventions in the model metadata or README. [MobileNetV3 source](https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k)
+
 ## Audio classification and keyword spotting
 
 Open the **Sound classifier** template to train on synthetic tones. For speech or other sounds, create an **Audio classification** or **Keyword spotting** project, then upload labeled files or record examples. Keyword datasets should include a background class and examples from multiple speakers or recording environments.

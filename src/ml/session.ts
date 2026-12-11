@@ -41,7 +41,7 @@ export function useTrainingSession(write: Apply, log: Log) {
   useEffect(() => () => { searchController.current?.abort(); worker.current?.terminate(); }, []);
 
   async function start(project: Project, requested?: Run, candidate?: TrialInput) {
-    if (lock.current || isDetection(project.task) || (searchController.current && !candidate)) return;
+    if (lock.current || (searchController.current && !candidate)) return;
     lock.current = true;
     let run: Run | undefined;
     let activeWorker: Worker | undefined;

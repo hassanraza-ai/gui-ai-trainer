@@ -1,13 +1,14 @@
 import { strToU8, zipSync } from 'fflate';
 import type { Checkpoint } from '../data/db';
 import { reproducibility } from '../data/bundle';
-import { APP_VERSION, isRegression, taskNames, type Project, type Run } from '../domain';
+import { APP_VERSION, isDetection, isRegression, taskNames, type Project, type Run } from '../domain';
 import spectrumSource from '../audio/spectrum.mjs?raw';
 import { classification, regression } from './metrics';
 import { checkpointWeights, toOnnx } from './onnx';
 import license from '../../LICENSE?raw';
 import { backboneBytes, backbones } from './backbones';
 import { pytorchFiles } from './pytorch';
+import { detectionMetrics } from '../detection/metrics';
 import { textAsset, textModelFile, textSource, textTokenizerFile } from '../text/format';
 import embeddingSource from '../text/embedding.mjs?raw';
 import tokenizerLicense from '../../node_modules/@huggingface/tokenizers/LICENSE?raw';
@@ -50,7 +51,7 @@ export function tfFiles(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer
       weightsManifest: [{ paths: ['weights.bin'], weights: tensors.map(({ name, shape }) => ({ name, shape, dtype: 'float32' })) }],
     }),
     'preprocess.json': text({ task: run.task, labels: run.labels.map(label => label.name), ...run.preprocess }),
-    'README.md': strToU8((backbone ? '# Forge TensorFlow.js transfer learning export\n\nUse ONNX Runtime to run backbone.onnx. Its input is named input and has shape [batch, 224, 224, 3]. Pass RGB values in [0, 1] after center cropping and resizing. Feed the features output to the TensorFlow.js model.\n\n' : '# Forge TensorFlow.js export\n\n') + 'Serve these files over HTTP and load model.json with tf.loadLayersModel(). Image inputs are channels-last RGB, center-cropped and scaled to [0, 1]. Use preprocess.json for input dimensions, tabular normalization and target scaling. Audio models include forge-spectrum.mjs for decoding and log-mel preprocessing.\n' +
+    'README.md': strToU8((run.preprocess?.kind === 'detection' ? '# Forge detector export\n\nResize RGB images to 224 × 224 without cropping. Use the spatial_features output of backbone.onnx as the head input. The head returns raw objectness, relative center, square-root width and height, and class logits per anchor in a 7 × 7 grid.\n\n' : backbone ? '# Forge TensorFlow.js transfer learning export\n\nUse ONNX Runtime to run backbone.onnx. Its input is named input and has shape [batch, 224, 224, 3]. Pass RGB values in [0, 1] after center cropping and resizing. Feed the features output to the TensorFlow.js model.\n\n' : '# Forge TensorFlow.js export\n\n') + 'Serve these files over HTTP and load model.json with tf.loadLayersModel(). Image inputs are channels-last RGB, center-cropped and scaled to [0, 1]. Use preprocess.json for input dimensions, tabular normalization and target scaling. Audio models include forge-spectrum.mjs for decoding and log-mel preprocessing.\n' +
       (run.preprocess?.kind === 'text' ? 'Text models take 384 normalized MiniLM features. Load minilm-v1.onnx in ONNX Runtime, construct a Tokenizer from minilm-v1-tokenizer.json and call embedText from forge-embedding.mjs with the tokenizer, Tensor constructor and ONNX session.\n' : '')),
   };
 }
@@ -60,8 +61,9 @@ export function modelCard(project: Project, run: Run) {
   const result = run.predictions ?? [];
   const measured = run.evaluatedOn ?? 'latest epoch preview';
   const regressionMetrics = isRegression(run.task) && result.length ? regression(result) : undefined;
-  const classMetrics = !isRegression(run.task) && result.length ? classification(result, run.labels.length, run.task === 'image-multilabel') : undefined;
-  const score = regressionMetrics ? `MAE ${regressionMetrics.mae.toFixed(3)}, RMSE ${regressionMetrics.rmse.toFixed(3)}` : classMetrics ?
+  const detectorMetrics = isDetection(run.task) && result.length ? detectionMetrics(result.map(item => ({ predicted: item.objects ?? [], expected: item.truth ?? [] })), run.labels.length) : undefined;
+  const classMetrics = !isDetection(run.task) && !isRegression(run.task) && result.length ? classification(result, run.labels.length, run.task === 'image-multilabel') : undefined;
+  const score = detectorMetrics?.map != null ? `mAP@0.50–0.95 ${(100 * detectorMetrics.map).toFixed(1)}%` : regressionMetrics ? `MAE ${regressionMetrics.mae.toFixed(3)}, RMSE ${regressionMetrics.rmse.toFixed(3)}` : classMetrics ?
     `Accuracy ${(classMetrics.accuracy * 100).toFixed(1)}%, macro F1 ${(100 * classMetrics.macroF1).toFixed(1)}%` : 'No evaluation recorded.';
   return [
     `# ${esc(project.name)} — model card`, '', '## Intended use', '', esc(project.description) || `${taskNames[run.task]} on data similar to the training examples.`, '',
@@ -72,6 +74,7 @@ export function modelCard(project: Project, run: Run) {
     '## Reproduce', '', `- Forge: ${APP_VERSION}`, `- Backend: ${run.backend ?? 'Unknown'}`,
     `- Random seed: ${run.config.seed}`, `- Optimizer: ${run.config.optimizer}`, `- Learning rate: ${run.config.learningRate}`,
     `- Batch size: ${run.config.batchSize}`, '', '## License and provenance', '',
+    ...(isDetection(run.task) ? [`Frozen spatial MobileNetV3-Small encoder: ${backbones['mobilenet-v3-small'].source} (Apache-2.0).`, ''] : []),
     ...(run.model.backbone ? [`Frozen ImageNet-1k backbone: ${backbones[run.model.backbone].source} (Apache-2.0).`, ''] : []),
     ...(run.preprocess?.kind === 'text' ? [`Frozen English MiniLM encoder: ${textSource} (Apache-2.0). The encoder uses the first 126 WordPieces.`, ''] : []),
     'Review the rights for the training data and intended use before distributing this model. The project owner sets the model license.', '',
@@ -79,8 +82,9 @@ export function modelCard(project: Project, run: Run) {
 }
 
 export function backboneNotices(run: Run): Record<string, Uint8Array> {
-  if (!run.model.backbone) return {};
-  const info = backbones[run.model.backbone];
+  const pretrained = isDetection(run.task) ? 'mobilenet-v3-small' : run.model.backbone;
+  if (!pretrained) return {};
+  const info = backbones[pretrained];
   return {
     'backbone-LICENSE.txt': strToU8(license),
     'backbone-NOTICE.txt': strToU8(`Original ImageNet-1k weights and model from timm contributors.\nSource: ${info.source}\nLicense: Apache-2.0.\nForge removed the classifier and converted the frozen feature extractor to ONNX.\n`),
@@ -88,13 +92,20 @@ export function backboneNotices(run: Run): Record<string, Uint8Array> {
 }
 
 export async function completeOnnx(run: Run, checkpoint: Checkpoint) {
-  const backbone = run.model.backbone ? await backboneBytes(run.model.backbone) : undefined;
+  const backbone = await exportBackbone(run);
   return toOnnx(run, checkpoint, backbone);
 }
 
+async function exportBackbone(run: Run) {
+  if (run.preprocess?.kind === 'detection') {
+    const { detectorBackboneBytes } = await import('../detection/spatial');
+    return (await detectorBackboneBytes(document.baseURI)).buffer;
+  }
+  return run.model.backbone ? backboneBytes(run.model.backbone) : undefined;
+}
+
 export async function exportModel(type: ExportType, project: Project, run: Run, checkpoint: Checkpoint) {
-  const frozen = run.model.backbone;
-  const backbone = frozen && (type === 'tfjs' || type === 'pytorch') ? await backboneBytes(frozen) : undefined;
+  const backbone = type === 'tfjs' || type === 'pytorch' ? await exportBackbone(run) : undefined;
   switch (type) {
     case 'tfjs': return zip({ ...tfFiles(run, checkpoint, backbone), ...backboneNotices(run), ...(run.preprocess?.kind === 'text' ? await textBrowserFiles() : {}) });
     case 'onnx': return completeOnnx(run, checkpoint);

@@ -73,7 +73,7 @@ export interface Graph { edges: Array<{ source: GraphNode; target: GraphNode }>;
 
 export type Column = { name: string; kind: 'number' | 'category'; encoding?: 'ordinal' };
 export type Feature = { name: string; kind: 'number'; mean: number; scale: number } | { name: string; kind: 'category'; values: string[]; encoding?: 'ordinal' };
-export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'audio'; version: 1 } | { kind: 'text'; version: 1 } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number } };
+export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'audio'; version: 1 } | { kind: 'text'; version: 1 } | { kind: 'detection'; version: 1 } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number } };
 
 export interface Epoch {
   epoch: number;
@@ -91,6 +91,8 @@ export interface Prediction {
   actual: number[];
   values: number[];
   group?: string;
+  objects?: Array<{ x: number; y: number; width: number; height: number; label: number; score: number }>;
+  truth?: Array<{ x: number; y: number; width: number; height: number; label: number }>;
 }
 export interface SearchTrial {
   id: string;
@@ -203,6 +205,11 @@ export const defaultGraph: Graph = {
 };
 
 export function makeModel(task: Task): ModelSpec {
+  if (isDetection(task)) return { name: 'MobileNetV3 spatial detector', imageSize: 224,
+    layers: [
+      { id: 'detector_projection', type: 'conv', filters: 24, kernel: 1, stride: 1, activation: 'relu' },
+      { id: 'detector_conv', type: 'conv', filters: 24, kernel: 3, stride: 1, activation: 'relu' },
+    ] };
   const layers: Layer[] = isImage(task) || isAudio(task) ? [
     { id: uid(), type: 'conv', filters: 8, kernel: 3, stride: 1, activation: 'relu' },
     { id: uid(), type: 'maxpool', size: 2 },
@@ -215,6 +222,11 @@ export function makeModel(task: Task): ModelSpec {
     { id: uid(), type: 'dense', units: 12, activation: 'relu' },
   ];
   return { name: isAudio(task) ? 'Spectrogram CNN' : isImage(task) ? 'Tiny CNN' : isText(task) ? 'MiniLM classifier head' : 'Tabular MLP', imageSize: 32, layers };
+}
+
+export function updateDetectorModel(project: Project): Project {
+  return isDetection(project.task) && project.model.imageSize !== 224 && !project.runs.length
+    ? { ...project, model: makeModel(project.task) } : project;
 }
 
 export function createProject(name: string, task: Task, description = ''): Project {

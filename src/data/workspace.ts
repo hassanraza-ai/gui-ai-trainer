@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clearWorkspaceData, db, forgetProject } from './db';
-import { errorMessage, uid, type Project } from '../domain';
+import { errorMessage, uid, updateDetectorModel, type Project } from '../domain';
 
 type Update = (current: Project) => Project;
 type History = { past: Project[]; future: Project[] };
@@ -28,8 +28,9 @@ export function useWorkspace() {
     let mounted = true;
     Promise.all([db.projects.orderBy('updatedAt').reverse().toArray(), db.preferences.get('active')]).then(([loaded, saved]) => {
       if (!mounted) return;
-      currentProjects.current = loaded;
-      setProjects(loaded);
+      const projects = loaded.map(updateDetectorModel);
+      currentProjects.current = projects;
+      setProjects(projects);
       let lastActive = saved?.value;
       try { lastActive = localStorage.getItem(activeKey) ?? lastActive; }
       catch { /* IndexedDB already supplied a fallback. */ }
@@ -106,7 +107,7 @@ export function useWorkspace() {
   }
 
   async function add(project: Project) {
-    await save(project);
+    await save(updateDetectorModel(project));
     select(project.id);
   }
 

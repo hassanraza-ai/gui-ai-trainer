@@ -2,15 +2,17 @@ import { readClip } from '../audio/clips';
 import { logMel } from '../audio/spectrum.mjs';
 import { db, type Checkpoint } from '../data/db';
 import { imageVector, seeded } from '../data/dataset';
-import { errorMessage, isText, outputSize, type Augment, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
+import { errorMessage, isDetection, isText, outputSize, type Augment, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
 import { exampleVector, epochOrder, prepare, tableVector, type Example } from './preprocess';
-import { buildModel, layers, loadModel, saveModel, setBackend, tf, updateLearningRate } from './tensorflow';
+import { buildModel, layers, loadModel, restoreTrainingModel, saveModel, setBackend, tf, updateLearningRate } from './tensorflow';
 import { backboneNames } from './backbones';
 import type { Extractor } from './backbone-runtime';
 import type { TextEncoderSession } from '../text/minilm';
 import { elements } from './spec';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 import { gradCam } from './grad-cam';
+import type { DetectorExtractor } from '../detection/spatial';
+import { decodeDetections, detectionTargets } from '../detection/encoding';
 
 const scope = self as DedicatedWorkerGlobalScope;
 const graphicsFailure = /webgl|gpu|glsl|context lost|framebuffer|texture size|render target|not enough space for an image/i;
@@ -19,7 +21,7 @@ let stopped = false;
 let paused = false;
 let pauseResolve: (() => void) | undefined;
 let training = false;
-type Encoders = { image?: Extractor; text?: TextEncoderSession };
+type Encoders = { image?: Extractor; text?: TextEncoderSession; detector?: DetectorExtractor };
 let cachedModel: { key: string; model: layers.LayersModel; encoders: Encoders } | undefined;
 let predictionQueue = Promise.resolve();
 
@@ -85,7 +87,7 @@ function unscale(values: number[], preprocess: Preprocess) {
   return target ? values.map(value => value * target.scale + target.mean) : values;
 }
 
-async function predictions(model: layers.LayersModel, items: Example[], preprocess: Preprocess, shape: number[], batchSize: number) {
+async function predictions(model: layers.LayersModel, items: Example[], preprocess: Preprocess, shape: number[], batchSize: number, run: Run) {
   const results: Prediction[] = [];
   for (let index = 0; index < items.length; index += batchSize) {
     const batch = items.slice(index, index + batchSize);
@@ -95,9 +97,13 @@ async function predictions(model: layers.LayersModel, items: Example[], preproce
       result = model.predict(xs);
       if (Array.isArray(result)) throw new Error('This model has more than one output.');
       const output = await result.array() as number[][];
-      batch.forEach(({ sample, y }, offset) => results.push({
-        sampleId: sample.id, name: sample.name, actual: unscale(y, preprocess), values: unscale(output[offset], preprocess), group: sample.group,
-      }));
+      batch.forEach(({ sample, y }, offset) => {
+        const record = { sampleId: sample.id, name: sample.name, group: sample.group };
+        if (preprocess.kind === 'detection') {
+          results.push({ ...record, actual: [], values: [],
+            objects: decodeDetections(output[offset], run.labels.length), truth: detectionTargets(sample.boxes ?? [], run.labels) });
+        } else results.push({ ...record, actual: unscale(y, preprocess), values: unscale(output[offset], preprocess) });
+      });
     } finally { tf.dispose([xs, ys, ...(result ? Array.isArray(result) ? result : [result] : [])]); }
   }
   return results;
@@ -112,6 +118,11 @@ function learningRate(run: Run, epoch: number) {
 }
 
 async function encodersFor(run: Run): Promise<Encoders> {
+  if (isDetection(run.task)) {
+    send({ type: 'progress', message: 'Loading spatial MobileNet features…' });
+    const { createDetectorExtractor } = await import('../detection/spatial');
+    return { detector: await createDetectorExtractor(baseUrl) };
+  }
   if (isText(run.task)) {
     send({ type: 'progress', message: 'Loading frozen MiniLM weights…' });
     const { createTextEncoder } = await import('../text/minilm');
@@ -125,7 +136,7 @@ async function encodersFor(run: Run): Promise<Encoders> {
 }
 
 async function releaseEncoders(encoders: Encoders | undefined) {
-  await (encoders?.image?.release() ?? encoders?.text?.release());
+  await (encoders?.image?.release() ?? encoders?.text?.release() ?? encoders?.detector?.release());
 }
 
 async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu = false) {
@@ -138,8 +149,9 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
     const prepared = await prepare(project, aug, message => send({ type: 'progress', message }), () => stopped, checkpoint?.progress?.preprocess ?? run.preprocess, encoders)
       .finally(() => releaseEncoders(encoders));
     const { preprocess, shape, samples, useAugment } = prepared;
-    model = checkpoint ? await loadModel(checkpoint, true) : buildModel(run.model, shape, outputSize(run.task, run.labels), run.task, run.config);
+    model = checkpoint ? await restoreTrainingModel(checkpoint, run) : buildModel(run.model, shape, outputSize(run.task, run.labels), run.task, run.config);
     const config = run.config;
+    const detection = preprocess.kind === 'detection';
     let history = checkpoint?.progress?.metrics ?? run.metrics;
     let bestEpoch = checkpoint?.progress?.bestEpoch ?? run.bestEpoch ?? 0;
     let bestLoss = history.find(metric => metric.epoch === bestEpoch)?.valLoss ?? history.find(metric => metric.epoch === bestEpoch)?.loss ?? Infinity;
@@ -162,20 +174,20 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
       const scale = preprocess.kind === 'table' ? preprocess.target?.scale ?? 1 : 1;
       const metric: Epoch = {
         epoch, loss: fitted.loss, valLoss: validation?.loss ?? null,
-        score: fitted.score * scale, valScore: validation ? validation.score * scale : null,
+        score: detection ? null : fitted.score * scale, valScore: !detection && validation ? validation.score * scale : null,
         seconds, learningRate: rate, samplesPerSecond: fitted.complete / Math.max(0.001, seconds),
       };
       history = [...history, metric];
       const loss = metric.valLoss ?? metric.loss;
       if (loss < bestLoss - 0.00001) { bestEpoch = epoch; bestLoss = loss; }
-      const saved = await saveModel(model, run.id, epoch);
+      const saved = await saveModel(model, run.id, epoch, detection);
       saved.progress = { metrics: history, preprocess, bestEpoch, backend };
       const keep = new Set([epoch, bestEpoch, ...history.toSorted((a, b) => (a.valLoss ?? a.loss) - (b.valLoss ?? b.loss)).slice(0, 3).map(item => item.epoch)]);
       await db.transaction('rw', db.checkpoints, async () => {
         await db.checkpoints.put(saved);
         await db.checkpoints.where('runId').equals(run.id).and(item => !keep.has(item.epoch)).delete();
       });
-      send({ type: 'epoch', metric, bestEpoch, predictions: await predictions(model, scored.slice(0, 9), preprocess, shape, config.batchSize) });
+      send({ type: 'epoch', metric, bestEpoch, predictions: await predictions(model, scored.slice(0, 9), preprocess, shape, config.batchSize, run) });
       if (config.patience > 0 && epoch - bestEpoch >= config.patience && samples.val.length) { reason = 'Stopped early because validation loss leveled off.'; break; }
       if (config.timeBudget && performance.now() - started >= config.timeBudget * 60_000) { reason = 'Training finished at the end of its time budget.'; break; }
     }
@@ -190,7 +202,7 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
           model = await loadModel(best);
         }
       }
-      computed = await predictions(model, scored.slice(0, 3000), preprocess, shape, config.batchSize);
+      computed = await predictions(model, scored.slice(0, detection ? 250 : 3000), preprocess, shape, config.batchSize, run);
     }
     send({ type: 'finish', status: stopped ? 'stopped' : 'completed', message: stopped ? 'Training stopped.' : reason, predictions: computed, evaluatedOn });
   } catch (error) {
@@ -216,7 +228,7 @@ async function score(request: Extract<WorkerRequest, { type: 'score' }>) {
   if (!prepared.samples.test.length) throw new Error('This dataset has no held-out test examples.');
   const model = await loadModel(request.checkpoint);
   try {
-    const result = await predictions(model, prepared.samples.test.slice(0, 3000), prepared.preprocess, prepared.shape, request.run.config.batchSize);
+    const result = await predictions(model, prepared.samples.test.slice(0, prepared.preprocess.kind === 'detection' ? 250 : 3000), prepared.preprocess, prepared.shape, request.run.config.batchSize, request.run);
     send({ type: 'score', predictions: result });
   } finally { model.dispose(); }
 }
@@ -242,7 +254,10 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
   }
   const { model, encoders } = cachedModel;
   let values: Float32Array;
-  if (preprocess.kind === 'text') {
+  if (preprocess.kind === 'detection') {
+    if (!(input instanceof Blob) || !encoders.detector) throw new Error('Choose an image for object detection.');
+    values = await encoders.detector.encode(input);
+  } else if (preprocess.kind === 'text') {
     if (!(input instanceof Blob) || !encoders.text) throw new Error('Enter text to classify.');
     values = await encoders.text.encode(await input.text());
   } else if (preprocess.kind === 'audio') {
@@ -267,7 +282,11 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
       heat = gradCam(model, tensor, explainClass);
     }
     const heatmap = heat && { width: heat.shape[1], height: heat.shape[0], values: Float32Array.from(await heat.data()) };
-    send({ type: 'prediction', id, values: unscale(Array.from(await result.data()), preprocess), milliseconds: performance.now() - start, backend: encoders.image || encoders.text ? `${tf.getBackend()} + WASM` : tf.getBackend(), heatmap });
+    const output = Array.from(await result.data());
+    const detection = preprocess.kind === 'detection';
+    send({ type: 'prediction', id, values: detection ? [] : unscale(output, preprocess),
+      objects: detection ? decodeDetections(output, run.labels.length) : undefined,
+      milliseconds: performance.now() - start, backend: encoders.image || encoders.text || encoders.detector ? `${tf.getBackend()} + WASM` : tf.getBackend(), heatmap });
   } finally { tf.dispose([tensor, result, heat]); }
 }
 

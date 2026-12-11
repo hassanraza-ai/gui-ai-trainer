@@ -1,8 +1,10 @@
 import * as tf from '@tensorflow/tfjs';
 import * as layers from '@tensorflow/tfjs-layers';
 import type { Checkpoint } from '../data/db';
-import { isRegression, type Layer, type ModelSpec, type Task, type TrainConfig } from '../domain';
+import { isDetection, isRegression, type Run, type Layer, type ModelSpec, type Task, type TrainConfig } from '../domain';
 import { headActivation } from './spec';
+import { detectionChannels } from '../detection/encoding';
+import { detectionLoss } from '../detection/loss';
 
 export { tf, layers };
 
@@ -62,7 +64,11 @@ function optimizer(config: TrainConfig) {
   return tf.train.adam(config.learningRate);
 }
 
-export function compile(model: layers.LayersModel, task: Task, config: TrainConfig) {
+export function compile(model: layers.LayersModel, task: Task, config: TrainConfig, classes = 0) {
+  if (isDetection(task)) {
+    model.compile({ optimizer: optimizer(config), loss: detectionLoss(classes) });
+    return;
+  }
   model.compile({
     optimizer: optimizer(config),
     loss: trainLoss(task, config),
@@ -74,12 +80,14 @@ export function buildModel(spec: ModelSpec, shape: number[], outputs: number, ta
   const input = layers.input({ name: 'input', shape });
   let value = input;
   spec.layers.filter(layer => !layer.disabled).forEach((layer, index) => { value = createLayer(layer, config.seed + index + 1).apply(value) as layers.SymbolicTensor; });
-  const prediction = layers.layers.dense({
-    name: 'prediction', units: outputs, activation: headActivation({ task }),
+  const detection = isDetection(task);
+  const logits = layers.layers.dense({
+    name: 'prediction', units: detection ? detectionChannels(outputs) : outputs, activation: headActivation({ task }),
     kernelInitializer: layers.initializers.glorotUniform({ seed: config.seed + 213 }),
   }).apply(value) as layers.SymbolicTensor;
+  const prediction = detection ? layers.layers.flatten({ name: 'detection_grid' }).apply(logits) as layers.SymbolicTensor : logits;
   const model = layers.model({ inputs: input, outputs: prediction });
-  compile(model, task, config);
+  compile(model, task, config, outputs);
   return model;
 }
 
@@ -90,15 +98,41 @@ export function loadModel(checkpoint: Checkpoint, restoreOptimizer = false) {
   }), { strict: false });
 }
 
-export async function saveModel(model: layers.LayersModel, runId: string, epoch: number): Promise<Checkpoint> {
+export async function restoreTrainingModel(checkpoint: Checkpoint, run: Run) {
+  if (!isDetection(run.task)) return loadModel(checkpoint, true);
+  const model = await loadModel(checkpoint);
+  compile(model, run.task, run.config, run.labels.length);
+  const specs = checkpoint.specs as tf.io.WeightsManifestEntry[];
+  const decoded = tf.io.decodeWeights(checkpoint.weights, specs);
+  try {
+    const weights = specs.filter(spec => spec.group === 'optimizer').map(spec => ({ name: spec.name, tensor: decoded[spec.name] }));
+    if (weights.length) await model.optimizer.setWeights(weights);
+    return model;
+  } catch (error) {
+    model.optimizer.dispose();
+    model.dispose();
+    throw error;
+  } finally { tf.dispose(Object.values(decoded)); }
+}
+
+export async function saveModel(model: layers.LayersModel, runId: string, epoch: number, customLoss = false): Promise<Checkpoint> {
   let result: Checkpoint | undefined;
   await model.save(tf.io.withSaveHandler(async artifacts => {
     const { modelTopology, weightSpecs, weightData, trainingConfig } = artifacts;
     if (!modelTopology || !weightSpecs || !weightData) throw new Error('TensorFlow.js did not return complete checkpoint data.');
-    const weights = Array.isArray(weightData) ? tf.io.concatenateArrayBuffers(weightData) : weightData;
+    let weights = Array.isArray(weightData) ? tf.io.concatenateArrayBuffers(weightData) : weightData;
+    if (customLoss && model.optimizer) {
+      // LayersModel can't serialize a custom loss. Save the optimizer tensors alongside the head.
+      const named = await model.optimizer.getWeights();
+      try {
+        const optimizerWeights = await tf.io.encodeWeights(named, 'optimizer');
+        weights = tf.io.concatenateArrayBuffers([weights, optimizerWeights.data]);
+        weightSpecs.push(...optimizerWeights.specs);
+      } finally { named.find(item => item.name === 'iter')?.tensor.dispose(); }
+    }
     result = { runId, epoch, topology: modelTopology, specs: weightSpecs, weights, trainingConfig };
     return { modelArtifactsInfo: tf.io.getModelArtifactsInfoForJSON(artifacts) };
-  }), { includeOptimizer: true });
+  }), { includeOptimizer: !customLoss });
   if (!result) throw new Error('Unable to save the training checkpoint.');
   return result;
 }

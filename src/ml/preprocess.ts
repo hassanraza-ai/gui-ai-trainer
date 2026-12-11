@@ -1,12 +1,14 @@
 import { getAsset } from '../data/db';
 import { datasetHealth, imageVector, numberValue, readRow, seeded, shuffle } from '../data/dataset';
-import { isAudio, isImage, isRegression, isText, type Augment, type Feature, type Preprocess, type Project, type Sample } from '../domain';
+import { isAudio, isDetection, isImage, isRegression, isText, type Augment, type Feature, type Preprocess, type Project, type Sample } from '../domain';
 import { elements, inputShape, memoryLimit, projectModelInfo } from './spec';
 
 import { readClip } from '../audio/clips';
 import { logMel } from '../audio/spectrum.mjs';
 import type { Extractor } from './backbone-runtime';
 import type { TextEncoderSession } from '../text/minilm';
+import type { DetectorExtractor } from '../detection/spatial';
+import { detectionTargets, encodeDetections } from '../detection/encoding';
 
 export type TablePrep = Extract<Preprocess, { kind: 'table' }>;
 export interface Example { sample: Sample; row?: string[]; blob?: Blob; x?: Float32Array; y: number[] }
@@ -82,21 +84,24 @@ function labelVector(project: Project, sample: Sample, row: string[] | undefined
   return project.labels.map(label => Number(sample.labels.includes(label.id)));
 }
 
-export async function prepare(project: Project, augment: Augment | undefined, progress: (message: string) => void, stopped: () => boolean, existing: Preprocess | undefined, encoders: { image?: Extractor; text?: TextEncoderSession }, splitOnly?: Sample['split']) {
+export async function prepare(project: Project, augment: Augment | undefined, progress: (message: string) => void, stopped: () => boolean, existing: Preprocess | undefined, encoders: { image?: Extractor; text?: TextEncoderSession; detector?: DetectorExtractor }, splitOnly?: Sample['split']) {
   const health = datasetHealth(project);
   if (health.split.train < 2) throw new Error('Add at least two labeled training examples.');
   if (health.exactLeaks) throw new Error('The same sample is in multiple splits. Resolve the reported split leak in Data.');
   const image = isImage(project.task);
   const audio = isAudio(project.task);
   const text = isText(project.task);
+  const detection = isDetection(project.task);
   const extractor = encoders.image;
   if (health.labeled.length > (image ? 5000 : 10000)) throw new Error(`Limit training to ${image ? '5,000 images' : '10,000 rows'} per run.`);
   if (!isRegression(project.task)) {
     const noTrain = project.labels.filter(label => !health.labeled.some(sample => sample.split === 'train' && sample.labels.includes(label.id)));
     if (noTrain.length) throw new Error(`Add training examples for ${noTrain.map(label => label.name).join(', ')}.`);
-    if (project.task !== 'image-multilabel' && project.labels.length < 2) throw new Error('Add at least two classes for classification.');
+    if (!detection && project.task !== 'image-multilabel' && project.labels.length < 2) throw new Error('Add at least two classes for classification.');
   }
   const preparedSamples = health.labeled.filter(sample => splitOnly ? sample.split === splitOnly : sample.split !== 'test');
+  if (detection && preparedSamples.length > 700) throw new Error('Use up to 700 reviewed images per training or evaluation split for this detector.');
+  if (detection && !project.labels.length) throw new Error('Add at least one detection class.');
   const rows = new Map<string, string[]>();
   if (!image && !audio && !text) {
     const needed = splitOnly && !existing ? health.labeled.filter(sample => sample.split === 'train' || sample.split === splitOnly) : preparedSamples;
@@ -106,7 +111,7 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
       if (index % 20 === 0) progress(`Reading row ${index + 1} of ${needed.length}`);
     }
   }
-  const preprocess: Preprocess = existing ?? (text ? { kind: 'text', version: 1 } : audio ? { kind: 'audio', version: 1 } : image ? { kind: 'image', size: project.model.imageSize, backbone: project.model.backbone } :
+  const preprocess: Preprocess = existing ?? (detection ? { kind: 'detection', version: 1 } : text ? { kind: 'text', version: 1 } : audio ? { kind: 'audio', version: 1 } : image ? { kind: 'image', size: project.model.imageSize, backbone: project.model.backbone } :
     fitTable(project, health.labeled.filter(sample => sample.split === 'train').map(sample => rows.get(sample.id)!)));
   if (preprocess.kind === 'image' && preprocess.backbone !== extractor?.id) throw new Error('The checkpoint and pretrained backbone do not match.');
   const shape = inputShape(project, preprocess);
@@ -125,7 +130,12 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
     if (stopped()) throw new Error('Training stopped during preparation.');
     const row = rows.get(sample.id);
     const item: Example = { sample, row, y: labelVector(project, sample, row, preprocess) };
-    if (preprocess.kind === 'text') {
+    if (preprocess.kind === 'detection') {
+      if (!encoders.detector) throw new Error('The spatial MobileNet encoder is unavailable.');
+      try { item.y = encodeDetections(detectionTargets(sample.boxes ?? [], project.labels), project.labels.length); }
+      catch (error) { throw new Error(`“${sample.name}” could not be encoded. ${(error as Error).message}`); }
+      item.x = await encoders.detector.encode(await getAsset(sample.hash));
+    } else if (preprocess.kind === 'text') {
       if (!encoders.text) throw new Error('MiniLM is unavailable.');
       item.x = await encoders.text.encode(await (await getAsset(sample.hash)).text());
     } else if (preprocess.kind === 'audio' && usedBytes < maxCache) {
@@ -139,9 +149,9 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
       usedBytes += item.x.byteLength;
     } else if (preprocess.kind === 'table') item.x = tableVector(preprocess, rowValues(project, row!));
     samples[sample.split].push(item);
-    if (index % 15 === 0) progress(`${extractor || text ? 'Extracting features' : 'Preparing examples'} · ${index + 1} of ${preparedSamples.length}`);
+    if (index % 15 === 0) progress(`${extractor || text || detection ? 'Extracting features' : 'Preparing examples'} · ${index + 1} of ${preparedSamples.length}`);
   }
-  return { preprocess, shape, samples, useAugment: useAugment && !extractor };
+  return { preprocess, shape, samples, useAugment: useAugment && !extractor && !detection };
 }
 
 export async function exampleVector(example: Example, preprocess: Preprocess, aug?: Augment, random?: () => number) {

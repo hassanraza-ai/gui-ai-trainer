@@ -74,8 +74,9 @@ export default function TrainStudio({ project, update, log, training, next, data
   const config = project.config;
   const health = datasetHealth(project);
   const estimate = projectModelInfo(project);
-  const blocked = graphError(project.graph) ?? (health.split.train < 2 ? 'Add at least two labeled training examples.' : estimate.error) ??
+  const blocked = graphError(project.graph) ?? (health.split.train < 2 ? (isDetection(project.task) ? 'Review at least two training images and draw a box for each class.' : 'Add at least two labeled training examples.') : estimate.error) ??
     (estimate.memory > memoryLimit ? 'Reduce the batch size or model width to fit the training budget.' : undefined);
+  const detection = isDetection(run?.task ?? project.task);
   const regression = isRegression(run?.task ?? project.task);
   const score = regression ? 'MAE' : 'Accuracy';
   const adjust = smoothing ? smooth : (values: Array<number | null>) => values;
@@ -97,7 +98,6 @@ export default function TrainStudio({ project, update, log, training, next, data
     if (run) update(value => ({ ...value, runs: value.runs.map(item => item.id === run.id ? { ...item, ...changes } : item) }), false);
   }
 
-  if (isDetection(project.task)) return <Empty icon={<Activity size={24} />} title="Annotate your detection dataset" description="Draw boxes and export a detection dataset from Data. Detector training is in development." action={<button className="button primary" onClick={data}>Open Data <ArrowRight size={15} /></button>} />;
   return <div className="studio-grid">
     <div className="flow-stack">
       <section className="panel padding">
@@ -111,7 +111,7 @@ export default function TrainStudio({ project, update, log, training, next, data
             <button className="button primary" disabled={Boolean(blocked) || runningElsewhere} onClick={() => { setSelection(''); void training.start(project); }}><Play size={16} /> Train model</button>
             {recoverable && <button className="button" onClick={() => { void training.start(project, run); }}>{run.checkpoint ? `Resume from epoch ${run.checkpoint}` : 'Restart interrupted run'}</button>}
           </>)}
-          {!active && !search && <button className="button" onClick={() => setBridge(true)}><Cloud size={16} /> Compute Bridge</button>}
+          {!active && !search && !detection && <button className="button" onClick={() => setBridge(true)}><Cloud size={16} /> Compute Bridge</button>}
           {run?.checkpoint && <button className="button" onClick={next}>Evaluate checkpoint <ArrowRight size={15} /></button>}
         </div>
         {active && <><progress className="training-progress" value={training.fraction} max={1} aria-label="Training progress" /><div className="status-meta" role="status">{training.message}{remaining !== undefined && <span><Timer size={14} /> {remaining.toFixed(0)} s estimated left</span>}</div></>}
@@ -119,18 +119,18 @@ export default function TrainStudio({ project, update, log, training, next, data
         {blocked && !active && <p className="negative top-gap" role="status">{blocked} {health.split.train < 2 && <button className="text-button" onClick={data}>Open Data <ArrowRight size={14} /></button>}</p>}
         {run?.error && <p className="negative top-gap">{run.error}</p>}
       </section>
-      <AutoML project={project} training={training} update={update} blocked={blocked ?? (!health.split.val ? 'Add labeled validation examples to rank trials.' : undefined)} />
+      {!detection && <AutoML project={project} training={training} update={update} blocked={blocked ?? (!health.split.val ? 'Add labeled validation examples to rank trials.' : undefined)} />}
       <div className="stat-tiles">
         {[
           { name: 'Epoch', value: run ? `${latest?.epoch ?? 0}/${run.config.epochs}` : '—' },
           { name: 'Training loss', value: metricValue(latest?.loss) },
-          { name: `Validation ${score}`, value: metricValue(latest?.valScore, !regression) },
+          detection ? { name: 'Validation loss', value: metricValue(latest?.valLoss) } : { name: `Validation ${score}`, value: metricValue(latest?.valScore, !regression) },
           { name: 'Examples / sec', value: latest?.samplesPerSecond.toFixed(1) ?? '—' },
         ].map(item => <div className="panel stat-tile" key={item.name}><small>{item.name}</small><strong>{item.value}</strong></div>)}
       </div>
       <section className="panel padding">
         <div className="section-title"><div><h2>Learning curves</h2><p>Training and validation metrics by epoch.</p></div>
-          <div className="row-actions">{(['loss', 'score', 'rate'] as const).map(item => <button key={item} className={`button small ${chart === item ? 'primary' : ''}`} aria-pressed={chart === item} onClick={() => setChart(item)}>{item === 'loss' ? 'Loss' : item === 'score' ? score : 'Rate'}</button>)}</div></div>
+          <div className="row-actions">{(['loss', 'score', 'rate'] as const).filter(item => !detection || item !== 'score').map(item => <button key={item} className={`button small ${chart === item ? 'primary' : ''}`} aria-pressed={chart === item} onClick={() => setChart(item)}>{item === 'loss' ? 'Loss' : item === 'score' ? score : 'Rate'}</button>)}</div></div>
         {latest ? <>
           <MetricsChart series={series} label={`${chart === 'score' ? score : chart} by epoch`} floor={0} ceiling={chart === 'score' && !regression ? 1 : undefined} />
           <label className="checkline muted"><input type="checkbox" checked={smoothing} disabled={chart === 'rate'} onChange={event => setSmoothing(event.target.checked)} /> Smooth curves</label>
@@ -139,7 +139,7 @@ export default function TrainStudio({ project, update, log, training, next, data
             latest.loss < (metrics.at(-3)?.loss ?? 0) && <p className="notice top-gap">Validation loss is rising while training loss falls. Additional examples, dropout or augmentation may improve generalization.</p>}
         </> : <Empty icon={<Gauge size={24} />} title="No training metrics yet" description="Loss and validation metrics appear here after the first epoch." />}
       </section>
-      {run && <SamplePredictions run={run} project={project} />}
+      {run && !detection && <SamplePredictions run={run} project={project} />}
     </div>
     <aside className="flow-stack">
       <section className="panel padding form-stack">

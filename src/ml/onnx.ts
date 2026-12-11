@@ -3,6 +3,7 @@ import apache from '../../LICENSE?raw';
 import type { Checkpoint } from '../data/db';
 import { isRegression, type Activation, type Layer, type Run } from '../domain';
 import { backbones } from './backbones';
+import { detectionFields, detectionOutputSize, detectorAnchors, detectorGrid } from '../detection/encoding';
 import { headActivation, inspectModel, runInput } from './spec';
 
 type Tensor = { name: string; shape: number[]; values: Float32Array<ArrayBuffer> };
@@ -36,7 +37,8 @@ const string = (name: string, value: string): onnx.IAttributeProto => ({ name, t
 export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer) {
   const shape = runInput(run);
   const outputs = isRegression(run.task) ? 1 : run.labels.length;
-  const validated = inspectModel(run.model, shape, outputs, 1);
+  const detection = run.preprocess?.kind === 'detection';
+  const validated = inspectModel(run.model, shape, outputs, 1, detection);
   if (validated.error) throw new Error(validated.error);
   const weights = checkpointWeights(checkpoint);
   const pick = (name: string, ending: string) => {
@@ -118,6 +120,7 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
     }
   }
   dense('prediction', headActivation(run));
+  if (detection) node('Flatten', [], [int('axis', 1)]);
   const target = run.preprocess?.kind === 'table' ? run.preprocess.target : undefined;
   if (target) {
     node('Mul', [addWeight({ name: 'target_scale', shape: [], values: new Float32Array([target.scale]) })]);
@@ -129,17 +132,19 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
   });
   const model: onnx.IModelProto = {
     irVersion: 8, opsetImport: [{ domain: '', version: 13 }], producerName: 'Forge', producerVersion: '0.1.0',
-    graph: { name: run.model.name, node: nodes, initializer: initializers, input: [descriptor('input', shape)], output: [descriptor('prediction', [outputs])] },
+    graph: { name: run.model.name, node: nodes, initializer: initializers, input: [descriptor('input', shape)], output: [descriptor('prediction', [detection ? detectionOutputSize(outputs) : outputs])] },
     metadataProps: [{ key: 'forge.preprocess', value: JSON.stringify(run.preprocess) }, { key: 'forge.labels', value: JSON.stringify(run.labels.map(label => label.name)) }, { key: 'forge.task', value: run.task }],
   };
-  if (run.model.backbone) {
+  const pretrained = detection ? 'mobilenet-v3-small' : run.model.backbone;
+  if (pretrained) {
     if (!backbone) throw new Error('The pretrained weights are required to export the complete model.');
     const source = onnx.ModelProto.decode(new Uint8Array(backbone));
     const graph = source.graph;
+    const features = detection ? 'spatial_features' : 'features';
     if (!graph || graph.input?.length !== 1 || graph.input[0].name !== 'input' || graph.output?.length !== 1 ||
-        graph.output[0].name !== 'features' || source.opsetImport.length !== 1 ||
+        graph.output[0].name !== features || source.opsetImport.length !== 1 ||
         Number(source.opsetImport[0].version) !== 13) throw new Error('The pretrained backbone has an incompatible ONNX graph.');
-    const name = (value: string) => value === 'input' ? 'features' : value === 'prediction' ? value : `forge_head/${value}`;
+    const name = (value: string) => value === 'input' ? features : value === 'prediction' ? value : `forge_head/${value}`;
     model.graph = {
       name: run.model.name,
       input: graph.input,
@@ -150,11 +155,18 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
       }))],
     };
     model.metadataProps!.push(
-      { key: 'forge.backbone', value: backbones[run.model.backbone].source },
+      { key: 'forge.backbone', value: backbones[pretrained].source },
       { key: 'forge.backbone.notice', value: 'Original weights by the timm contributors. Forge removed the classifier and converted the frozen extractor to ONNX.' },
       { key: 'forge.backbone.license', value: apache },
     );
   }
+  if (detection) model.metadataProps!.push({
+    key: 'forge.detection', value: JSON.stringify({ grid: detectorGrid, anchors: detectorAnchors, fields: detectionFields(outputs),
+      input: 'RGB resized to 224 × 224 without cropping, values in [0, 1]',
+      logits: ['objectness', 'cell_center_x', 'cell_center_y', 'sqrt_width', 'sqrt_height', 'class_logits...'],
+      decode: 'Apply sigmoid to each logit, square width and height, place centers within grid cells, multiply objectness by class probability, and apply class-aware NMS.',
+    }),
+  });
   if (run.preprocess?.kind === 'audio') model.metadataProps!.push({
     key: 'forge.audio.input', value: 'Use the first second at 16 kHz mono. Input is the Forge version 1 log-mel spectrogram with shape [batch, 32, 64, 1].',
   });

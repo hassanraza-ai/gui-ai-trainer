@@ -1,8 +1,9 @@
-import { isAudio, isImage, isRegression, isText, outputSize, type Graph, type GraphNode, type Layer, type ModelSpec, type Preprocess, type Project, type Run } from '../domain';
+import { isAudio, isDetection, isImage, isRegression, isText, outputSize, type Graph, type GraphNode, type Layer, type ModelSpec, type Preprocess, type Project, type Run } from '../domain';
 
 import { bands, frames } from '../audio/spectrum.mjs';
 import { backbones } from './backbones';
 import { textFeatures } from '../text/format';
+import { detectionChannels, detectionShape, detectorGrid } from '../detection/encoding';
 
 export const layerNames: Record<Layer['type'], string> = {
   conv: 'Conv2D', depthwise: 'Depthwise Conv2D', maxpool: 'Max Pool', avgpool: 'Average Pool', gap: 'Global Average Pool',
@@ -55,6 +56,7 @@ function applyLayer(shape: number[], layer: Layer): { shape: number[]; params: n
 }
 
 export function inputShape(project: Project, preprocess?: Preprocess) {
+  if (isDetection(project.task)) return detectionShape.slice();
   if (isText(project.task)) return [textFeatures];
   if (isAudio(project.task)) return [bands, frames, 1];
   if (isImage(project.task)) {
@@ -68,6 +70,7 @@ export function inputShape(project: Project, preprocess?: Preprocess) {
 }
 
 export function runInput(run: Run) {
+  if (run.preprocess?.kind === 'detection') return detectionShape.slice();
   if (run.preprocess?.kind === 'text') return [textFeatures];
   if (run.preprocess?.kind === 'audio') return [bands, frames, 1];
   if (run.preprocess?.kind === 'image' && run.preprocess.backbone) return [backbones[run.preprocess.backbone].features];
@@ -76,7 +79,7 @@ export function runInput(run: Run) {
   throw new Error('This checkpoint has no input manifest.');
 }
 
-export function inspectModel(model: ModelSpec, shape: number[], outputs: number, batch: number) {
+export function inspectModel(model: ModelSpec, shape: number[], outputs: number, batch: number, spatial = false) {
   let current = shape;
   let params = 0;
   let operations = 0;
@@ -104,10 +107,12 @@ export function inspectModel(model: ModelSpec, shape: number[], outputs: number,
       steps.push({ layer, input: current, error });
     }
   }
-  if (!error && current.length !== 1) error = 'Add Flatten or Global Average Pool before the output head.';
+  if (!error && spatial && (current.length !== 3 || current[0] !== detectorGrid || current[1] !== detectorGrid)) {
+    error = `The detection head needs a ${detectorGrid} × ${detectorGrid} feature map. Use stride 1 and preserve spatial dimensions.`;
+  } else if (!error && !spatial && current.length !== 1) error = 'Add Flatten or Global Average Pool before the output head.';
   if (!error && outputs < 1) error = 'Add labels in Data before training.';
-  const head = (elements(current) + 1) * Math.max(1, outputs);
-  return { steps, params: params + head, operations: operations + 2 * head, memory: 4 * ((params + head) * 6 + activations * batch * 3), error };
+  const head = spatial ? (current.at(-1)! + 1) * detectionChannels(outputs) : (elements(current) + 1) * Math.max(1, outputs);
+  return { steps, params: params + head, operations: operations + 2 * head * (spatial ? detectorGrid ** 2 : 1), memory: 4 * ((params + head) * 6 + activations * batch * 3), error };
 }
 
 export const graphPorts: Record<GraphNode, { input: string[]; output: string; label: string }> = {
@@ -149,8 +154,8 @@ export function usesAugmentation(graph: Graph) {
 }
 
 export function projectModelInfo(project: Project, preprocess?: Preprocess) {
-  const info = inspectModel(project.model, inputShape(project, preprocess), outputSize(project.task, project.labels), project.config.batchSize);
-  if (isText(project.task)) return { ...info, memory: info.memory + 96 * 1024 ** 2 };
+  const info = inspectModel(project.model, inputShape(project, preprocess), outputSize(project.task, project.labels), project.config.batchSize, isDetection(project.task));
+  if (isText(project.task) || isDetection(project.task)) return { ...info, memory: info.memory + 96 * 1024 ** 2 };
   const backbone = project.model.backbone && backbones[project.model.backbone];
   if (!backbone) return info;
   const error = !isImage(project.task) || project.model.imageSize !== backbone.size ? 'The pretrained backbone needs 224 × 224 image input.' : info.error;
@@ -159,7 +164,7 @@ export function projectModelInfo(project: Project, preprocess?: Preprocess) {
 }
 
 export function headActivation(project: Pick<Project, 'task'>) {
-  if (isRegression(project.task)) return 'linear';
+  if (isRegression(project.task) || isDetection(project.task)) return 'linear';
   return project.task === 'image-multilabel' ? 'sigmoid' : 'softmax';
 }
 
