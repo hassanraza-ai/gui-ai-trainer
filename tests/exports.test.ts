@@ -1,0 +1,109 @@
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import * as ort from 'onnxruntime-web/wasm';
+import { zipSync, unzipSync } from 'fflate';
+import { createProject, makeLabel, type Project, type Run } from '../src/domain';
+import { makePresetModel } from '../src/data/templates';
+import { buildModel, saveModel, tf } from '../src/ml/tensorflow';
+import { toOnnx } from '../src/ml/onnx';
+import { pytorchFiles } from '../src/ml/pytorch';
+import { parseProject, parseRecipe } from '../src/data/schema';
+import { classification, regression } from '../src/ml/metrics';
+import { graphError } from '../src/ml/spec';
+
+ort.env.wasm.numThreads = 1;
+beforeAll(async () => { await tf.setBackend('cpu'); });
+afterAll(() => { tf.disposeVariables(); });
+
+function runFor(project: Project): Run {
+  return {
+    id: 'fixture', name: 'Golden', notes: '', status: 'completed', createdAt: new Date().toISOString(),
+    config: project.config, model: project.model, task: project.task, labels: project.labels, augment: project.augment,
+    datasetHash: 'a'.repeat(64), metrics: [], checkpoint: 1, bestEpoch: 1,
+    preprocess: project.task === 'tabular-regression' ? {
+      kind: 'table', features: [{ name: 'x', kind: 'number', mean: 1, scale: 2 }, { name: 'y', kind: 'number', mean: 0, scale: 1 }], inputSize: 2, target: { mean: 8, scale: 3 },
+    } : { kind: 'image', size: project.model.imageSize },
+  };
+}
+
+test.each(['tiny', 'balanced', 'depthwise', 'dense', 'regression', 'custom'] as const)('ONNX %s matches the TensorFlow.js checkpoint', async name => {
+  const task = name === 'regression' ? 'tabular-regression' : name === 'dense' ? 'image-multilabel' : 'image-classification';
+  const project = createProject(name, task);
+  project.labels = name === 'regression' ? [] : ['One', 'Two', 'Three'].map(makeLabel);
+  project.model = makePresetModel(task, name === 'regression' ? 'regularized' : name);
+  if (name === 'custom') {
+    project.model.layers.splice(1, 0, { id: 'avg', type: 'avgpool', size: 2 });
+    project.model.layers.push({ id: 'reshape', type: 'reshape', shape: [6, 4, 1] }, { id: 'tanh', type: 'activation', activation: 'tanh' }, { id: 'flat', type: 'flatten' });
+  }
+  const run = runFor(project);
+  const shape = run.preprocess!.kind === 'image' ? [project.model.imageSize, project.model.imageSize, 3] : [2];
+  const input = Float32Array.from({ length: 2 * shape.reduce((size, axis) => size * axis, 1) }, (_item, index) => Math.sin(index * 17) * 0.35 + 0.5);
+  const model = buildModel(run.model, shape, project.labels.length || 1, task, run.config);
+  const x = tf.tensor(input, [2, ...shape]);
+  const outputs = model.predict(x) as tf.Tensor;
+  const target = run.preprocess?.kind === 'table' ? run.preprocess.target : undefined;
+  const expected = Array.from(await outputs.data(), item => target ? item * target.scale + target.mean : item);
+  const checkpoint = await saveModel(model, run.id, 1);
+  const result = await ort.InferenceSession.create(toOnnx(run, checkpoint).buffer, { executionProviders: ['wasm'] });
+  try {
+    const prediction = (await result.run({ input: new ort.Tensor('float32', input, [2, ...shape]) })).prediction.data as Float32Array;
+    expect(prediction).toHaveLength(expected.length);
+    prediction.forEach((value, index) => expect(Math.abs(value - expected[index])).toBeLessThan(0.00015));
+  } finally {
+    await result.release();
+    outputs.dispose();
+    x.dispose();
+    model.optimizer.dispose();
+    model.dispose();
+  }
+  if (process.env.FORGE_EXPORT_FIXTURES) {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const folder = process.env.FORGE_EXPORT_FIXTURES;
+    await mkdir(folder, { recursive: true });
+    await writeFile(`${folder}/${name}.onnx`, toOnnx(run, checkpoint));
+    await writeFile(`${folder}/${name}.zip`, zipSync(pytorchFiles(run, checkpoint)));
+    await writeFile(`${folder}/${name}.json`, JSON.stringify({ shape: [2, ...shape], input: Array.from(input), expected }));
+  }
+});
+
+test('schema preserves unknown metadata and validates recipe and required graph ports', () => {
+  const project = createProject('My project', 'image-classification');
+  const validated = parseProject({ ...project, future: { revision: 2 } });
+  expect(validated).toHaveProperty('future.revision', 2);
+  expect(() => parseProject({ ...project, schemaVersion: '2.0.0' })).toThrow(/unsupported/);
+  expect(() => parseProject({ ...project, model: { ...project.model, imageSize: 9000 } })).toThrow(/model.imageSize/);
+  expect(parseRecipe({ ...project, version: 1 }).name).toBe(project.name);
+  expect(graphError(project.graph)).toBeUndefined();
+  expect(graphError({ ...project.graph, edges: project.graph.edges.filter(edge => edge.source !== 'model') })).toContain('Model');
+});
+
+test('evaluation metrics account for false positives, residuals and top-k', () => {
+  const predictions = [
+    { sampleId: 'a', name: 'a', actual: [1, 0], values: [0.8, 0.2] },
+    { sampleId: 'b', name: 'b', actual: [0, 1], values: [0.6, 0.4] },
+    { sampleId: 'c', name: 'c', actual: [0, 1], values: [0.05, 0.95] },
+  ];
+  const measured = classification(predictions, 2);
+  expect(measured.accuracy).toBeCloseTo(2 / 3);
+  expect(measured.topThree).toBe(1);
+  expect(measured.matrix).toEqual([[1, 0], [1, 1]]);
+  expect(measured.perClass[0].precision).toBe(0.5);
+  expect(regression([{ ...predictions[0], actual: [4], values: [6] }]).mae).toBe(2);
+});
+
+test('PyTorch archive contains weights and an inference program', async () => {
+  const project = createProject('Energy', 'tabular-regression');
+  const run = runFor(project);
+  const model = buildModel(run.model, [2], 1, run.task, run.config);
+  const checkpoint = await saveModel(model, run.id, 1);
+  try {
+    const files = unzipSync(zipSync(pytorchFiles(run, checkpoint)));
+    expect(files['model.py'].length).toBeGreaterThan(500);
+    const weights = files['weights.safetensors'];
+    const headerSize = Number(new DataView(weights.buffer, weights.byteOffset).getBigUint64(0, true));
+    const metadata = JSON.parse(new TextDecoder().decode(weights.subarray(8, 8 + headerSize)));
+    expect(metadata['prediction/kernel'].shape).toEqual([12, 1]);
+  } finally {
+    model.optimizer.dispose();
+    model.dispose();
+  }
+});

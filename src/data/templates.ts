@@ -1,5 +1,6 @@
 import { createProject, makeModel, type Layer, type ModelSpec, type Project, type Task, uid } from '../domain';
-import { canvasBlob, importImages, seeded, splitDataset, storeTable, type InputImage } from './dataset';
+import { zlibSync } from 'fflate';
+import { importImages, seeded, splitDataset, storeTable, type InputImage } from './dataset';
 
 export const templates = [
   { id: 'shapes', name: 'Shape sorter', task: 'image-classification', description: 'Teach a camera to tell circles from squares and triangles.', color: 'orange' },
@@ -38,7 +39,7 @@ export function makePresetModel(task: Task, profile: string): ModelSpec {
   return base;
 }
 
-function drawShape(ctx: CanvasRenderingContext2D, shape: number, radius: number) {
+function drawShape(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, shape: number, radius: number) {
   ctx.beginPath();
   if (shape === 0) ctx.arc(0, 0, radius, 0, 2 * Math.PI);
   if (shape === 1) ctx.rect(-radius * 0.84, -radius * 0.84, radius * 1.68, radius * 1.68);
@@ -50,13 +51,45 @@ function drawShape(ctx: CanvasRenderingContext2D, shape: number, radius: number)
   }
 }
 
-async function makeImageData(id: Template['id'] | 'shapes' | 'badges'): Promise<InputImage[]> {
+function pngChunk(type: string, data: Uint8Array) {
+  const block = new Uint8Array(data.length + 12);
+  const view = new DataView(block.buffer);
+  view.setUint32(0, data.length);
+  block.set(new TextEncoder().encode(type), 4);
+  block.set(data, 8);
+  let checksum = 0xffffffff;
+  for (const byte of block.subarray(4, -4)) {
+    checksum ^= byte;
+    for (let bit = 0; bit < 8; bit++) checksum = (checksum >>> 1) ^ ((checksum & 1) ? 0xedb88320 : 0);
+  }
+  view.setUint32(block.length - 4, (checksum ^ 0xffffffff) >>> 0);
+  return block;
+}
+
+function encodeSample(pixels: ImageData) {
+  const { width, height, data } = pixels;
+  const header = new Uint8Array(13);
+  const view = new DataView(header.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  header.set([8, 6], 8);
+  const stride = width * 4;
+  const unfiltered = new Uint8Array((stride + 1) * height);
+  for (let y = 0; y < height; y++) unfiltered.set(data.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
+  return new Blob([
+    new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', header),
+    pngChunk('IDAT', zlibSync(unfiltered, { level: 2 })), pngChunk('IEND', new Uint8Array()),
+  ], { type: 'image/png' });
+}
+
+function makeImageData(id: Template['id']): InputImage[] {
   const random = seeded(229);
   const images: InputImage[] = [];
-  const canvas = document.createElement('canvas');
+  const canvas = typeof OffscreenCanvas === 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(80, 80);
   canvas.width = 80;
   canvas.height = 80;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (!ctx) throw new Error('Could not prepare the sample images.');
   const names = id === 'textures' ? ['Woven', 'Striped', 'Speckled'] : ['Circle', 'Square', 'Triangle'];
   for (let index = 0; index < 72; index++) {
     const type = index % 3;
@@ -90,7 +123,7 @@ async function makeImageData(id: Template['id'] | 'shapes' | 'badges'): Promise<
       } else ctx.fill();
     }
     const labels = id === 'badges' ? [names[type], warm ? 'Warm' : 'Cool', index % 4 < 2 ? 'Outlined' : 'Solid'] : [names[type]];
-    images.push({ name: `${names[type].toLowerCase()}-${String(index + 1).padStart(2, '0')}.png`, labels, blob: await canvasBlob(canvas) });
+    images.push({ name: `${names[type].toLowerCase()}-${String(index + 1).padStart(2, '0')}.png`, labels, blob: encodeSample(ctx.getImageData(0, 0, 80, 80)) });
   }
   return images;
 }
@@ -116,7 +149,7 @@ export async function templateDataset(project: Project, id: Template['id']) {
     const updated = { ...project, target, columns: [...columns], labels: data.labels, samples: [...project.samples, ...data.samples] };
     return { ...updated, samples: splitDataset(updated, 0.7, 0.15) };
   }
-  const data = await importImages(project, await makeImageData(id), '');
+  const data = await importImages(project, makeImageData(id), '');
   if (!data.items.length && !data.duplicates) throw new Error(data.errors[0] ?? 'Could not generate sample data.');
   const updated = { ...project, labels: data.labels, samples: [...project.samples, ...data.items] };
   return { ...updated, samples: splitDataset(updated, 0.7, 0.15) };

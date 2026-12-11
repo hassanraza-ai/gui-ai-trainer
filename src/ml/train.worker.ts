@@ -1,0 +1,247 @@
+import { db, type Checkpoint } from '../data/db';
+import { imageVector, seeded } from '../data/dataset';
+import { errorMessage, outputSize, type Augment, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
+import { exampleVector, epochOrder, prepare, tableVector, type Example } from './preprocess';
+import { buildModel, layers, loadModel, saveModel, setBackend, tf, updateLearningRate } from './tensorflow';
+import { elements } from './spec';
+import type { WorkerRequest, WorkerResponse } from './protocol';
+
+const scope = self as DedicatedWorkerGlobalScope;
+let stopped = false;
+let paused = false;
+let pauseResolve: (() => void) | undefined;
+let training = false;
+let cachedModel: { key: string; model: layers.LayersModel } | undefined;
+let predictionQueue = Promise.resolve();
+
+function send(message: WorkerResponse) {
+  scope.postMessage(message);
+}
+
+const yieldToWorker = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+async function runControl() {
+  await yieldToWorker();
+  while (paused && !stopped) await new Promise<void>(resolve => { pauseResolve = resolve; });
+}
+function releasePause() {
+  pauseResolve?.();
+  pauseResolve = undefined;
+}
+
+async function tensors(items: Example[], preprocess: Preprocess, shape: number[], aug?: Augment, random?: () => number) {
+  const size = elements(shape);
+  const x = new Float32Array(size * items.length);
+  for (const [index, item] of items.entries()) x.set(await exampleVector(item, preprocess, aug, random), index * size);
+  return tf.tidy(() => ({
+    xs: tf.tensor(x, [items.length, ...shape]),
+    ys: tf.tensor2d(items.map(item => item.y)),
+  }));
+}
+
+async function batchMetrics(
+  model: layers.LayersModel, items: Example[], preprocess: Preprocess, shape: number[], size: number,
+  operation: 'train' | 'val', aug?: Augment, random?: () => number, progress?: (done: number) => void,
+) {
+  let loss = 0;
+  let score = 0;
+  let complete = 0;
+  for (let offset = 0; offset < items.length; offset += size) {
+    await runControl();
+    if (stopped) break;
+    const batch = items.slice(offset, offset + size);
+    const { xs, ys } = await tensors(batch, preprocess, shape, aug, random);
+    try {
+      let results: number[];
+      if (operation === 'train') {
+        const trained = await model.trainOnBatch(xs, ys);
+        results = Array.isArray(trained) ? trained : [trained];
+      } else {
+        const evaluation = model.evaluate(xs, ys, { batchSize: size });
+        const metrics = Array.isArray(evaluation) ? evaluation : [evaluation];
+        try { results = await Promise.all(metrics.map(async metric => (await metric.data())[0])); }
+        finally { tf.dispose(metrics); }
+      }
+      if (!Number.isFinite(results[0])) throw new Error('Training loss diverged. Try a lower learning rate, smaller inputs or a simpler model.');
+      loss += results[0] * batch.length;
+      score += (results[1] ?? 0) * batch.length;
+      complete += batch.length;
+      progress?.(complete);
+    } finally { tf.dispose([xs, ys]); }
+  }
+  return complete ? { loss: loss / complete, score: score / complete, complete } : undefined;
+}
+
+function unscale(values: number[], preprocess: Preprocess) {
+  const target = preprocess.kind === 'table' ? preprocess.target : undefined;
+  return target ? values.map(value => value * target.scale + target.mean) : values;
+}
+
+async function predictions(model: layers.LayersModel, items: Example[], preprocess: Preprocess, shape: number[], batchSize: number) {
+  const results: Prediction[] = [];
+  for (let index = 0; index < items.length; index += batchSize) {
+    const batch = items.slice(index, index + batchSize);
+    const { xs, ys } = await tensors(batch, preprocess, shape);
+    let result: tf.Tensor | tf.Tensor[] | undefined;
+    try {
+      result = model.predict(xs);
+      if (Array.isArray(result)) throw new Error('This model has more than one output.');
+      const output = await result.array() as number[][];
+      batch.forEach(({ sample, y }, offset) => results.push({
+        sampleId: sample.id, name: sample.name, actual: unscale(y, preprocess), values: unscale(output[offset], preprocess), group: sample.group,
+      }));
+    } finally { tf.dispose([xs, ys, ...(result ? Array.isArray(result) ? result : [result] : [])]); }
+  }
+  return results;
+}
+
+function learningRate(run: Run, epoch: number) {
+  const { schedule, learningRate: base, epochs } = run.config;
+  const progress = (epoch - 1) / Math.max(1, epochs - 1);
+  if (schedule === 'cosine') return base * (0.1 + 0.9 * (1 + Math.cos(Math.PI * progress)) / 2);
+  if (schedule === 'step') return base * 0.5 ** Math.floor(progress * 3);
+  return base;
+}
+
+async function train(project: Project, run: Run, checkpoint?: Checkpoint) {
+  const backend = await setBackend(run.config.backend);
+  send({ type: 'state', status: 'running', message: `Preparing on TensorFlow.js ${backend === 'cpu' ? 'CPU' : 'WebGL'}`, backend });
+  const aug = run.augment;
+  const prepared = await prepare(project, aug, message => send({ type: 'progress', message }), () => stopped, checkpoint?.progress?.preprocess ?? run.preprocess);
+  const { preprocess, shape, samples, useAugment } = prepared;
+  let model: layers.LayersModel | undefined;
+  try {
+    model = checkpoint ? await loadModel(checkpoint, true) : buildModel(run.model, shape, outputSize(run.task, run.labels), run.task, run.config);
+    const config = run.config;
+    let history = checkpoint?.progress?.metrics ?? run.metrics;
+    let bestEpoch = checkpoint?.progress?.bestEpoch ?? run.bestEpoch ?? 0;
+    let bestLoss = history.find(metric => metric.epoch === bestEpoch)?.valLoss ?? history.find(metric => metric.epoch === bestEpoch)?.loss ?? Infinity;
+    let reason = 'Training complete.';
+    const started = performance.now();
+    const scored = samples.val.length ? samples.val : samples.train;
+    const evaluatedOn = samples.val.length ? 'val' : 'train';
+    send({ type: 'state', status: 'running', message: `${samples.train.length} training examples ready`, backend, preprocess });
+    for (let epoch = (checkpoint?.epoch ?? 0) + 1; epoch <= config.epochs; epoch++) {
+      const start = performance.now();
+      const rate = learningRate(run, epoch);
+      updateLearningRate(model, rate);
+      const order = epochOrder(samples.train, config.seed + epoch, config.shuffle, config.balance);
+      const fitted = await batchMetrics(model, order, preprocess, shape, config.batchSize, 'train', useAugment ? aug : undefined, seeded(config.seed + epoch * 13),
+        complete => send({ type: 'progress', message: `Epoch ${epoch} of ${config.epochs} · ${complete}/${order.length} examples`, fraction: Math.min(1, (epoch - 1 + complete / order.length) / config.epochs) }));
+      if (stopped || !fitted) break;
+      const validation = samples.val.length ? await batchMetrics(model, samples.val, preprocess, shape, config.batchSize, 'val') : undefined;
+      if (stopped) break;
+      const seconds = (performance.now() - start) / 1000;
+      const scale = preprocess.kind === 'table' ? preprocess.target?.scale ?? 1 : 1;
+      const metric: Epoch = {
+        epoch, loss: fitted.loss, valLoss: validation?.loss ?? null,
+        score: fitted.score * scale, valScore: validation ? validation.score * scale : null,
+        seconds, learningRate: rate, samplesPerSecond: fitted.complete / Math.max(0.001, seconds),
+      };
+      history = [...history, metric];
+      const loss = metric.valLoss ?? metric.loss;
+      if (loss < bestLoss - 0.00001) { bestEpoch = epoch; bestLoss = loss; }
+      const saved = await saveModel(model, run.id, epoch);
+      saved.progress = { metrics: history, preprocess, bestEpoch, backend };
+      const keep = new Set([epoch, bestEpoch, ...history.toSorted((a, b) => (a.valLoss ?? a.loss) - (b.valLoss ?? b.loss)).slice(0, 3).map(item => item.epoch)]);
+      await db.transaction('rw', db.checkpoints, async () => {
+        await db.checkpoints.put(saved);
+        await db.checkpoints.where('runId').equals(run.id).and(item => !keep.has(item.epoch)).delete();
+      });
+      send({ type: 'epoch', metric, bestEpoch, predictions: await predictions(model, scored.slice(0, 9), preprocess, shape, config.batchSize) });
+      if (config.patience > 0 && epoch - bestEpoch >= config.patience && samples.val.length) { reason = 'Stopped early because validation loss leveled off.'; break; }
+      if (config.timeBudget && performance.now() - started >= config.timeBudget * 60_000) { reason = 'Training finished at the end of its time budget.'; break; }
+    }
+    let computed: Prediction[] = [];
+    if (bestEpoch) {
+      if (bestEpoch !== history.at(-1)?.epoch || stopped) {
+        const best = await db.checkpoints.get([run.id, bestEpoch]);
+        if (best) {
+          model.optimizer?.dispose();
+          model.dispose();
+          model = undefined;
+          model = await loadModel(best);
+        }
+      }
+      computed = await predictions(model, scored.slice(0, 3000), preprocess, shape, config.batchSize);
+    }
+    send({ type: 'finish', status: stopped ? 'stopped' : 'completed', message: stopped ? 'Training stopped.' : reason, predictions: computed, evaluatedOn });
+  } finally {
+    model?.optimizer?.dispose();
+    model?.dispose();
+  }
+}
+
+async function score(request: Extract<WorkerRequest, { type: 'score' }>) {
+  await setBackend(request.run.config.backend);
+  const prepared = await prepare(request.project, undefined, message => send({ type: 'progress', message }), () => false, request.run.preprocess);
+  if (!prepared.samples.test.length) throw new Error('This dataset has no held-out test examples.');
+  const model = await loadModel(request.checkpoint);
+  try {
+    const result = await predictions(model, prepared.samples.test.slice(0, 3000), prepared.preprocess, prepared.shape, request.run.config.batchSize);
+    send({ type: 'score', predictions: result });
+  } finally { model.dispose(); }
+}
+
+async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
+  const { id, run, input, checkpoint } = request;
+  const start = performance.now();
+  const preprocess = run.preprocess;
+  if (!preprocess) throw new Error('This checkpoint is missing its preprocessing manifest.');
+  const key = `${run.id}:${checkpoint.epoch}`;
+  if (cachedModel?.key !== key) {
+    cachedModel?.model.dispose();
+    cachedModel = undefined;
+    await setBackend(run.config.backend);
+    cachedModel = { key, model: await loadModel(checkpoint) };
+  }
+  const model = cachedModel.model;
+  let values: Float32Array;
+  if (preprocess.kind === 'image') {
+    if (!(input instanceof Blob)) throw new Error('Choose an image first.');
+    values = await imageVector(input, preprocess.size);
+  } else {
+    if (input instanceof Blob) throw new Error('Enter the table features first.');
+    values = tableVector(preprocess, input);
+  }
+  const shape = model.inputs[0].shape.slice(1) as number[];
+  const result = tf.tidy(() => model.predict(tf.tensor(values, [1, ...shape])) as tf.Tensor);
+  try {
+    send({ type: 'prediction', id, values: unscale(Array.from(await result.data()), preprocess), milliseconds: performance.now() - start, backend: tf.getBackend() });
+  } finally { result.dispose(); }
+}
+
+scope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
+  const request = event.data;
+  switch (request.type) {
+    case 'train':
+      if (training) return;
+      stopped = false;
+      paused = false;
+      training = true;
+      void train(request.project, request.run, request.resume).catch(error => {
+        if (stopped) send({ type: 'finish', status: 'stopped', message: 'Training stopped.', predictions: [] });
+        else send({ type: 'error', message: errorMessage(error) });
+      }).finally(() => { training = false; });
+      break;
+    case 'pause':
+      if (!training || paused || stopped) return;
+      paused = true;
+      send({ type: 'state', status: 'paused', message: 'Training paused.' });
+      break;
+    case 'resume':
+      if (!training || !paused || stopped) return;
+      paused = false;
+      releasePause();
+      send({ type: 'state', status: 'running', message: 'Training resumed.' });
+      break;
+    case 'stop':
+      stopped = true;
+      releasePause();
+      break;
+    case 'score':
+      void score(request).catch(error => send({ type: 'error', message: errorMessage(error) }));
+      break;
+    case 'predict':
+      predictionQueue = predictionQueue.then(() => predict(request)).catch(error => send({ type: 'error', id: request.id, message: errorMessage(error) }));
+  }
+});

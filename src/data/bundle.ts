@@ -1,0 +1,135 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { APP_VERSION, createProject, uid, type Project } from '../domain';
+import { db, digest, getAsset, putAsset, type Checkpoint } from './db';
+import { encodedImage } from './dataset';
+import { parseCheckpoint, parseProject, parseRecipe } from './schema';
+
+const maximum = 220 * 1024 ** 2;
+const json = (value: unknown) => strToU8(JSON.stringify(value, null, 2));
+
+function projectAssets(project: Project) {
+  return new Map([
+    ...project.samples.map(sample => [sample.hash, sample.mime] as const),
+    ...project.tests.flatMap(test => test.hash ? [[test.hash, test.mime ?? 'image/png'] as const] : []),
+  ]);
+}
+
+export async function exportBundle(project: Project, progress?: (message: string) => void) {
+  const entries: Record<string, Uint8Array> = Object.create(null);
+  const { tests, ...metadata } = project;
+  entries['project.json'] = json({ ...metadata, tests: tests.map(({ row: _row, ...test }) => test) });
+  entries['assets/test-rows.json'] = json(Object.fromEntries(tests.flatMap(test => test.row ? [[test.id, test.row]] : [])));
+  entries['README.md'] = strToU8('# Forge project backup\n\nOpen this file with Import project in Forge. This backup includes example data and available checkpoints.\n');
+  let bytes = 0;
+  let index = 0;
+  const assets = projectAssets(project);
+  for (const hash of assets.keys()) {
+    progress?.(`Packing example ${++index} of ${assets.size}`);
+    const blob = await getAsset(hash);
+    bytes += blob.size;
+    if (bytes > maximum) throw new Error('This project exceeds the 220 MB backup budget. Back up a smaller project or export the recipe.');
+    entries[`assets/${hash}`] = new Uint8Array(await blob.arrayBuffer());
+  }
+  for (const run of project.runs) {
+    for (const { weights, ...meta } of await db.checkpoints.where('runId').equals(run.id).toArray()) {
+      bytes += weights.byteLength;
+      if (bytes > maximum) throw new Error('This project and its checkpoints exceed the 220 MB backup budget.');
+      const path = `runs/${run.id}/${meta.epoch}`;
+      entries[`${path}/checkpoint.json`] = json(meta);
+      entries[`${path}/weights.bin`] = new Uint8Array(weights);
+    }
+    entries[`runs/${run.id}/metrics.json`] = json(run.metrics);
+  }
+  return new Uint8Array(zipSync(entries, { level: 0 }));
+}
+
+export async function importBundle(file: Blob, progress?: (message: string) => void): Promise<Project> {
+  if (file.size > maximum + 4 * 1024 ** 2) throw new Error('The project backup exceeds the import budget.');
+  let total = 0;
+  let count = 0;
+  const entries = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: item => {
+    const safe = /^(project\.json|assets\/([a-f0-9]{64}|test-rows\.json)|runs\/[\w-]{1,128}\/\d{1,3}\/(checkpoint\.json|weights\.bin))$/.test(item.name);
+    if (!safe) return false;
+    total += item.originalSize;
+    if (++count > 14_000 || total > maximum + 4 * 1024 ** 2) throw new Error('The archive expands beyond the allowed size.');
+    return true;
+  } });
+  if (!entries['project.json']) throw new Error('This archive does not contain a Forge project.');
+  if (entries['project.json'].length > 20 * 1024 ** 2) throw new Error('The project manifest is too large.');
+  let project = parseProject(JSON.parse(strFromU8(entries['project.json'])));
+  if (entries['assets/test-rows.json']) {
+    const rows = JSON.parse(strFromU8(entries['assets/test-rows.json']));
+    if (!rows || typeof rows !== 'object' || Array.isArray(rows)) throw new Error('Saved test inputs are invalid.');
+    project = parseProject({ ...project, tests: project.tests.map(test => ({ ...test, row: Object.hasOwn(rows, test.id) ? rows[test.id] : test.row })) });
+  }
+  const checkpoints: Checkpoint[] = [];
+  const runMap = new Map(project.runs.map(run => [run.id, uid()]));
+  for (const [path, data] of Object.entries(entries)) {
+    const matched = /^runs\/([\w-]+)\/(\d+)\/checkpoint\.json$/.exec(path);
+    if (!matched) continue;
+    const mapped = runMap.get(matched[1]);
+    if (!mapped || data.byteLength > 6 * 1024 ** 2) throw new Error('A checkpoint does not belong to a known run.');
+    const meta = parseCheckpoint(JSON.parse(strFromU8(data)));
+    const weights = entries[`runs/${matched[1]}/${matched[2]}/weights.bin`];
+    const expected = meta.specs.reduce((total, spec) => total + spec.shape.reduce((size, side) => size * side, 1) * (spec.dtype === 'bool' ? 1 : 4), 0);
+    if (meta.runId !== matched[1] || meta.epoch !== Number(matched[2]) || !weights || weights.length !== expected) throw new Error('A checkpoint has missing or inconsistent weights.');
+    checkpoints.push({ ...meta, runId: mapped, weights: new Uint8Array(weights).buffer });
+  }
+  for (const run of project.runs) {
+    const mapped = runMap.get(run.id);
+    if (run.checkpoint && !checkpoints.some(cp => cp.runId === mapped && cp.epoch === run.checkpoint)) throw new Error(`Run “${run.name}” is missing its last checkpoint.`);
+    if (run.bestEpoch && !checkpoints.some(cp => cp.runId === mapped && cp.epoch === run.bestEpoch)) throw new Error(`Run “${run.name}” is missing its best checkpoint.`);
+  }
+  let index = 0;
+  const assets = projectAssets(project);
+  for (const [hash, mime] of assets) {
+    progress?.(`Verifying example ${++index} of ${assets.size}`);
+    const bytes = entries[`assets/${hash}`];
+    if (!bytes || bytes.length > 18 * 1024 ** 2 || await digest(new Uint8Array(bytes).buffer) !== hash) throw new Error('An asset is missing or failed its integrity check.');
+    const blob = new Blob([new Uint8Array(bytes)], { type: mime });
+    if (mime.startsWith('image/')) {
+      if ((await encodedImage(blob)).type !== mime) throw new Error('A backup image has an invalid file type.');
+    } else if (mime === 'application/json') {
+      const row = JSON.parse(await blob.text());
+      if (!Array.isArray(row) || row.length !== project.columns.length || !row.every(cell => typeof cell === 'string')) throw new Error('The backup contains an invalid table row.');
+    } else throw new Error('The backup contains an unsupported asset type.');
+  }
+  for (const [hash, mime] of assets) await putAsset(new Blob([new Uint8Array(entries[`assets/${hash}`])], { type: mime }), hash);
+  const now = new Date().toISOString();
+  const restored: Project = { ...project, id: uid(), archived: false, updatedAt: now,
+    runs: project.runs.map(run => ({ ...run, id: runMap.get(run.id)! })),
+  };
+  await db.transaction('rw', db.projects, db.checkpoints, async () => {
+    await db.checkpoints.bulkAdd(checkpoints);
+    await db.projects.add(restored);
+  });
+  return restored;
+}
+
+export function recipeLink(project: Project) {
+  const bytes = json({ version: 1, name: project.name, task: project.task, labels: project.labels, model: project.model, config: project.config, augment: project.augment, graph: project.graph });
+  const packed = zipSync({ 'recipe.json': bytes }, { level: 6 });
+  const code = btoa(String.fromCharCode(...packed)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  const url = new URL('./', location.href);
+  url.hash = `recipe=${code}`;
+  if (url.href.length > 16_000) throw new Error('This recipe is too large for a share link. Download the project backup.');
+  return url.href;
+}
+
+export function projectFromRecipe(code: string) {
+  if (!/^[A-Za-z0-9_-]{1,16000}$/.test(code)) throw new Error('This recipe link is invalid or too large.');
+  const packed = Uint8Array.from(atob(code.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0));
+  const files = unzipSync(packed, { filter: file => file.name === 'recipe.json' && file.originalSize < 80_000 });
+  if (!files['recipe.json']) throw new Error('The recipe link contains no readable recipe.');
+  const recipe = parseRecipe(JSON.parse(strFromU8(files['recipe.json'])));
+  const { name, task, labels, model, config, augment, graph } = recipe;
+  return { ...createProject(name, task), labels, model, config, augment, graph };
+}
+
+export function reproducibility(project: Project, run: Project['runs'][number]) {
+  return {
+    forgeVersion: APP_VERSION, task: run.task, labels: run.labels, model: run.model, settings: run.config, preprocessing: run.preprocess,
+    augmentation: run.augment, datasetHash: run.datasetHash, artifacts: { checkpoint: run.bestEpoch ?? run.checkpoint, backend: run.backend },
+    recordedAt: run.createdAt, metrics: run.metrics, run: run.name, project: project.name,
+  };
+}

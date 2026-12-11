@@ -1,0 +1,17 @@
+import type { Epoch, Prediction, Preprocess, Project, Run } from '../domain';
+import type { Checkpoint } from '../data/db';
+
+export type WorkerRequest =
+  | { type: 'train'; project: Project; run: Run; resume?: Checkpoint }
+  | { type: 'pause' | 'resume' | 'stop' }
+  | { type: 'predict'; id: number; run: Run; input: Blob | Record<string, string>; checkpoint: Checkpoint }
+  | { type: 'score'; project: Project; run: Run; checkpoint: Checkpoint };
+
+export type WorkerResponse =
+  | { type: 'state'; status: 'running' | 'paused'; message: string; backend?: string; preprocess?: Preprocess }
+  | { type: 'progress'; message: string; fraction?: number }
+  | { type: 'epoch'; metric: Epoch; bestEpoch: number; predictions: Prediction[] }
+  | { type: 'finish'; status: 'completed' | 'stopped'; message: string; predictions: Prediction[]; evaluatedOn?: 'train' | 'val' }
+  | { type: 'error'; message: string; id?: number }
+  | { type: 'prediction'; id: number; values: number[]; milliseconds: number; backend: string }
+  | { type: 'score'; predictions: Prediction[] };

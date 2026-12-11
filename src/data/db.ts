@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { Project } from '../domain';
+import type { Epoch, Preprocess, Project } from '../domain';
 
 export interface StoredAsset { hash: string; mime: string; blob?: Blob }
 export interface Checkpoint {
@@ -9,6 +9,7 @@ export interface Checkpoint {
   specs: unknown[];
   weights: ArrayBuffer;
   trainingConfig?: unknown;
+  progress?: { metrics: Epoch[]; preprocess: Preprocess; bestEpoch: number; backend: string };
 }
 interface Preference { key: string; value: string }
 
@@ -44,6 +45,10 @@ export async function putAsset(blob: Blob, hash?: string) {
   if (await db.assets.get(key)) return key;
   let storedInFile = false;
   try {
+    if (blob.size < 64 * 1024) {
+      await db.assets.put({ hash: key, mime: blob.type, blob });
+      return key;
+    }
     const folder = await assetDirectory();
     const file = await folder.getFileHandle(key, { create: true });
     const writer = await file.createWritable();

@@ -1,0 +1,110 @@
+import * as tf from '@tensorflow/tfjs';
+import * as layers from '@tensorflow/tfjs-layers';
+import type { Checkpoint } from '../data/db';
+import { isRegression, type Layer, type ModelSpec, type Task, type TrainConfig } from '../domain';
+import { headActivation } from './spec';
+
+export { tf, layers };
+
+export async function setBackend(request: TrainConfig['backend']) {
+  if (request !== 'cpu') {
+    try {
+      if (typeof OffscreenCanvas === 'undefined') throw new Error('OffscreenCanvas is unavailable.');
+      if (await tf.setBackend('webgl')) {
+        const probe = tf.scalar(1);
+        try { await probe.data(); } finally { probe.dispose(); }
+        return 'webgl';
+      }
+    } catch {
+      // The portable CPU backend is available when graphics are disabled or a context fails.
+    }
+  }
+  if (!await tf.setBackend('cpu')) throw new Error('Could not initialize TensorFlow.js.');
+  return 'cpu';
+}
+
+function createLayer(layer: Layer, seed: number) {
+  const name = `layer_${layer.id.replace(/[^a-z0-9]/gi, '_')}`;
+  switch (layer.type) {
+    case 'dense':
+      return layers.layers.dense({ name, units: layer.units, activation: layer.activation, kernelInitializer: layers.initializers.glorotUniform({ seed }) });
+    case 'conv':
+      return layers.layers.conv2d({ name, filters: layer.filters, kernelSize: layer.kernel, strides: layer.stride, padding: 'same', activation: layer.activation, kernelInitializer: layers.initializers.glorotUniform({ seed }) });
+    case 'depthwise':
+      return layers.layers.depthwiseConv2d({ name, depthMultiplier: layer.filters, kernelSize: layer.kernel, strides: layer.stride, padding: 'same', activation: layer.activation, depthwiseInitializer: layers.initializers.glorotUniform({ seed }) });
+    case 'maxpool':
+      return layers.layers.maxPooling2d({ name, poolSize: layer.size, strides: layer.size });
+    case 'avgpool':
+      return layers.layers.averagePooling2d({ name, poolSize: layer.size, strides: layer.size });
+    case 'gap':
+      return layers.layers.globalAveragePooling2d({ name });
+    case 'flatten':
+      return layers.layers.flatten({ name });
+    case 'batchnorm':
+      return layers.layers.batchNormalization({ name, axis: -1 });
+    case 'dropout':
+      return layers.layers.dropout({ name, rate: layer.rate, seed });
+    case 'activation':
+      return layers.layers.activation({ name, activation: layer.activation });
+    case 'reshape':
+      return layers.layers.reshape({ name, targetShape: layer.shape });
+  }
+}
+
+export function trainLoss(task: Task, config: TrainConfig) {
+  if (isRegression(task)) return config.loss === 'mae' ? 'meanAbsoluteError' : 'meanSquaredError';
+  return task === 'image-multilabel' ? 'binaryCrossentropy' : 'categoricalCrossentropy';
+}
+
+function optimizer(config: TrainConfig) {
+  if (config.optimizer === 'sgd') return tf.train.sgd(config.learningRate);
+  if (config.optimizer === 'rmsprop') return tf.train.rmsprop(config.learningRate);
+  return tf.train.adam(config.learningRate);
+}
+
+export function compile(model: layers.LayersModel, task: Task, config: TrainConfig) {
+  model.compile({
+    optimizer: optimizer(config),
+    loss: trainLoss(task, config),
+    metrics: [isRegression(task) ? 'mae' : task === 'image-multilabel' ? 'binaryAccuracy' : 'categoricalAccuracy'],
+  });
+}
+
+export function buildModel(spec: ModelSpec, shape: number[], outputs: number, task: Task, config: TrainConfig) {
+  const input = layers.input({ name: 'input', shape });
+  let value = input;
+  spec.layers.filter(layer => !layer.disabled).forEach((layer, index) => { value = createLayer(layer, config.seed + index + 1).apply(value) as layers.SymbolicTensor; });
+  const prediction = layers.layers.dense({
+    name: 'prediction', units: outputs, activation: headActivation({ task }),
+    kernelInitializer: layers.initializers.glorotUniform({ seed: config.seed + 213 }),
+  }).apply(value) as layers.SymbolicTensor;
+  const model = layers.model({ inputs: input, outputs: prediction });
+  compile(model, task, config);
+  return model;
+}
+
+export function loadModel(checkpoint: Checkpoint, restoreOptimizer = false) {
+  return layers.loadLayersModel(tf.io.fromMemory({
+    modelTopology: checkpoint.topology as object, weightSpecs: checkpoint.specs as tf.io.WeightsManifestEntry[],
+    weightData: checkpoint.weights, trainingConfig: restoreOptimizer ? checkpoint.trainingConfig as tf.io.TrainingConfig : undefined,
+  }), { strict: false });
+}
+
+export async function saveModel(model: layers.LayersModel, runId: string, epoch: number): Promise<Checkpoint> {
+  let result: Checkpoint | undefined;
+  await model.save(tf.io.withSaveHandler(async artifacts => {
+    const { modelTopology, weightSpecs, weightData, trainingConfig } = artifacts;
+    if (!modelTopology || !weightSpecs || !weightData) throw new Error('TensorFlow.js did not return complete checkpoint data.');
+    const weights = Array.isArray(weightData) ? tf.io.concatenateArrayBuffers(weightData) : weightData;
+    result = { runId, epoch, topology: modelTopology, specs: weightSpecs, weights, trainingConfig };
+    return { modelArtifactsInfo: tf.io.getModelArtifactsInfoForJSON(artifacts) };
+  }), { includeOptimizer: true });
+  if (!result) throw new Error('Unable to save the training checkpoint.');
+  return result;
+}
+
+export function updateLearningRate(model: layers.LayersModel, rate: number) {
+  const optimizer = model.optimizer as tf.Optimizer & { setLearningRate?: (value: number) => void; learningRate?: number };
+  if (optimizer.setLearningRate) optimizer.setLearningRate(rate);
+  else optimizer.learningRate = rate;
+}

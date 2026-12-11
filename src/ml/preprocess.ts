@@ -1,0 +1,137 @@
+import { getAsset } from '../data/db';
+import { datasetHealth, imageVector, numberValue, readRow, seeded, shuffle } from '../data/dataset';
+import { isImage, isRegression, type Augment, type Feature, type Preprocess, type Project, type Sample } from '../domain';
+import { elements, inputShape, memoryLimit, projectModelInfo } from './spec';
+
+export type TablePrep = Extract<Preprocess, { kind: 'table' }>;
+export interface Example { sample: Sample; row?: string[]; blob?: Blob; x?: Float32Array; y: number[] }
+
+function scaling(values: number[]) {
+  if (!values.length) return { mean: 0, scale: 1 };
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const scale = Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length) || 1;
+  if (!Number.isFinite(scale) || !Number.isFinite(mean)) throw new Error('The numeric values in this table are too large to normalize safely.');
+  return { mean, scale };
+}
+
+export function fitTable(project: Project, rows: string[][]): TablePrep {
+  const features: Feature[] = project.columns.flatMap<Feature>((column, index) => {
+    if (column.name === project.target) return [];
+    if (column.kind === 'number') {
+      const values = rows.flatMap(row => {
+        const value = numberValue(row[index]);
+        return value === undefined ? [] : [value];
+      });
+      return [{ ...column, kind: 'number', ...scaling(values) }];
+    }
+    const values = [...new Set(rows.map(row => row[index]?.trim()).filter(Boolean))].sort();
+    if (values.length > 64) throw new Error(`The column “${column.name}” has more than 64 categories. Remove ID-like columns from the CSV.`);
+    return [{ ...column, kind: 'category', values }];
+  });
+  const inputSize = features.reduce((sum, feature) => sum + (feature.kind === 'number' ? 1 : feature.values.length + 1), 0);
+  if (inputSize < 1 || inputSize > 1024) throw new Error('The table needs between 1 and 1,024 encoded features.');
+  let target: TablePrep['target'];
+  if (isRegression(project.task)) {
+    const index = project.columns.findIndex(column => column.name === project.target);
+    const values = rows.flatMap(row => {
+      const value = numberValue(row[index]);
+      return value === undefined ? [] : [value];
+    });
+    target = scaling(values);
+  }
+  return { kind: 'table', features, inputSize, target };
+}
+
+export function tableVector(preprocess: TablePrep, values: Record<string, string>) {
+  const result = new Float32Array(preprocess.inputSize);
+  let offset = 0;
+  for (const feature of preprocess.features) {
+    if (feature.kind === 'number') {
+      const value = numberValue(values[feature.name]);
+      const scaled = value === undefined ? 0 : (value - feature.mean) / feature.scale;
+      result[offset++] = Math.max(-1e6, Math.min(1e6, scaled));
+    } else {
+      const position = feature.values.indexOf(values[feature.name]?.trim());
+      result[offset + (position < 0 ? feature.values.length : position)] = 1;
+      offset += feature.values.length + 1;
+    }
+  }
+  return result;
+}
+
+export function rowValues(project: Pick<Project, 'columns'>, row: string[]) {
+  return Object.fromEntries(project.columns.map((column, index) => [column.name, row[index] ?? '']));
+}
+
+function labelVector(project: Project, sample: Sample, row: string[] | undefined, preprocess: Preprocess) {
+  if (preprocess.kind === 'table' && preprocess.target) {
+    const raw = numberValue(row?.[project.columns.findIndex(column => column.name === project.target)]);
+    if (raw === undefined) throw new Error(`“${sample.name}” has no valid numeric target.`);
+    return [(raw - preprocess.target.mean) / preprocess.target.scale];
+  }
+  return project.labels.map(label => Number(sample.labels.includes(label.id)));
+}
+
+export async function prepare(project: Project, augment: Augment | undefined, progress: (message: string) => void, stopped: () => boolean, existing?: Preprocess) {
+  const health = datasetHealth(project);
+  if (health.split.train < 2) throw new Error('Add at least two labeled training examples.');
+  if (health.exactLeaks) throw new Error('The same sample is in multiple splits. Resolve the reported split leak in Data.');
+  const image = isImage(project.task);
+  if (health.labeled.length > (image ? 5000 : 10000)) throw new Error(`Limit training to ${image ? '5,000 images' : '10,000 rows'} per run.`);
+  if (!isRegression(project.task)) {
+    const noTrain = project.labels.filter(label => !health.labeled.some(sample => sample.split === 'train' && sample.labels.includes(label.id)));
+    if (noTrain.length) throw new Error(`Add training examples for ${noTrain.map(label => label.name).join(', ')}.`);
+    if (project.task !== 'image-multilabel' && project.labels.length < 2) throw new Error('Add at least two classes for classification.');
+  }
+  const rows = new Map<string, string[]>();
+  if (!image) {
+    for (const [index, sample] of health.labeled.entries()) {
+      if (stopped()) throw new Error('Training stopped during preparation.');
+      rows.set(sample.id, await readRow(sample.hash));
+      if (index % 20 === 0) progress(`Reading row ${index + 1} of ${health.labeled.length}`);
+    }
+  }
+  const preprocess: Preprocess = existing ?? (image ? { kind: 'image', size: project.model.imageSize } :
+    fitTable(project, health.labeled.filter(sample => sample.split === 'train').map(sample => rows.get(sample.id)!)));
+  const shape = inputShape(project, preprocess);
+  const model = projectModelInfo(project, preprocess);
+  if (model.error) throw new Error(model.error);
+  const tensorBytes = elements(shape) * 4 * (image ? Math.min(health.labeled.length, 900) : health.labeled.length);
+  if (model.memory + tensorBytes > memoryLimit) throw new Error('This model and dataset exceed the browser training budget. Reduce image size, batch size or layer width.');
+
+  const samples: Record<Sample['split'], Example[]> = { train: [], val: [], test: [] };
+  const useAugment = Boolean(augment && Object.values(augment).some(Boolean));
+  let usedBytes = 0;
+  const maxCache = 80 * 1024 ** 2;
+  for (const [index, sample] of health.labeled.entries()) {
+    if (stopped()) throw new Error('Training stopped during preparation.');
+    const row = rows.get(sample.id);
+    const item: Example = { sample, row, y: labelVector(project, sample, row, preprocess) };
+    if (preprocess.kind === 'image' && usedBytes < maxCache && !(sample.split === 'train' && useAugment)) {
+      item.x = await imageVector(await getAsset(sample.hash), preprocess.size);
+      usedBytes += item.x.byteLength;
+    } else if (preprocess.kind === 'table') item.x = tableVector(preprocess, rowValues(project, row!));
+    samples[sample.split].push(item);
+    if (index % 15 === 0) progress(`Preparing example ${index + 1} of ${health.labeled.length}`);
+  }
+  return { preprocess, shape, samples, useAugment };
+}
+
+export async function exampleVector(example: Example, preprocess: Preprocess, aug?: Augment, random?: () => number) {
+  if (example.x) return example.x;
+  if (preprocess.kind === 'image') return imageVector(example.blob ?? await getAsset(example.sample.hash), preprocess.size, aug, random);
+  throw new Error('This row has no prepared input.');
+}
+
+export function epochOrder(input: Example[], seed: number, randomize: boolean, balance: boolean) {
+  const random = seeded(seed);
+  if (!balance || !input[0]?.sample.labels.length) return randomize ? shuffle(input, random) : input.slice();
+  const groups = new Map<string, Example[]>();
+  for (const item of input) {
+    const key = item.sample.labels[0];
+    groups.set(key, [...groups.get(key) ?? [], item]);
+  }
+  const spread = Math.max(...[...groups.values()].map(values => values.length));
+  const balanced = [...groups.values()].flatMap(values => Array.from({ length: Math.min(values.length * 4, spread) }, (_, index) => index < values.length ? values[index] : values[Math.floor(random() * values.length)]));
+  return randomize ? shuffle(balanced, random) : balanced;
+}

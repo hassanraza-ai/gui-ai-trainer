@@ -1,0 +1,274 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Camera, Check, FileImage, FlaskConical, Maximize, Minimize, Play, Plus, ScanLine, Trash2, Upload } from 'lucide-react';
+import { Empty, Modal, type Log, type UpdateProject } from '../App';
+import { getAsset, type Checkpoint } from '../data/db';
+import { encodedImage, importImages, readRow } from '../data/dataset';
+import { errorMessage, isRegression, type Project, type Run, type TestCase, uid } from '../domain';
+import { argmax, pickedLabels, rank } from '../ml/metrics';
+import { rowValues } from '../ml/preprocess';
+import { askWorker, getRunCheckpoint, newModelWorker } from '../ml/session';
+import type { WorkerResponse } from '../ml/protocol';
+import { CameraCapture, useObjectUrl } from './media';
+
+type Input = Blob | Record<string, string>;
+type Result = Extract<WorkerResponse, { type: 'prediction' }>;
+
+function asLabel(run: Run, values: number[]) {
+  if (isRegression(run.task)) return values[0].toFixed(3);
+  if (run.task === 'image-multilabel') return pickedLabels(values).map(index => run.labels[index].name).join(', ');
+  return run.labels[argmax(values)]?.name ?? '';
+}
+
+export default function PlayStudio({ project, update, log, next, train }: { project: Project; update: UpdateProject; log: Log; next: () => void; train: () => void }) {
+  const runs = project.runs.filter(run => run.checkpoint !== undefined && run.preprocess);
+  const [runId, setRunId] = useState('');
+  const run = runs.find(item => item.id === runId) ?? runs[0];
+  const image = run?.preprocess?.kind === 'image';
+  const prep = run?.preprocess?.kind === 'table' ? run.preprocess : undefined;
+  const [input, setInput] = useState<Input>();
+  const [row, setRow] = useState<Record<string, string>>({});
+  const [name, setName] = useState('');
+  const [result, setResult] = useState<Result>();
+  const [camera, setCamera] = useState(false);
+  const [demo, setDemo] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [save, setSave] = useState(false);
+  const [expected, setExpected] = useState('');
+  const [testResults, setTestResults] = useState<Record<string, { label: string; passed: boolean }>>({});
+  const [tolerance, setTolerance] = useState(1);
+  const [localError, setLocalError] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [fps, setFps] = useState<number>();
+  const fpsAt = useRef(0);
+  const pending = useRef<{
+    id: number; resolve: (result: Result) => void; reject: (error: Error) => void; timer: number;
+  } | null>(null);
+  const sequence = useRef(0);
+  const worker = useRef<Worker | null>(null);
+  const cache = useRef<Checkpoint | null>(null);
+  const liveBusy = useRef(false);
+  const file = useRef<HTMLInputElement>(null);
+  const imageUrl = useObjectUrl(input instanceof Blob ? input : undefined);
+  const runsAvailable = run?.id;
+  const checkpointEpoch = run?.bestEpoch ?? run?.checkpoint;
+
+  function finishError(error: Error) {
+    const request = pending.current;
+    if (!request) return;
+    window.clearTimeout(request.timer);
+    pending.current = null;
+    request.reject(error);
+  }
+  useEffect(() => {
+    return () => {
+      worker.current?.terminate();
+      worker.current = null;
+      cache.current = null;
+      finishError(new DOMException('Prediction canceled.', 'AbortError'));
+    };
+  }, [runsAvailable, checkpointEpoch]);
+
+  async function predict(values: Input, current: Run) {
+    if (!cache.current || cache.current.runId !== current.id || cache.current.epoch !== (current.bestEpoch ?? current.checkpoint)) cache.current = await getRunCheckpoint(current);
+    if (!worker.current) {
+      const instance = newModelWorker();
+      worker.current = instance;
+      instance.onmessage = (event: MessageEvent<WorkerResponse>) => {
+        const outcome = event.data;
+        const request = pending.current;
+        if (!request) return;
+        if (outcome.type === 'error') {
+          if (outcome.id === undefined || outcome.id === request.id) finishError(new Error(outcome.message));
+        } else if (outcome.type === 'prediction' && outcome.id === request.id) {
+          window.clearTimeout(request.timer);
+          pending.current = null;
+          request.resolve(outcome);
+        }
+      };
+      instance.onerror = event => {
+        instance.terminate();
+        worker.current = null;
+        finishError(new Error(event.message || 'The inference worker stopped.'));
+      };
+    }
+    if (pending.current) throw new Error('A prediction is already in progress.');
+    const id = ++sequence.current;
+    return new Promise<Result>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        worker.current?.terminate();
+        worker.current = null;
+        finishError(new Error('Prediction timed out. Try a smaller image or another backend.'));
+      }, 25_000);
+      pending.current = { id, resolve, reject, timer };
+      askWorker(worker.current!, { type: 'predict', id, run: current, input: values, checkpoint: cache.current! });
+    });
+  }
+
+  async function useInput(values: Input, title: string, frame = false) {
+    if (!run || liveBusy.current || testing) return;
+    liveBusy.current = true;
+    if (!frame) setWorking(true);
+    setLocalError('');
+    try {
+      const normalized = values instanceof Blob ? await encodedImage(values) : values;
+      setInput(normalized);
+      setName(title);
+      const outcome = await predict(normalized, run);
+      setResult(outcome);
+      if (project.guided && !project.played) update(value => ({ ...value, played: true }), false);
+      if (frame) {
+        const now = performance.now();
+        setFps(fpsAt.current ? 1000 / (now - fpsAt.current) : undefined);
+        fpsAt.current = now;
+      } else { setFps(undefined); fpsAt.current = 0; }
+    } catch (error) {
+      if ((error as Error).name !== 'AbortError') {
+        setResult(undefined);
+        setLocalError(errorMessage(error));
+      }
+    } finally { setWorking(false); liveBusy.current = false; }
+  }
+
+  async function tryExample() {
+    if (!run || testing || working) return;
+    const sample = project.samples.find(item => item.split === 'test' && !item.excluded) ?? project.samples.find(item => !item.excluded);
+    if (!sample) return;
+    setCamera(false);
+    try {
+      if (image) await useInput(await getAsset(sample.hash), sample.name);
+      else {
+        const values = rowValues(project, await readRow(sample.hash));
+        setRow(values);
+        await useInput(values, sample.name);
+      }
+    } catch (error) { setLocalError(errorMessage(error)); }
+  }
+
+  async function addExample() {
+    if (!(input instanceof Blob) || !run || !result || adding) return;
+    setAdding(true);
+    try {
+      const chosen = asLabel(run, result.values).split(', ').filter(Boolean);
+      if (!chosen.length) throw new Error('The model found no labels to prefill. Use the Data tab to label this image.');
+      const outcome = await importImages(project, [{ name: name || 'Play capture.png', blob: input, labels: chosen }], '');
+      if (!outcome.items.length) throw new Error(outcome.duplicates ? 'This image is already in the dataset.' : outcome.errors[0]);
+      update(value => ({ ...value, labels: outcome.labels, samples: [...value.samples, ...outcome.items] }));
+      log('Added the labeled image to the training split.', 'success');
+    } catch (error) { setLocalError(errorMessage(error)); }
+    finally { setAdding(false); }
+  }
+
+  async function saveTest() {
+    if (!input || !run || !expected.trim()) return;
+    setSave(false);
+    try {
+      const test: TestCase = { id: uid(), name, expected: expected.trim() };
+      if (input instanceof Blob) {
+        const { putAsset } = await import('../data/db');
+        test.hash = await putAsset(input);
+        test.mime = input.type;
+      } else test.row = project.columns.map(column => input[column.name] ?? '');
+      update(value => ({ ...value, tests: [...value.tests, test] }));
+      log('Saved an example for regression testing.', 'success');
+    } catch (error) { setLocalError(errorMessage(error)); }
+  }
+
+  async function testAll() {
+    if (!run || liveBusy.current || testing) return;
+    liveBusy.current = true;
+    setTesting(true);
+    setCamera(false);
+    setLocalError('');
+    const outcomes: typeof testResults = {};
+    try {
+      for (const item of project.tests) {
+        const raw = item.hash ? await getAsset(item.hash) : rowValues(project, item.row ?? []);
+        const outcome = await predict(raw, run);
+        const label = asLabel(run, outcome.values);
+        const sorted = (value: string) => value.split(',').map(part => part.trim().toLowerCase()).sort().join(',');
+        outcomes[item.id] = { label, passed: isRegression(run.task) ? Math.abs(outcome.values[0] - Number(item.expected)) <= tolerance : sorted(label) === sorted(item.expected) };
+        setTestResults({ ...outcomes });
+      }
+    } catch (error) { setLocalError(errorMessage(error)); }
+    finally { liveBusy.current = false; setTesting(false); }
+  }
+
+  if (!run) return <Empty icon={<ScanLine size={27} />} title="Train a model to try it live" description="After the first checkpoint, you can upload an example or use a camera." action={<button className="button primary" onClick={train}>Open Training <ArrowRight size={16} /></button>} />;
+  const regression = isRegression(run.task);
+  const leaders = result && !regression ? rank(result.values).slice(0, 3) : [];
+
+  return <div className={demo ? 'studio-grid play-studio demo-play' : 'studio-grid play-studio'}>
+    <div className="flow-stack">
+      <section className="panel padding">
+        <div className="section-title"><div><h2>{demo ? project.name : 'Model input'}</h2><p>{image ? 'Upload an image, try an example or use your camera.' : 'Enter feature values and see what the model predicts.'}</p></div>
+          <button className="button small" onClick={() => setDemo(value => !value)}>{demo ? <Minimize size={15} /> : <Maximize size={15} />}{demo ? 'Exit demo' : 'Demo mode'}</button></div>
+        {image ? <>
+          <input type="file" hidden ref={file} accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" onChange={event => {
+            const chosen = event.target.files?.[0];
+            event.target.value = '';
+            if (chosen) { setCamera(false); void useInput(chosen, chosen.name); }
+          }} />
+          <div className="row-actions">
+            <button className="button primary" disabled={working || testing} onClick={() => file.current?.click()}><Upload size={16} /> Upload image</button>
+            <button className="button" disabled={working || testing} onClick={() => setCamera(value => !value)}><Camera size={16} /> {camera ? 'Close camera' : 'Open camera'}</button>
+            <button className="button" disabled={working || testing || !project.samples.length} onClick={() => { void tryExample(); }}>Try an example</button>
+          </div>
+          <div className="play-drop top-gap" onDragOver={event => event.preventDefault()} onDrop={event => {
+            event.preventDefault();
+            const chosen = event.dataTransfer.files[0];
+            if (chosen) { setCamera(false); void useInput(chosen, chosen.name); }
+          }}>
+            {camera ? <CameraCapture continuous capture={blob => { void useInput(blob, 'Camera frame', true); }} /> :
+              imageUrl ? <img src={imageUrl} alt={name} /> : <Empty icon={<FileImage size={25} />} title="Drop your image here" description="JPEG, PNG, WebP, GIF and BMP are supported." />}
+          </div>
+        </> : <form className="form-stack" onSubmit={event => { event.preventDefault(); void useInput(row, 'Manual input'); }}>
+          <div className="feature-form">{prep?.features.map(feature => <label className="field" key={feature.name}>{feature.name}
+            {feature.kind === 'number' ? <input type="number" step="any" placeholder={String(feature.mean.toFixed(2))} value={row[feature.name] ?? ''} onChange={event => setRow(value => ({ ...value, [feature.name]: event.target.value }))} /> :
+              <select value={row[feature.name] ?? ''} onChange={event => setRow(value => ({ ...value, [feature.name]: event.target.value }))}>
+                <option value="">Unknown / missing</option>{row[feature.name] && !feature.values.includes(row[feature.name]) && <option value={row[feature.name]}>{row[feature.name]} (unknown)</option>}{feature.values.map(item => <option value={item} key={item}>{item}</option>)}</select>}
+          </label>)}</div>
+          <div className="row-actions"><button className="button primary" disabled={working || testing}><Play size={16} /> Predict</button><button className="button" type="button" disabled={working || testing || !project.samples.length} onClick={() => { void tryExample(); }}>Try an example</button></div>
+        </form>}
+        {localError && <p className="negative top-gap" role="alert">{localError}</p>}
+        {working && <p className="muted top-gap" role="status">Running prediction…</p>}
+      </section>
+      {!demo && <section className="panel padding">
+        <div className="section-title"><div><h2>Saved test cases</h2><p>Check whether a checkpoint still predicts the expected outputs.</p></div><button className="button" disabled={!project.tests.length || working || testing} onClick={() => { void testAll(); }}><FlaskConical size={16} /> {testing ? 'Running tests…' : 'Run all'}</button></div>
+        {regression && <label className="field top-gap">Numeric tolerance<input type="number" min={0} step="any" value={tolerance} onChange={event => setTolerance(Math.max(0, Number(event.target.value)))} /></label>}
+        {!project.tests.length ? <p className="muted">Try an example and save it as a test case.</p> :
+          <div className="test-list">{project.tests.map(item => <div className="project-row" key={item.id}><div><strong>{item.name}</strong><p className="muted">Expected {item.expected}{testResults[item.id] && ` · Returned ${testResults[item.id].label || 'no labels'}`}</p></div>
+            <div className="row-actions">{testResults[item.id] && <span className={testResults[item.id].passed ? 'tag positive' : 'tag negative'}>{testResults[item.id].passed ? 'Pass' : 'Fail'}</span>}
+              <button className="icon-button" aria-label={`Remove ${item.name} test`} disabled={testing} onClick={() => update(value => ({ ...value, tests: value.tests.filter(test => test.id !== item.id) }))}><Trash2 size={16} /></button></div>
+          </div>)}</div>}
+      </section>}
+    </div>
+    <aside className="flow-stack">
+      <section className="panel padding form-stack">
+        <h2>Prediction</h2>
+        {result ? <div className="prediction-output">
+          {regression ? <strong className="pred-number mono" aria-label="Predicted value">{asLabel(run, result.values)}</strong> :
+            leaders.map(({ index, value }) => <div className="confidence" key={index}>
+              <div className="balance-row"><strong>{run.labels[index]?.name}</strong><code>{(100 * value).toFixed(1)}%</code></div>
+              <div className="meter" role="meter" aria-label={`${run.labels[index]?.name} confidence`} aria-valuenow={Math.round(100 * value)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${100 * value}%`, background: run.labels[index]?.color }} /></div>
+            </div>)}
+          <p className="muted mono">{result.milliseconds.toFixed(0)} ms · {result.backend.toUpperCase()}{fps !== undefined ? ` · ${fps.toFixed(1)} FPS` : ''}</p>
+        </div> : <p className="muted">Choose an input to see the model’s prediction.</p>}
+        {!demo && <div className="row-actions">
+          <button className="button small" disabled={!result || working || testing} onClick={() => { setExpected(result ? asLabel(run, result.values) : ''); setSave(true); }}><Check size={15} /> Save as test</button>
+          {image && <button className="button small" disabled={!result || working || testing || adding} onClick={() => { void addExample(); }}><Plus size={15} /> Add to dataset</button>}
+        </div>}
+      </section>
+      {!demo && <section className="panel padding form-stack"><h2>Checkpoint</h2>
+        <label>Trained run<select disabled={working || testing || camera} value={run.id} onChange={event => { setRunId(event.target.value); setResult(undefined); setTestResults({}); setInput(undefined); }}>
+          {runs.map(item => <option value={item.id} key={item.id}>{item.name} · Epoch {item.bestEpoch ?? item.checkpoint}</option>)}
+        </select></label>
+        <button className="button" onClick={next}>Export model <ArrowRight size={15} /></button>
+      </section>}
+    </aside>
+    {save && <Modal title="Save test case" close={() => setSave(false)}><form className="form-stack" onSubmit={event => { event.preventDefault(); void saveTest(); }}>
+      <label>Expected output<input required type={regression ? 'number' : 'text'} step={regression ? 'any' : undefined} maxLength={500} value={expected} onChange={event => setExpected(event.target.value)} /></label>
+      {run.task === 'image-multilabel' && <small>Separate multiple labels with commas.</small>}<button className="button primary">Save test case</button>
+    </form></Modal>}
+  </div>;
+}

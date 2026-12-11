@@ -2,14 +2,21 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import type { FormEvent, ReactNode } from 'react';
 import {
   Activity, ArrowDownToLine, ArrowLeft, ArrowRight, Box, ChartNoAxesCombined, Check, ChevronDown, ChevronRight,
-  CircleHelp, Command, Database, FolderOpen, HardDrive, House, Layers3, Menu, Moon, PanelLeftClose,
+  CircleHelp, Command, Database, FolderOpen, HardDrive, FileUp, House, Layers3, Menu, Moon, PanelLeftClose,
   Play, Plus, Redo2, Shapes, Grid2X2, Tags, Flower2, Zap, ScanLine, Settings2, Sun, Terminal, Undo2, X,
 } from 'lucide-react';
 import { createProject, errorMessage, modeLabels, taskNames, type Mode, type Project, type Task } from './domain';
 import { useWorkspace } from './data/workspace';
+import { Guide, helpPages } from './components/Guide';
+import { useTrainingSession } from './ml/session';
 import { projectFromTemplate, templates, type Template } from './data/templates';
 
 const DataStudio = lazy(() => import('./components/DataStudio'));
+const ModelBuilder = lazy(() => import('./components/ModelBuilder'));
+const TrainStudio = lazy(() => import('./components/TrainStudio'));
+const EvaluateStudio = lazy(() => import('./components/EvaluateStudio'));
+const PlayStudio = lazy(() => import('./components/PlayStudio'));
+const ShipStudio = lazy(() => import('./components/ShipStudio'));
 const templateIcons = { shapes: Shapes, textures: Grid2X2, badges: Tags, flowers: Flower2, energy: Zap };
 
 export const modeIcons = {
@@ -75,7 +82,7 @@ export function App() {
     const saved = localStorage.getItem('forge-theme');
     return saved === 'light' || saved === 'contrast' ? saved : 'dark';
   });
-  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | null>(null);
+  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | keyof typeof helpPages | null>(null);
   const [query, setQuery] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -85,15 +92,39 @@ export function App() {
   const [remove, setRemove] = useState<Project>();
   const [building, setBuilding] = useState<string>();
   const starting = useRef(false);
+  const importInput = useRef<HTMLInputElement>(null);
+  const [importStatus, setImportStatus] = useState('');
+  const [recipe, setRecipe] = useState(() => location.hash.startsWith('#recipe=') ? location.hash.slice(8) : '');
+  function dismissRecipe() {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    setRecipe('');
+  }
+  async function importProject(file: File) {
+    if (starting.current) return;
+    starting.current = true;
+    setImportStatus('Reading project backup…');
+    try {
+      const { importBundle } = await import('./data/bundle');
+      const imported = await importBundle(file, setImportStatus);
+      await ws.add(imported);
+      show('design');
+      log(`Restored ${imported.name} from backup.`, 'success');
+    } catch (error) { log(errorMessage(error), 'error'); }
+    finally { starting.current = false; setImportStatus(''); }
+  }
 
   const log: Log = (message, level = 'info') => {
     setLogs(previous => [...previous.slice(-149), { message, level, at: new Date().toLocaleTimeString() }]);
     if (level === 'error') setError(message);
   };
+  const training = useTrainingSession(ws.update, log);
   const update: UpdateProject = (apply, history) => {
     if (project) ws.update(project.id, apply, history);
   };
-  const show = (next: Mode) => { setMode(next); };
+  const show = (next: Mode) => {
+    if (next === 'design' && project?.guided && !project.modelReviewed) update(value => ({ ...value, modelReviewed: true }), false);
+    setMode(next);
+  };
   const open = (id: string) => { ws.select(id); show('design'); };
   const goHome = () => ws.select(null);
   const close = () => setDialog(null);
@@ -131,6 +162,14 @@ export function App() {
       }
       if (event.ctrlKey || event.metaKey) return;
       if (event.key === '?') setDialog('help');
+      if (project && event.key.toLowerCase() === 'r' && !training.context) {
+        show('train');
+        void training.start(project);
+      }
+      if (project && event.code === 'Space' && training.context?.projectId === project.id && ['running', 'paused'].includes(training.context.status)) {
+        event.preventDefault();
+        training.control(training.context.status === 'paused' ? 'resume' : 'pause');
+      }
       if (project && /^[1-6]$/.test(event.key)) show(modes[Number(event.key) - 1]);
     };
     window.addEventListener('keydown', handle);
@@ -139,6 +178,7 @@ export function App() {
 
   const commands = [
     { name: 'New project', icon: Plus, action: () => setDialog('create') },
+    { name: 'Import project backup', icon: FileUp, action: () => { close(); importInput.current?.click(); } },
     { name: 'Workspace home', icon: House, action: () => { close(); goHome(); } },
     { name: 'Settings', icon: Settings2, action: () => setDialog('settings') },
     { name: 'Keyboard shortcuts', icon: CircleHelp, action: () => setDialog('help') },
@@ -149,6 +189,11 @@ export function App() {
   const isBusy = ws.saveState === 'loading';
 
   return <div className="app-shell">
+    <input type="file" ref={importInput} hidden accept=".forja,.zip,application/zip" onChange={event => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (file) void importProject(file);
+    }} />
     <a href="#main" className="skip-link">Skip to content</a>
     <header className="topbar">
       <button className="wordmark" onClick={goHome} aria-label="Forge workspace"><span className="brand-icon"><img src={`${import.meta.env.BASE_URL}forge.svg`} alt="" /></span><strong>forge<span>.</span></strong></button>
@@ -161,6 +206,7 @@ export function App() {
     </header>
     {(error || ws.saveError) && <div className="alert" role="alert"><span>{ws.saveError || error}</span>{ws.saveError && <button className="button small" onClick={ws.retry}>Retry save</button>}{error && <button className="icon-button" aria-label="Dismiss error" onClick={() => setError('')}><X size={16} /></button>}</div>}
 
+    {importStatus && <p className="alert" role="status">{importStatus}</p>}
     {project ? <>
       <nav aria-label="Editor modes" className="modebar">
         <button className="icon-button sidebar-toggle" aria-label={sidebar ? 'Hide project outliner' : 'Show project outliner'} onClick={() => setSidebar(value => !value)}>{sidebar ? <PanelLeftClose size={17} /> : <Menu size={17} />}</button>
@@ -179,20 +225,20 @@ export function App() {
           <div className="outliner-line" />
           <button className={mode === 'data' ? 'outliner-row selected' : 'outliner-row'} onClick={() => show('data')}><Database size={15} /><span>Dataset</span><small>{project.samples.length}</small></button>
           <button className={mode === 'design' ? 'outliner-row selected' : 'outliner-row'} onClick={() => show('design')}><Layers3 size={15} /><span>Model</span><small>{project.model.layers.length}</small></button>
-          <button className={mode === 'train' ? 'outliner-row selected' : 'outliner-row'} onClick={() => show('train')}><Activity size={15} /><span>Runs</span><small>{project.runs.length}</small></button>
+          <button className={mode === 'train' ? 'outliner-row selected' : 'outliner-row'} onClick={() => show('train')}><Activity size={15} /><span>Runs</span><small>{training.context?.projectId === project.id ? 'Active' : project.runs.length}</small></button>
           <div className="outliner-bottom"><span className="status-dot" /> Local workspace</div>
         </aside>}
         <main id="main" className="editor-main">
           <div className="page-title"><div><p className="breadcrumbs">Workspace <ChevronRight size={13} /> {project.name}</p><h1>{modeLabels[mode]}</h1><p>{taskNames[project.task]}</p></div></div>
-          {mode === 'design' ? <div className="panel padding form-stack project-details">
-            <h2>Project details</h2>
-            <label>Project name<input value={project.name} maxLength={80} onChange={event => {
-              const name = event.target.value;
-              if (name.trim()) update(value => ({ ...value, name }));
-            }} /></label>
-            <label>Description<textarea value={project.description} rows={3} maxLength={500} onChange={event => update(value => ({ ...value, description: event.target.value }))} /></label>
-            <button className="button primary" onClick={() => show('data')}>Open dataset <ArrowRight size={16} /></button>
-          </div> : mode === 'data' ? <Suspense fallback={<p role="status">Opening dataset…</p>}><DataStudio key={project.id} project={project} update={update} log={log} next={() => show('design')} /></Suspense> : <Empty icon={<Layers3 size={24} />} title={modeLabels[mode]} description="Use the workspace tabs to move through your project." />}
+          {project.guided && <Guide project={project} show={show} dismiss={() => update(value => ({ ...value, guided: false }), false)} />}
+          <Suspense fallback={<p role="status">Opening {modeLabels[mode]}…</p>}>
+            {mode === 'design' ? <ModelBuilder key={project.id} project={project} update={update} navigate={show} /> :
+              mode === 'data' ? <DataStudio key={project.id} project={project} update={update} log={log} next={() => show('design')} /> :
+              mode === 'train' ? <TrainStudio key={project.id} project={project} update={update} training={training} next={() => show('evaluate')} data={() => show('data')} /> :
+              mode === 'evaluate' ? <EvaluateStudio key={project.id} project={project} update={update} log={log} next={() => show('play')} train={() => show('train')} /> :
+              mode === 'play' ? <PlayStudio key={project.id} project={project} update={update} log={log} next={() => show('ship')} train={() => show('train')} /> :
+              <ShipStudio key={project.id} project={project} update={update} log={log} train={() => show('train')} />}
+          </Suspense>
         </main>
       </div>
     </> : <main id="main" className="home">
@@ -201,7 +247,10 @@ export function App() {
           <p className="eyebrow"><span className="status-dot" /> YOUR LOCAL AI WORKSPACE</p>
           <h1>Build a model.<br /><em>Make it yours.</em></h1>
           <p>Train, test and ship small AI models in your browser. Your data stays on this device.</p>
-          <button className="button primary" onClick={() => setDialog('create')} disabled={isBusy}><Plus size={18} /> New project <ArrowRight size={17} /></button>
+          <div className="row-actions">
+            <button className="button primary" onClick={() => setDialog('create')} disabled={isBusy}><Plus size={18} /> New project <ArrowRight size={17} /></button>
+            <button className="button" disabled={isBusy || Boolean(importStatus || building)} onClick={() => importInput.current?.click()}><FileUp size={16} /> Import project</button>
+          </div>
         </div>
         <div className="hero-graphic" aria-hidden="true">
           <div className="hero-grid" />
@@ -237,6 +286,12 @@ export function App() {
           </div>)}
         </div> : <Empty icon={<FolderOpen size={25} />} title={showArchive ? 'No archived projects' : 'No projects yet'} description={showArchive ? 'Projects you archive will appear here.' : 'Create a project to start building your first model.'} />}
       </section>
+      <nav className="home-links" aria-label="About Forge">
+        <button className="text-button" onClick={() => setDialog('guide')}>Guide</button>
+        <button className="text-button" onClick={() => setDialog('privacy')}>Privacy</button>
+        <button className="text-button" onClick={() => setDialog('terms')}>Terms</button>
+        <a href="https://github.com/hassanraza-ai/gui-ai-trainer/issues">Feedback</a>
+      </nav>
     </main>}
 
     {project && consoleOpen && <section className="console-panel" aria-label="Console">
@@ -247,13 +302,25 @@ export function App() {
       <div><HardDrive size={14} /> <span>On this device</span></div>
       {project && <div role="status" aria-live="polite"><span className={`status-dot ${ws.saveState}`} />{ws.saveState === 'saving' ? 'Saving…' : ws.saveState === 'error' ? 'Save failed' : 'Saved'}</div>}
       <div className="top-fill" />
+      {training.context && <button className="text-button" onClick={() => { ws.select(training.context!.projectId); show('train'); }}><Activity size={14} /> {training.context.status === 'paused' ? 'Training paused' : 'Training active'}</button>}
       {project && <button className="text-button" aria-expanded={consoleOpen} onClick={() => setConsoleOpen(value => !value)}><Terminal size={14} /> Console</button>}
       <button className="text-button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Toggle appearance">{theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}</button>
     </footer>
 
+    {recipe && <Modal title="Open shared recipe" close={dismissRecipe}><div className="form-stack">
+      <p className="muted">Create a local project from the architecture and training settings in this link.</p>
+      <button className="button primary" onClick={() => {
+        const code = recipe; dismissRecipe();
+        void import('./data/bundle').then(({ projectFromRecipe }) => ws.add(projectFromRecipe(code))).then(() => show('design')).catch(error => log(errorMessage(error), 'error'));
+      }}>Open recipe</button>
+    </div></Modal>}
     {dialog === 'create' && <CreateDialog close={close} create={async item => { await ws.add(item); show('design'); log(`Created ${item.name}`, 'success'); }} />}
     {dialog === 'settings' && <Modal title="Workspace settings" close={close}><div className="form-stack"><label>Appearance<select value={theme} onChange={event => setTheme(event.target.value as Theme)}><option value="dark">Dark</option><option value="light">Light</option><option value="contrast">High contrast</option></select></label><p className="muted">Projects, datasets, and trained models are stored in this browser profile.</p></div></Modal>}
-    {dialog === 'help' && <Modal title="Keyboard shortcuts" close={close}><dl className="shortcuts"><div><dt>Search commands</dt><dd><kbd>Ctrl / ⌘ K</kbd></dd></div><div><dt>Undo or redo edits</dt><dd><kbd>Ctrl / ⌘ Z</kbd> <kbd>Shift</kbd></dd></div><div><dt>Switch editor modes</dt><dd><kbd>1 – 6</kbd></dd></div><div><dt>Show shortcuts</dt><dd><kbd>?</kbd></dd></div></dl></Modal>}
+    {dialog === 'help' && <Modal title="Keyboard shortcuts" close={close}><dl className="shortcuts"><div><dt>Search commands</dt><dd><kbd>Ctrl / ⌘ K</kbd></dd></div><div><dt>Undo or redo edits</dt><dd><kbd>Ctrl / ⌘ Z</kbd> <kbd>Shift</kbd></dd></div><div><dt>Switch editor modes</dt><dd><kbd>1 – 6</kbd></dd></div><div><dt>Start training</dt><dd><kbd>R</kbd></dd></div><div><dt>Pause or resume training</dt><dd><kbd>Space</kbd></dd></div><div><dt>Show shortcuts</dt><dd><kbd>?</kbd></dd></div></dl></Modal>}
+    {(dialog === 'guide' || dialog === 'privacy' || dialog === 'terms') && <Modal title={helpPages[dialog].title} close={close}>
+      <p className="muted">{helpPages[dialog].description}</p>
+      <div className="flow-stack top-gap">{helpPages[dialog].sections.map(([heading, body]) => <section className="help-section" key={heading}><h3>{heading}</h3><p>{body}</p></section>)}</div>
+    </Modal>}
     {dialog === 'palette' && <Modal title="Search commands" close={close}><form className="form-stack" onSubmit={event => { event.preventDefault(); commands[0]?.action(); }}><input autoFocus placeholder="Find an action…" aria-label="Find an action" value={query} onChange={event => setQuery(event.target.value)} /><div className="commands">{commands.map(item => { const Icon = item.icon; return <button key={item.name} type="button" onClick={item.action}><Icon size={17} />{item.name}<ChevronRight size={15} /></button>; })}{!commands.length && <p className="muted">No matching actions.</p>}</div></form></Modal>}
     {remove && <Modal title="Delete project?" close={() => setRemove(undefined)}><p className="muted">{remove.name} and its model checkpoints will be deleted from this browser.</p><div className="modal-actions"><button className="button" onClick={() => setRemove(undefined)}><ArrowLeft size={15} /> Keep project</button><button className="button danger" onClick={() => { const item = remove; setRemove(undefined); void ws.remove(item).catch(cause => log(errorMessage(cause), 'error')); }}>Delete project</button></div></Modal>}
     <div className="sr-only" role="status">{logs.at(-1)?.message}</div>

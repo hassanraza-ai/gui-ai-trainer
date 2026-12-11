@@ -1,0 +1,110 @@
+import { z } from 'zod';
+import { defaultAugment, defaultConfig, defaultGraph, graphNodes, SCHEMA_VERSION, type Project } from '../domain';
+
+const activation = z.enum(['linear', 'relu', 'sigmoid', 'tanh', 'softmax']);
+const key = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+const finite = z.number().finite();
+const whole = (min: number, max: number) => z.number().int().min(min).max(max);
+const decimal = (min: number, max: number) => finite.min(min).max(max);
+const task = z.enum(['image-classification', 'image-multilabel', 'tabular-classification', 'tabular-regression']);
+const split = z.enum(['train', 'val', 'test']);
+const label = z.looseObject({ id: key, name: z.string().min(1).max(180), color: z.string().regex(/^#[0-9a-f]{6}$/i) });
+const labels = z.array(label).max(128).refine(values => new Set(values.map(value => value.id)).size === values.length, 'Label IDs must be unique.');
+const base = { id: key, disabled: z.boolean().optional() };
+const layer = z.discriminatedUnion('type', [
+  z.looseObject({ ...base, type: z.literal('dense'), units: whole(1, 1024), activation }),
+  z.looseObject({ ...base, type: z.literal('conv'), filters: whole(1, 256), kernel: whole(1, 9), stride: whole(1, 4), activation }),
+  z.looseObject({ ...base, type: z.literal('depthwise'), filters: whole(1, 8), kernel: whole(1, 9), stride: whole(1, 4), activation }),
+  z.looseObject({ ...base, type: z.literal('maxpool'), size: whole(2, 8) }),
+  z.looseObject({ ...base, type: z.literal('avgpool'), size: whole(2, 8) }),
+  z.looseObject({ ...base, type: z.literal('dropout'), rate: decimal(0, 0.95) }),
+  z.looseObject({ ...base, type: z.literal('activation'), activation }),
+  z.looseObject({ ...base, type: z.literal('reshape'), shape: z.array(whole(1, 65_536)).min(1).max(3) }),
+  z.looseObject({ ...base, type: z.enum(['gap', 'flatten', 'batchnorm']) }),
+]);
+export const model = z.looseObject({ name: z.string().max(100), imageSize: whole(16, 160), layers: z.array(layer).max(32) });
+export const config = z.looseObject({
+  epochs: whole(1, 200), batchSize: whole(1, 128), learningRate: decimal(0.000001, 1), optimizer: z.enum(['adam', 'sgd', 'rmsprop']),
+  schedule: z.enum(['constant', 'cosine', 'step']), loss: z.enum(['default', 'mae']), patience: whole(0, 200), seed: whole(0, 2147483600),
+  backend: z.enum(['auto', 'cpu', 'webgl']), shuffle: z.boolean(), balance: z.boolean(), timeBudget: whole(0, 180), pauseHidden: z.boolean(),
+});
+export const augment = z.looseObject({ flip: z.boolean(), rotate: decimal(0, 45), crop: decimal(0, 0.7), jitter: decimal(0, 0.6), grayscale: z.boolean(), blur: decimal(0, 3) });
+const node = z.enum(graphNodes);
+export const graph = z.looseObject({
+  edges: z.array(z.looseObject({ source: node, target: node })).max(20),
+  positions: z.partialRecord(node, z.looseObject({ x: finite, y: finite })),
+});
+const metrics = z.array(z.looseObject({
+  epoch: whole(1, 200), loss: finite, valLoss: finite.nullable(), score: finite.nullable(), valScore: finite.nullable(),
+  seconds: finite, learningRate: finite, samplesPerSecond: finite,
+})).max(200);
+const column = z.looseObject({ name: z.string().min(1).max(100), kind: z.enum(['number', 'category']) });
+const feature = z.discriminatedUnion('kind', [
+  z.looseObject({ name: z.string().max(100), kind: z.literal('number'), mean: finite, scale: finite.positive() }),
+  z.looseObject({ name: z.string().max(100), kind: z.literal('category'), values: z.array(z.string().max(8192)).max(64) }),
+]);
+const preprocess = z.discriminatedUnion('kind', [
+  z.looseObject({ kind: z.literal('image'), size: whole(16, 160) }),
+  z.looseObject({ kind: z.literal('table'), features: z.array(feature).min(1).max(48), inputSize: whole(1, 1024),
+    target: z.looseObject({ mean: finite, scale: finite.positive() }).optional() }),
+]);
+const sample = z.looseObject({
+  id: key, hash, name: z.string().min(1).max(1000), mime: z.string().max(100), bytes: whole(0, 18 * 1024 ** 2),
+  labels: z.array(key).max(128), split, excluded: z.boolean().optional(), addedAt: z.string().datetime(),
+  width: whole(1, 36_000_000).optional(), height: whole(1, 36_000_000).optional(),
+  fingerprint: z.string().regex(/^[a-f0-9]{16}$/).optional(), group: z.string().max(1000).optional(),
+});
+const run = z.looseObject({
+  id: key, name: z.string().max(100), notes: z.string().max(1000), createdAt: z.string().datetime(),
+  status: z.enum(['running', 'paused', 'completed', 'stopped', 'failed']), config, model, task, labels, augment,
+  datasetHash: hash, preprocess: preprocess.optional(), metrics, evaluatedOn: split.optional(),
+  predictions: z.array(z.looseObject({ sampleId: key, name: z.string().max(1000), actual: z.array(finite).max(128), values: z.array(finite).max(128), group: z.string().optional() })).max(3000).optional(),
+  holdoutUses: whole(0, 1_000_000).optional(), backend: z.string().max(40).optional(),
+  checkpoint: whole(1, 200).optional(), bestEpoch: whole(1, 200).optional(), error: z.string().max(20000).optional(),
+});
+const test = z.looseObject({
+  id: key, name: z.string().max(1000), hash: hash.optional(), mime: z.string().max(100).optional(),
+  row: z.array(z.string().max(8192)).max(49).optional(), expected: z.string().max(500),
+});
+const schema = z.looseObject({
+  schemaVersion: z.literal(SCHEMA_VERSION), id: key, name: z.string().min(1).max(80), description: z.string().max(500),
+  createdAt: z.string().datetime(), updatedAt: z.string().datetime(), task, labels,
+  samples: z.array(sample).max(10_000), columns: z.array(column).max(49), target: z.string().max(100),
+  model, config, augment, graph, runs: z.array(run).max(200), tests: z.array(test).max(2000),
+  archived: z.boolean().optional(), splitLocked: z.boolean(), guided: z.boolean().optional(), shipped: z.boolean().optional(),
+});
+const defaults = z.looseObject({ name: z.string().min(1).max(80), task, model, config, augment, graph, labels });
+
+export function parseProject(raw: unknown): Project {
+  const input = z.looseObject({ schemaVersion: z.string() }).parse(raw);
+  if (input.schemaVersion !== SCHEMA_VERSION) throw new Error(`Project schema ${input.schemaVersion} is unsupported in this version of Forge.`);
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) throw new Error(`This project has invalid data at ${parsed.error.issues[0]?.path.join('.') || 'its manifest'}.`);
+  const project = parsed.data;
+  const unique = (items: { id: string }[]) => new Set(items.map(item => item.id)).size === items.length;
+  if (!unique(project.runs) || !unique(project.samples) || !unique(project.tests) || !unique(project.model.layers)) throw new Error('The project contains conflicting IDs.');
+  return project;
+}
+
+const checkpointSchema = z.looseObject({
+  epoch: whole(1, 200), runId: key, topology: z.looseObject({ class_name: z.enum(['Model', 'Sequential', 'Functional']), config: z.unknown() }),
+  specs: z.array(z.looseObject({ name: z.string().max(255), shape: z.array(whole(0, 2_000_000)).max(4), dtype: z.enum(['float32', 'int32', 'bool']), group: z.enum(['model', 'optimizer']).optional() })).max(500),
+  trainingConfig: z.unknown().optional(),
+  progress: z.looseObject({ metrics, preprocess, bestEpoch: whole(1, 200), backend: z.string().max(40) }).optional(),
+});
+
+export function parseCheckpoint(raw: unknown) {
+  const parsed = checkpointSchema.safeParse(raw);
+  if (!parsed.success) throw new Error(`A checkpoint has invalid ${parsed.error.issues[0]?.path.join('.') || 'metadata'}.`);
+  return parsed.data;
+}
+
+export function parseRecipe(value: unknown) {
+  const raw = z.looseObject({ version: z.literal(1) }).parse(value);
+  const parsed = defaults.safeParse({
+    ...raw, config: { ...defaultConfig, ...raw.config as object }, augment: { ...defaultAugment, ...raw.augment as object }, graph: raw.graph ?? defaultGraph,
+  });
+  if (!parsed.success) throw new Error('The recipe link has an invalid project configuration.');
+  return parsed.data;
+}

@@ -1,0 +1,142 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Log } from '../App';
+import { db } from '../data/db';
+import { datasetHash, datasetHealth } from '../data/dataset';
+import { defaultAugment, errorMessage, uid, type Project, type Run } from '../domain';
+import { graphError, usesAugmentation } from './spec';
+import type { WorkerRequest, WorkerResponse } from './protocol';
+
+type Apply = (id: string, apply: (project: Project) => Project, record?: boolean) => void;
+
+export function newModelWorker() {
+  return new Worker(new URL('./train.worker.ts', import.meta.url), { type: 'module', name: 'forge-model' });
+}
+export function askWorker(worker: Worker, request: WorkerRequest) {
+  worker.postMessage(request);
+}
+
+export async function getRunCheckpoint(run: Run) {
+  const best = run.bestEpoch || run.checkpoint;
+  if (!best) throw new Error('Train at least one epoch to create a checkpoint.');
+  const checkpoint = await db.checkpoints.get([run.id, best]);
+  if (!checkpoint) throw new Error('The local checkpoint is missing. Restore a Forge backup or train a new model.');
+  return checkpoint;
+}
+
+export function useTrainingSession(write: Apply, log: Log) {
+  const worker = useRef<Worker | null>(null);
+  const lock = useRef(false);
+  const [context, setContext] = useState<{ projectId: string; runId: string; status: 'starting' | 'running' | 'paused' | 'stopping' }>();
+  const [message, setMessage] = useState('');
+  const [fraction, setFraction] = useState(0);
+  const [backend, setBackend] = useState('');
+
+  useEffect(() => () => { worker.current?.terminate(); }, []);
+
+  async function start(project: Project, requested?: Run) {
+    if (lock.current) return;
+    lock.current = true;
+    let run: Run | undefined;
+    let activeWorker: Worker | undefined;
+    function patch(change: (run: Run) => Run) {
+      write(project.id, value => ({ ...value, runs: value.runs.map(item => item.id === run?.id ? change(item) : item) }), false);
+    }
+    function dispose() {
+      activeWorker?.terminate();
+      worker.current = null;
+      lock.current = false;
+      setContext(undefined);
+    }
+    try {
+      const currentHash = await datasetHash(project);
+      let input = project;
+      let checkpoint;
+      if (requested) {
+        if (requested.datasetHash !== currentHash) throw new Error('The dataset changed after this run. Start a new run to train with your changes.');
+        checkpoint = (await db.checkpoints.where('runId').equals(requested.id).sortBy('epoch')).at(-1);
+        if (checkpoint && checkpoint.epoch >= requested.config.epochs) throw new Error('This run has already reached its final epoch.');
+        run = {
+          ...requested, status: 'running', error: undefined,
+          metrics: checkpoint?.progress?.metrics ?? requested.metrics,
+          bestEpoch: checkpoint?.progress?.bestEpoch ?? requested.bestEpoch,
+          checkpoint: checkpoint?.epoch ?? requested.checkpoint,
+          preprocess: checkpoint?.progress?.preprocess ?? requested.preprocess,
+        };
+        input = { ...project, model: run.model, config: run.config };
+      } else {
+        const error = graphError(project.graph);
+        if (error) throw new Error(error);
+        if (datasetHealth(project).split.train < 2) throw new Error('Add at least two labeled training examples in Data.');
+        run = {
+          id: uid(), name: `Run ${String(project.runs.length + 1).padStart(2, '0')}`, notes: '', status: 'running',
+          createdAt: new Date().toISOString(), config: project.config, model: project.model, task: project.task, labels: project.labels,
+          augment: usesAugmentation(project.graph) ? project.augment : defaultAugment, datasetHash: currentHash, metrics: [],
+        };
+      }
+      const initial = run;
+      write(project.id, value => ({ ...value, runs: [initial, ...value.runs.filter(item => item.id !== initial.id)] }), false);
+      setContext({ projectId: project.id, runId: run.id, status: 'starting' });
+      setMessage('Starting training worker…');
+      setFraction((checkpoint?.epoch ?? 0) / run.config.epochs);
+      activeWorker = newModelWorker();
+      worker.current = activeWorker;
+      activeWorker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+        const data = event.data;
+        if (data.type === 'state') {
+          setContext(value => value && value.status !== 'stopping' ? { ...value, status: data.status } : value);
+          setMessage(data.message);
+          if (data.backend) setBackend(data.backend);
+          if (data.backend || data.preprocess) patch(item => ({ ...item, backend: data.backend ?? item.backend, preprocess: data.preprocess ?? item.preprocess }));
+          log(data.message);
+        } else if (data.type === 'progress') {
+          setMessage(data.message);
+          if (data.fraction !== undefined) setFraction(data.fraction);
+        } else if (data.type === 'epoch') {
+          patch(item => ({ ...item, checkpoint: data.metric.epoch, bestEpoch: data.bestEpoch, metrics: [...item.metrics, data.metric], predictions: data.predictions }));
+          log(`Epoch ${data.metric.epoch} · loss ${data.metric.loss.toFixed(4)} · ${data.metric.samplesPerSecond.toFixed(0)} examples/s`);
+        } else if (data.type === 'finish') {
+          patch(item => ({ ...item, status: data.status, predictions: data.predictions.length ? data.predictions : item.predictions, evaluatedOn: data.evaluatedOn }));
+          setMessage(data.message);
+          if (data.status === 'completed') setFraction(1);
+          log(data.message, 'success');
+          dispose();
+        } else if (data.type === 'error') {
+          fail(data.message);
+        }
+      };
+      function fail(message: string) {
+        patch(item => ({ ...item, status: 'failed', error: message }));
+        log(message, 'error');
+        dispose();
+      }
+      activeWorker.onerror = event => fail(event.message || 'The training worker stopped unexpectedly.');
+      askWorker(activeWorker, { type: 'train', project: input, run, resume: checkpoint });
+    } catch (error) {
+      const message = errorMessage(error);
+      if (activeWorker) patch(item => ({ ...item, status: 'failed', error: message }));
+      log(message, 'error');
+      dispose();
+    }
+  }
+
+  function control(type: 'pause' | 'resume' | 'stop') {
+    if (!worker.current) return;
+    if (type === 'stop') setContext(value => value ? { ...value, status: 'stopping' } : value);
+    askWorker(worker.current, { type });
+  }
+
+  useEffect(() => {
+    const hidden = () => {
+      if (!context || !document.hidden || context.status !== 'running') return;
+      void db.projects.get(context.projectId).then(project => {
+        if (project?.runs.find(run => run.id === context.runId)?.config.pauseHidden && document.hidden) control('pause');
+      });
+    };
+    document.addEventListener('visibilitychange', hidden);
+    return () => document.removeEventListener('visibilitychange', hidden);
+  }, [context]);
+
+  return { context, message, fraction, backend, start, control };
+}
+
+export type TrainingSession = ReturnType<typeof useTrainingSession>;

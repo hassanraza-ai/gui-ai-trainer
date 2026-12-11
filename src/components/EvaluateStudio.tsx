@@ -1,0 +1,174 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, ChartNoAxesCombined, Download, FlaskConical, Printer } from 'lucide-react';
+import Papa from 'papaparse';
+import { Empty, type Log, type UpdateProject } from '../App';
+import { datasetHash } from '../data/dataset';
+import { download, safeFilename } from '../data/download';
+import { errorMessage, isImage, isRegression, type Prediction, type Project, type Run } from '../domain';
+import { classification, regression } from '../ml/metrics';
+import { askWorker, getRunCheckpoint, newModelWorker } from '../ml/session';
+import type { WorkerResponse } from '../ml/protocol';
+import { AssetImage } from './media';
+import { MetricsChart } from './MetricsChart';
+
+const percent = (value: number) => `${(100 * value).toFixed(1)}%`;
+const fixed = (value: number | null) => value === null ? '—' : value.toFixed(3);
+
+function stats(run: Run, predictions: Prediction[], threshold: number) {
+  if (isRegression(run.task)) {
+    const result = regression(predictions);
+    return [{ label: 'MAE', value: fixed(result.mae) }, { label: 'RMSE', value: fixed(result.rmse) }, { label: 'R²', value: fixed(result.r2) }, { label: 'Evaluated examples', value: String(predictions.length) }];
+  }
+  const multi = run.task === 'image-multilabel';
+  const result = classification(predictions, run.labels.length, multi, threshold);
+  return [
+    { label: multi ? 'Exact-match accuracy' : 'Accuracy', value: percent(result.accuracy) },
+    { label: 'Macro precision', value: percent(result.precision) },
+    { label: 'Macro recall', value: percent(result.recall) },
+    { label: 'Macro F1', value: percent(result.macroF1) },
+  ];
+}
+
+export default function EvaluateStudio({ project, update, log, next, train }: { project: Project; update: UpdateProject; log: Log; next: () => void; train: () => void }) {
+  const runs = project.runs.filter(run => run.checkpoint !== undefined);
+  const [selected, setSelected] = useState('');
+  const [compare, setCompare] = useState('');
+  const [group, setGroup] = useState('');
+  const [threshold, setThreshold] = useState(0.5);
+  const [normalized, setNormalized] = useState(false);
+  const [cell, setCell] = useState<[number, number]>();
+  const [order, setOrder] = useState('confident');
+  const [labelSort, setLabelSort] = useState<'name' | 'recall' | 'support'>('name');
+  const [busy, setBusy] = useState('');
+  const worker = useRef<Worker | null>(null);
+  const run = runs.find(item => item.id === selected) ?? runs[0];
+  const supervised = useMemo(() => run?.predictions ?? [], [run?.predictions]);
+  const examples = useMemo(() => group ? supervised.filter(item => item.group === group) : supervised, [group, supervised]);
+  const groups = [...new Set(supervised.flatMap(item => item.group ? [item.group] : []))];
+  const multi = run?.task === 'image-multilabel';
+  const isReg = run && isRegression(run.task);
+  const accuracy = useMemo(() => run && !isReg ? classification(examples, run.labels.length, multi, threshold) : undefined, [run, isReg, examples, multi, threshold]);
+  const errors = accuracy?.examples.filter(item => cell ? item.expected.includes(cell[0]) && item.result.includes(cell[1]) : !item.matched)
+    .sort((a, b) => order === 'uncertain' ? a.confidence - b.confidence : b.confidence - a.confidence);
+  const residuals = isReg ? regression(examples).examples.toSorted((a, b) => Math.abs(b.residual) - Math.abs(a.residual)) : [];
+  const comparison = runs.find(item => item.id === compare);
+  const best = run?.bestEpoch ?? run?.checkpoint;
+
+  useEffect(() => () => { worker.current?.terminate(); }, []);
+
+  async function evaluateTest() {
+    if (busy || !run) return;
+    setBusy('Loading checkpoint…');
+    let instance: Worker | undefined;
+    try {
+      if (await datasetHash(project) !== run.datasetHash) throw new Error('The dataset changed after this run. Restore the same dataset or train a new model to evaluate its test split.');
+      const checkpoint = await getRunCheckpoint(run);
+      instance = newModelWorker();
+      worker.current = instance;
+      const result = await new Promise<Prediction[]>((resolve, reject) => {
+        instance!.onmessage = (event: MessageEvent<WorkerResponse>) => {
+          const data = event.data;
+          if (data.type === 'score') resolve(data.predictions);
+          if (data.type === 'error') reject(new Error(data.message));
+          if (data.type === 'progress') setBusy(data.message);
+        };
+        instance!.onerror = event => reject(new Error(event.message || 'Evaluation worker stopped.'));
+        askWorker(instance!, { type: 'score', run, project: { ...project, model: run.model, config: run.config }, checkpoint });
+      });
+      update(value => ({ ...value, runs: value.runs.map(item => item.id === run.id ? {
+        ...item, evaluatedOn: 'test', holdoutUses: (item.holdoutUses ?? 0) + 1, predictions: result,
+      } : item) }), false);
+      setGroup('');
+      setCell(undefined);
+      log(`Evaluated ${result.length} held-out examples.`, 'success');
+    } catch (error) { log(errorMessage(error), 'error'); }
+    finally { instance?.terminate(); worker.current = null; setBusy(''); }
+  }
+
+  if (!run) return <Empty icon={<ChartNoAxesCombined size={27} />} title="Train a model to evaluate" description="A completed epoch gives you a checkpoint and predictions to inspect." action={<button className="button primary" onClick={train}>Open Training <ArrowRight size={16} /></button>} />;
+
+  function saveReport(format: 'json' | 'csv') {
+    if (!run) return;
+    const name = `${safeFilename(project.name)}-${safeFilename(run.name)}-evaluation`;
+    if (format === 'json') {
+      download(JSON.stringify({ task: run.task, split: run.evaluatedOn, labels: run.labels, threshold, metrics: stats(run, examples, threshold), examples }, null, 2), `${name}.json`, 'application/json');
+    } else {
+      download(Papa.unparse(examples.map(item => ({ example: item.name, actual: JSON.stringify(item.actual), prediction: JSON.stringify(item.values), source: item.group ?? '' })), { escapeFormulae: true }), `${name}.csv`, 'text/csv');
+    }
+  }
+
+  const labelName = (ids: number[]) => ids.map(index => run.labels[index]?.name ?? 'Unknown').join(', ') || 'None';
+  return <div className="studio-grid evaluate-studio">
+    <div className="flow-stack">
+      <section className="panel padding">
+        <div className="section-title"><div><h2>Evaluation summary</h2><p>{run.evaluatedOn === 'test' ? 'Held-out test split' : run.evaluatedOn === 'val' ? 'Validation split' : run.evaluatedOn === 'train' ? 'Training split' : 'Latest epoch preview'} · Checkpoint {best} · {examples.length} examples</p></div><button className="button primary" onClick={next}>Open Play <ArrowRight size={16} /></button></div>
+        {!examples.length ? <p className="muted">Predictions will appear when this checkpoint has been evaluated.</p> : <div className="stat-tiles">{stats(run, examples, threshold).map(item => <div className="panel stat-tile" key={item.label}><small>{item.label}</small><strong>{item.value}</strong></div>)}</div>}
+        {accuracy && examples.length > 0 && <div className="row-actions top-gap">
+          {!multi && <span className="tag">Top-3 {percent(accuracy.topThree)}</span>}
+          <span className="tag">Micro F1 {percent(accuracy.microF1)}</span><span className="tag">Weighted F1 {percent(accuracy.weightedF1)}</span>
+          {!multi && <span className="tag">Calibration error {percent(accuracy.calibration)}</span>}
+        </div>}
+      </section>
+      {accuracy && examples.length > 0 && <>
+        {!multi && <section className="panel padding">
+          <div className="section-title"><div><h2>Confusion matrix</h2><p>Rows are actual classes. Columns are predictions.</p></div><label className="checkline"><input type="checkbox" checked={normalized} onChange={event => setNormalized(event.target.checked)} /> Normalize rows</label></div>
+          <div className="table-wrap"><table className="matrix"><thead><tr><th scope="col">Actual</th>{run.labels.map(label => <th scope="col" key={label.id}>{label.name}</th>)}</tr></thead>
+            <tbody>{accuracy.matrix.map((row, index) => {
+              const total = row.reduce((sum, value) => sum + value, 0);
+              return <tr key={run.labels[index].id}><th scope="row">{run.labels[index].name}</th>{row.map((count, col) => {
+                const fraction = total ? count / total : 0;
+                return <td key={col}><button type="button" aria-pressed={cell?.[0] === index && cell?.[1] === col} aria-label={`Actual ${run.labels[index].name}, predicted ${run.labels[col].name}: ${count}`} onClick={() => setCell(cell?.[0] === index && cell?.[1] === col ? undefined : [index, col])}
+                  style={{ background: `color-mix(in srgb, var(--${index === col ? 'green' : 'accent'}) ${Math.round(fraction * 27)}%, var(--surface))` }}>{normalized ? percent(fraction) : count}</button></td>;
+              })}</tr>;
+            })}</tbody></table></div>
+        </section>}
+        <section className="panel padding">
+          <div className="section-title"><h2>Per-class metrics</h2><select className="compact-select" aria-label="Sort classes" value={labelSort} onChange={event => setLabelSort(event.target.value as typeof labelSort)}><option value="name">Class name</option><option value="support">Support</option><option value="recall">Lowest recall</option></select></div>
+          <div className="table-wrap"><table><thead><tr>{['Class', 'Examples', 'Precision', 'Recall', 'F1', ...(multi ? ['False positives', 'False negatives'] : [])].map(item => <th key={item} scope="col">{item}</th>)}</tr></thead><tbody>
+            {accuracy.perClass.map((item, index) => ({ ...item, label: run.labels[index] })).sort((a, b) => labelSort === 'support' ? b.support - a.support : labelSort === 'recall' ? a.recall - b.recall : a.label.name.localeCompare(b.label.name)).map(item =>
+              <tr key={item.label.id}><th scope="row">{item.label.name}</th><td>{item.support}</td><td>{percent(item.precision)}</td><td>{percent(item.recall)}</td><td>{percent(item.f1)}</td>{multi && <><td>{item.falsePositive}</td><td>{item.falseNegative}</td></>}</tr>)}
+          </tbody></table></div>
+        </section>
+        <section className="panel padding"><div className="section-title"><div><h2>Confidence distribution</h2><p>Highest predicted probability per example.</p></div></div><div className="histogram">
+          {accuracy.buckets.map((bucket, index) => <div key={index} title={`${index * 10}–${(index + 1) * 10}%: ${bucket.total} examples`}><strong>{bucket.total}</strong><span style={{ height: `${100 * bucket.total / Math.max(1, ...accuracy.buckets.map(item => item.total))}px` }} /><small>{index * 10}%</small></div>)}
+        </div></section>
+        <section className="panel padding">
+          <div className="section-title"><div><h2>{cell ? `${run.labels[cell[0]].name} → ${run.labels[cell[1]].name}` : 'Error gallery'}</h2><p>{errors?.length ?? 0} matching examples</p></div>
+            <div className="row-actions">{cell && <button className="button small" onClick={() => setCell(undefined)}>Clear cell filter</button>}<select className="compact-select" aria-label="Sort errors" value={order} onChange={event => setOrder(event.target.value)}><option value="confident">Most confident</option><option value="uncertain">Lowest confidence</option></select></div>
+          </div>
+          {!errors?.length ? <p className="muted">There are no examples in this view.</p> : <div className="sample-grid">{errors.slice(0, 48).map(item => {
+            const sample = project.samples.find(candidate => candidate.id === item.sampleId);
+            return <article className="sample-card" key={item.sampleId}>
+              {isImage(run.task) && sample && <div className="sample-media"><AssetImage hash={sample.hash} alt={item.name} /></div>}
+              <div className="sample-copy"><strong title={item.name}>{item.name}</strong><small>Actual: {labelName(item.expected)}</small><small>Predicted: {labelName(item.result)}</small><small>{percent(item.confidence)} confidence</small></div>
+            </article>;
+          })}</div>}
+        </section>
+      </>}
+      {isReg && residuals.length > 0 && <section className="panel padding">
+        <div className="section-title"><div><h2>Prediction errors</h2><p>Residuals in evaluation order. The table shows the largest absolute errors.</p></div></div>
+        <MetricsChart series={[{ label: 'Prediction − actual', color: '--accent', values: regression(examples).examples.slice(0, 400).map(item => item.residual) }]} label="Regression residuals by example" />
+        <div className="table-wrap"><table><thead><tr><th>Example</th><th>Actual</th><th>Prediction</th><th>Residual</th></tr></thead>
+          <tbody>{residuals.slice(0, 24).map(item => <tr key={item.sampleId}><td>{item.name}</td><td>{fixed(item.actual[0])}</td><td>{fixed(item.values[0])}</td><td>{fixed(item.residual)}</td></tr>)}</tbody></table></div>
+      </section>}
+    </div>
+    <aside className="flow-stack report-controls">
+      <section className="panel padding form-stack"><h2>Evaluate a run</h2>
+        <label>Run<select value={run.id} onChange={event => { setSelected(event.target.value); setGroup(''); setCell(undefined); }} disabled={Boolean(busy)}>{runs.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
+        {groups.length > 0 && <label>Source group<select value={group} onChange={event => { setGroup(event.target.value); setCell(undefined); }}><option value="">All groups</option>{groups.map(item => <option key={item}>{item}</option>)}</select></label>}
+        {multi && <label>Label threshold <strong className="mono">{threshold.toFixed(2)}</strong><input type="range" min={0.05} max={0.95} step={0.05} value={threshold} onChange={event => setThreshold(Number(event.target.value))} /></label>}
+        <button className="button" disabled={Boolean(busy) || !project.samples.some(item => item.split === 'test' && !item.excluded) || ['running', 'paused'].includes(run.status)} onClick={() => { void evaluateTest(); }}><FlaskConical size={16} /> Evaluate test split</button>
+        {busy && <p className="muted" role="status">{busy}</p>}
+        <small>Test set used {run.holdoutUses ?? 0} times for this run.</small>
+      </section>
+      {runs.length > 1 && <section className="panel padding form-stack"><h2>Compare runs</h2><label>Compare with<select value={comparison?.id === run.id ? '' : compare} onChange={event => setCompare(event.target.value)}><option value="">Choose a run</option>{runs.filter(item => item.id !== run.id && item.predictions?.length).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        {comparison && comparison.id !== run.id && <dl className="shortcuts">{stats(comparison, comparison.predictions ?? [], threshold).map(metric => <div key={metric.label}><dt>{metric.label}</dt><dd>{metric.value}</dd></div>)}</dl>}
+      </section>}
+      <section className="panel padding form-stack"><h2>Evaluation report</h2><div className="row-actions">
+        <button className="button small" disabled={!examples.length} onClick={() => saveReport('csv')}><Download size={15} /> CSV</button>
+        <button className="button small" disabled={!examples.length} onClick={() => saveReport('json')}><Download size={15} /> JSON</button>
+        <button className="button small" disabled={!examples.length} onClick={() => window.print()}><Printer size={15} /> Print</button>
+      </div></section>
+    </aside>
+  </div>;
+}

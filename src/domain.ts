@@ -132,7 +132,8 @@ export interface Project {
   archived?: boolean;
   splitLocked: boolean;
   guided?: boolean;
-  recipe?: string;
+  modelReviewed?: boolean;
+  played?: boolean;
   shipped?: boolean;
 }
 
