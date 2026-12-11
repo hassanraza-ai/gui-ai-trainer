@@ -71,9 +71,10 @@ function DataSample({ sample, selectSample, selected, inspect, project }: {
   </article>;
 }
 
-function InspectSample({ project, sample, close, update, clipboard, copy }: {
+function InspectSample({ project, sample, close, update, clipboard, copy, navigation }: {
   project: Project; sample: Sample; close: () => void; update: UpdateProject;
   clipboard?: BoxAnnotation[]; copy: (boxes: BoxAnnotation[]) => void;
+  navigation?: { index: number; total: number; previous?: () => void; next?: () => void };
 }) {
   const [row, setRow] = useState<string[]>();
   const [content, setContent] = useState('');
@@ -93,6 +94,11 @@ function InspectSample({ project, sample, close, update, clipboard, copy }: {
     update(value => ({ ...value, samples: value.samples.map(item => item.id === sample.id ? { ...item, ...changes } : item) }));
   }
   return <Modal title={sample.name} close={close}><div className="form-stack">
+    {navigation && navigation.total > 1 && <nav className="example-navigation" aria-label="Inspect examples">
+      <button type="button" className="button small" disabled={!navigation.previous} onClick={navigation.previous}>Previous example</button>
+      <span className="muted mono">{navigation.index + 1} / {navigation.total}</span>
+      <button type="button" className="button small" disabled={!navigation.next} onClick={navigation.next}>Next example</button>
+    </nav>}
     {isPose(project.task) ? <PoseEditor sample={sample} labels={project.labels} save={keypoints => {
       apply({ keypoints, labels: keypoints.map(point => point.labelId) });
     }} /> : isSegmentation(project.task) ? <RegionEditor sample={sample} labels={project.labels} save={regions => {
@@ -149,6 +155,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [inspected, setInspected] = useState('');
+  const [inspectionOrder, setInspectionOrder] = useState<string[]>([]);
   const [bulkLabel, setBulkLabel] = useState('');
   const [percent, setPercent] = useState({ train: 70, val: 15 });
   const [strategy, setStrategy] = useState<'stratified' | 'random' | 'grouped' | 'temporal'>('stratified');
@@ -157,6 +164,17 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   const augmentSample = project.samples.find(sample => !sample.excluded);
   const sample = project.samples.find(item => item.id === inspected);
   const filtered = project.samples.filter(item => (filter === 'all' || (filter === 'unlabeled' ? (detection ? !item.boxes : segmentation ? !item.regions : pose ? !item.keypoints?.length : !item.labels.length) : item.split === filter)) && (item.name.toLowerCase().includes(query.toLowerCase()) || project.labels.some(label => item.labels.includes(label.id) && label.name.toLowerCase().includes(query.toLowerCase()))));
+  const inspectionIndex = inspectionOrder.indexOf(inspected);
+  const neighbor = (offset: number) => {
+    const id = inspectionOrder[inspectionIndex + offset];
+    return id ? () => setInspected(id) : undefined;
+  };
+
+  function inspect(id: string, order = filtered.map(item => item.id)) {
+    setInspectionOrder(order);
+    setInspected(id);
+  }
+
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const shownPage = Math.min(page, pages);
   const displayed = filtered.slice((shownPage - 1) * pageSize, shownPage * pageSize);
@@ -172,7 +190,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     finally { busyRef.current = false; setBusy(''); }
   }
 
-  async function media(entries: InputImage[]) {
+  async function media(entries: InputImage[], inspectAfterImport = false) {
     const progress = (index: number) => setBusy(`Importing ${index} / ${entries.length} examples…`);
     const data = audio ? await importClips(project, entries, defaultLabel, progress) : await importImages(project, spatial ? entries.map(entry => ({ ...entry, labels: [] })) : entries, defaultLabel, progress);
     if (data.items.length) update(value => ({
@@ -184,6 +202,9 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     setIssues(data.errors);
     setResult(message);
     log(message);
+    if (inspectAfterImport && data.items[0]) {
+      inspect(data.items[0].id, [...project.samples, ...data.items].map(item => item.id));
+    }
   }
 
   async function importText(entries: TextExample[]) {
@@ -346,7 +367,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       </section>
 
       <section className="panel padding">
-        <div className="section-title"><div><h2>{image ? 'Image library' : audio ? 'Audio library' : text ? 'Text library' : 'Dataset rows'}</h2><p>{project.samples.length} examples{detection && ` · ${project.samples.reduce((count, item) => count + (item.boxes?.length ?? 0), 0)} boxes`}{project.target && ` · Target: ${project.target}`}</p></div><button className="button small" onClick={next}>Model design <ArrowRight size={15} /></button></div>
+        <div className="section-title"><div><h2>{image ? 'Image library' : audio ? 'Audio library' : text ? 'Text library' : 'Dataset rows'}</h2><p>{project.samples.length} {project.samples.length === 1 ? 'example' : 'examples'}{detection && ` · ${project.samples.reduce((count, item) => count + (item.boxes?.length ?? 0), 0)} boxes`}{project.target && ` · Target: ${project.target}`}</p></div><button className="button small" onClick={next}>Model design <ArrowRight size={15} /></button></div>
         {!project.samples.length ? <Empty icon={<Images size={25} />} title="This dataset is empty" description={pose ? 'Import images of one subject to annotate landmarks.' : segmentation ? 'Import images to annotate regions.' : detection ? 'Import images or an annotated detection archive.' : image ? 'Import labeled folders or use the sample images to get started.' : audio ? 'Record or import labeled clips, or use the sample tones.' : text ? 'Add labeled text or use the sample topics.' : 'Import a table with features and a target you want to predict.'} /> : <>
           <div className="filters"><label className="search-field"><Search size={16} /><input aria-label="Search examples" placeholder="Search examples…" value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} /></label>
             <select aria-label="Filter examples" value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }}><option value="all">All examples</option>{splitOptions.map(split => <option key={split} value={split}>{splitNames[split]}</option>)}{!isRegression(project.task) && <option value="unlabeled">Unlabeled</option>}</select>
@@ -360,7 +381,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
             <button className="button small" onClick={() => modifySelected(item => ({ ...item, excluded: false }))}>Include</button>
             <button className="button small danger" onClick={() => { update(value => ({ ...value, samples: value.samples.filter(item => !selected.has(item.id)) })); setSelected(new Set()); }}><Trash2 size={14} /> Remove</button>
           </div>}
-          {displayed.length ? <div className="sample-grid">{displayed.map(item => <DataSample key={item.id} sample={item} project={project} selected={selected.has(item.id)} inspect={() => setInspected(item.id)} selectSample={() => setSelected(previous => {
+          {displayed.length ? <div className="sample-grid">{displayed.map(item => <DataSample key={item.id} sample={item} project={project} selected={selected.has(item.id)} inspect={() => inspect(item.id)} selectSample={() => setSelected(previous => {
             const next = new Set(previous);
             if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
             return next;
@@ -431,7 +452,8 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
         {image && <button className="button small top-gap" disabled={!project.samples.length} onClick={() => setNearOpen(true)}>Check near-duplicates</button>}
       </section>
     </aside>
-    {sample && <InspectSample key={sample.id} project={project} sample={sample} close={() => setInspected('')} update={update} clipboard={boxes} copy={copyBoxes} />}
+    {sample && <InspectSample key={sample.id} project={project} sample={sample} close={() => setInspected('')} update={update} clipboard={boxes} copy={copyBoxes}
+      navigation={{ index: inspectionIndex, total: inspectionOrder.length, previous: neighbor(-1), next: neighbor(1) }} />}
     {textDraft !== undefined && <Modal title="Add text example" close={() => setTextDraft(undefined)}><form className="form-stack" onSubmit={event => {
       event.preventDefault();
       setTextDraft(undefined);
@@ -449,7 +471,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       setRecording(false);
       void runImport(() => media([{ blob, name: `microphone-${Date.now()}.wav` }]));
     }} /></Modal>}
-    {camera && <Modal title="Capture examples" close={() => setCamera(false)}><CameraCapture capture={blob => { setCamera(false); void runImport(() => media([{ name: `camera-${Date.now()}.png`, blob }])); }} /></Modal>}
+    {camera && <Modal title="Capture examples" close={() => setCamera(false)}><CameraCapture capture={blob => { setCamera(false); void runImport(() => media([{ name: `camera-${Date.now()}.png`, blob }], true)); }} /></Modal>}
     {urlDialog && <Modal title="Import image URL" close={() => setUrlDialog(false)}><form className="form-stack" onSubmit={event => {
       event.preventDefault();
       setUrlDialog(false);

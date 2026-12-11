@@ -38,8 +38,11 @@ export function Modal({ title, close, children }: { title: string; close: () => 
     const element = ref.current;
     if (!element) return;
     element.showModal();
-    element.querySelector('input:not([type=hidden])')?.scrollIntoView({ block: 'nearest' });
-    element.querySelector<HTMLElement>('input:not([type=hidden])')?.focus();
+    if (!matchMedia('(pointer: coarse)').matches) {
+      const input = element.querySelector<HTMLElement>('input:not([type=hidden])');
+      input?.scrollIntoView({ block: 'nearest' });
+      input?.focus({ preventScroll: true });
+    }
     return () => { if (element.open) element.close(); };
   }, []);
   return <dialog ref={ref} className="modal" aria-label={title} onCancel={event => { event.preventDefault(); close(); }}
@@ -161,9 +164,13 @@ export function App() {
   const show = (next: Mode) => {
     if (next === 'design' && project?.guided && !project.modelReviewed) update(value => ({ ...value, modelReviewed: true }), false);
     setMode(next);
+    if (window.matchMedia('(max-width: 570px)').matches) window.scrollTo({ top: 0 });
   };
   const open = (id: string) => { ws.select(id); show('design'); };
-  const goHome = () => ws.select(null);
+  const goHome = () => {
+    ws.select(null);
+    if (window.matchMedia('(max-width: 570px)').matches) window.scrollTo({ top: 0 });
+  };
   const close = () => setDialog(null);
   async function openTemplate(template: Template) {
     if (starting.current) return;
