@@ -70,6 +70,8 @@ The development and production build scripts download and verify the pinned Mini
 
 Open **Train → Compute Bridge** to download a Colab notebook and a training package. Upload the notebook to Colab, select a GPU runtime if one is available, and run its cells. The file chooser in the notebook uploads the `.forge-job` package to that runtime. The package contains the training and validation examples, training settings, class names, and any selected frozen backbone. Keep the held-out test set in Forge.
 
+For Kaggle, choose **Kaggle** as the notebook runtime and download the notebook and its training ZIP. Upload the ZIP as a private Kaggle dataset and attach it with **Add Input**. Import the notebook, run its cells, and download `forge-run.forge-result` from the notebook output. [Kaggle datasets](https://www.kaggle.com/docs/datasets) · [Kaggle notebooks](https://www.kaggle.com/docs/notebooks)
+
 Download the resulting `.forge-result` file and import it through **Train → Compute Bridge** in the original project. The run appears alongside local runs and works in Evaluate, Play, and Ship. Keep the original dataset and split assignments until the result has been imported.
 
 ### Language model LoRA

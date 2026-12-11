@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
+import { zipSync } from 'fflate';
 import { ArrowDownToLine, ExternalLink, Upload } from 'lucide-react';
 import { Modal, type Log, type UpdateProject } from '../App';
 import { bridgeDataset, createJob } from '../bridge/jobs';
-import { colabNotebook } from '../bridge/notebook';
+import { colabNotebook, kaggleNotebook } from '../bridge/notebook';
 import { importResult } from '../bridge/results';
 import { download, safeFilename } from '../data/download';
 import { errorMessage, formatBytes, type Project } from '../domain';
@@ -13,11 +14,15 @@ export default function ComputeBridge({ project, update, log, close }: {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [provider, setProvider] = useState<'colab' | 'kaggle'>('colab');
   const [acknowledged, setAcknowledged] = useState(false);
   const loader = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
   const dataset = bridgeDataset(project);
   const basename = safeFilename(project.name);
+  const kaggle = provider === 'kaggle';
+  const jobName = `${basename}.forge-job`;
+  const archiveName = `${basename}-kaggle-input.zip`;
 
   async function perform(message: string, action: () => Promise<void>) {
     if (lock.current) return;
@@ -34,8 +39,13 @@ export default function ComputeBridge({ project, update, log, close }: {
     if (!acknowledged) return;
     void perform('Preparing the Compute Bridge package…', async () => {
       const result = await createJob(project, setBusy);
-      download(result, `${basename}.forge-job`, 'application/zip');
-      setNotice('Training package saved. Upload it from the notebook when the upload cell opens a chooser.');
+      if (kaggle) {
+        download(new Uint8Array(zipSync({ [jobName]: result }, { level: 0 })), archiveName, 'application/zip');
+        setNotice('Training package saved. Upload the ZIP as a private Kaggle dataset and attach it with Add Input.');
+      } else {
+        download(result, jobName, 'application/zip');
+        setNotice('Training package saved. Upload it from the notebook when the upload cell opens a chooser.');
+      }
     });
   }
 
@@ -50,7 +60,10 @@ export default function ComputeBridge({ project, update, log, close }: {
 
   return <Modal title="Compute Bridge" close={() => { if (!busy) close(); }}>
     <div className="form-stack">
-      <p className="muted">Train this project with a CPU or GPU in Google Colab. Forge creates local files. The notebook prompts you to upload the training package to the runtime you choose.</p>
+      <label>Notebook runtime<select aria-label="Notebook runtime" value={provider} disabled={Boolean(busy)} onChange={event => setProvider(event.target.value as typeof provider)}>
+        <option value="colab">Google Colab</option><option value="kaggle">Kaggle</option>
+      </select></label>
+      <p className="muted">{kaggle ? 'Upload the training package as a private Kaggle dataset and attach it to the notebook. Download the result from Kaggle’s notebook output.' : 'Train this project on a CPU or GPU in Google Colab. The notebook opens a file chooser to upload the training package to the runtime.'}</p>
       <dl className="shortcuts">
         <div><dt>Training examples</dt><dd>{dataset.train}</dd></div>
         <div><dt>Validation examples</dt><dd>{dataset.validation}</dd></div>
@@ -58,8 +71,8 @@ export default function ComputeBridge({ project, update, log, close }: {
         <div><dt>Dataset size</dt><dd>{formatBytes(dataset.bytes)}</dd></div>
       </dl>
       <div className="row-actions">
-        <button type="button" className="button" disabled={Boolean(busy)} onClick={() => download(colabNotebook(), `${basename}-colab.ipynb`, 'application/json')}><ArrowDownToLine size={16} /> Download notebook</button>
-        <a className="button ghost" href="https://colab.research.google.com/" target="_blank" rel="noreferrer">Open Colab <ExternalLink size={15} /></a>
+        <button type="button" className="button" disabled={Boolean(busy)} onClick={() => download(kaggle ? kaggleNotebook(jobName, archiveName) : colabNotebook(), `${basename}-${provider}.ipynb`, 'application/json')}><ArrowDownToLine size={16} /> Download notebook</button>
+        <a className="button ghost" href={kaggle ? 'https://www.kaggle.com/code' : 'https://colab.research.google.com/'} target="_blank" rel="noreferrer">Open {kaggle ? 'Kaggle' : 'Colab'} <ExternalLink size={15} /></a>
       </div>
       <label className="checkline"><input type="checkbox" checked={acknowledged} disabled={Boolean(busy)} onChange={event => setAcknowledged(event.target.checked)} /> I understand the training package contains my training and validation examples.</label>
       <div className="row-actions">

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
@@ -179,4 +179,55 @@ test('Compute Bridge trains and restores a frozen image-backbone job', async ({ 
   await modes.getByRole('button', { name: 'Play', exact: true }).click();
   await page.getByRole('button', { name: 'Try an example' }).click();
   await expect(page.getByRole('meter', { name: /confidence/ })).toHaveCount(3);
+});
+
+test('Compute Bridge generates a Kaggle notebook and a private dataset upload ZIP', async ({ page }, testInfo) => {
+  test.setTimeout(150_000);
+  await page.goto('./');
+  await page.getByRole('button', { name: /Flower classifier/ }).click();
+  await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Train', exact: true }).click();
+  const epochs = page.getByRole('spinbutton', { name: 'Epochs', exact: true });
+  await epochs.fill('1');
+  await epochs.press('Tab');
+  await page.getByRole('button', { name: 'Compute Bridge' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Compute Bridge' });
+  await dialog.getByRole('combobox', { name: 'Notebook runtime' }).selectOption('kaggle');
+  await expect(dialog.getByRole('link', { name: 'Open Kaggle' })).toBeVisible();
+  await dialog.getByRole('checkbox', { name: /training package contains/ }).check();
+  const notebook = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download notebook' }).click();
+  const notebookPath = testInfo.outputPath('kaggle.ipynb');
+  await (await notebook).saveAs(notebookPath);
+  const cells = JSON.parse(await readFile(notebookPath, 'utf8'));
+  const body = cells.cells.map((cell: { source: string[] }) => cell.source.join('')).join('\n');
+  expect(body).toContain('/kaggle/input');
+  expect(body).not.toContain('google.colab');
+
+  const promised = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download training package' }).click();
+  const upload = await promised;
+  expect(upload.suggestedFilename()).toBe('flower-classifier-kaggle-input.zip');
+  const bytes = await readFile(await upload.path());
+  const wrapper = unzipSync(bytes);
+  expect(Object.keys(wrapper)).toEqual(['flower-classifier.forge-job']);
+  const job = JSON.parse(strFromU8(unzipSync(wrapper['flower-classifier.forge-job'])['job.json']));
+  expect(job.samples.every((item: { split: string }) => item.split !== 'test')).toBe(true);
+
+  if (process.env.FORGE_BRIDGE_PYTHON) {
+    const input = testInfo.outputPath('inputs');
+    const work = testInfo.outputPath('notebook-output');
+    const attached = resolve(input, 'datasets', 'test-user', 'forge-input');
+    await mkdir(attached, { recursive: true });
+    await writeFile(resolve(attached, upload.suggestedFilename()), bytes);
+    const program = 'import sys; from pathlib import Path; from run_bridge_notebook import execute_notebook; execute_notebook(Path(sys.argv[1]))';
+    await runProcess(process.env.FORGE_BRIDGE_PYTHON, ['-c', program, notebookPath], {
+      timeout: 90_000, env: { ...process.env, PYTHONPATH: resolve('tests'), FORGE_KAGGLE_INPUT: input, FORGE_KAGGLE_WORKING: work },
+    });
+    const result = resolve(work, 'forge-run.forge-result');
+    expect(Object.keys(unzipSync(await readFile(result)))).toEqual(expect.arrayContaining(['weights.bin', 'result.json']));
+    const picker = page.waitForEvent('filechooser');
+    await dialog.getByRole('button', { name: 'Import training result' }).click();
+    await (await picker).setFiles(result);
+    await expect(page.getByRole('button', { name: 'Evaluate checkpoint' })).toBeVisible();
+  }
 });
