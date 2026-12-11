@@ -77,7 +77,7 @@ jobs:
         env:
           RAYON_NUM_THREADS: 1
       - run: npx playwright install --with-deps "${{ matrix.browser }}"
-      - run: npm run test:e2e -- --grep 'an image template trains and saves checkpoints'
+      - run: npm run test:e2e -- --grep 'an image template trains and saves checkpoints|the installed service worker isolates'
         env:
           FORGE_TEST_BROWSER: ${{ matrix.browser }}
       - uses: actions/upload-artifact@v7

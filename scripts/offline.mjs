@@ -44,6 +44,14 @@ self.addEventListener('activate', event => {
   })());
 });
 
+function isolate(response) {
+  if (!response.ok || response.type === 'opaque') return response;
+  const headers = new Headers(response.headers);
+  headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET' || !request.url.startsWith(SCOPE)) return;
@@ -56,17 +64,16 @@ self.addEventListener('fetch', event => {
     const cache = await caches.open(onDemand ? RUNTIME_CACHE : CACHE);
     if (navigation) {
       const shell = await cache.match(new URL('./', SCOPE), { ignoreVary: true });
-      if (shell) return shell;
-      return fetch(request);
+      return isolate(shell ?? await fetch(request));
     }
     const asset = await cache.match(request, { ignoreVary: true });
-    if (asset) return asset;
+    if (asset) return isolate(asset);
     const response = await fetch(request);
     if (onDemand && response.ok) {
       try { await cache.put(request, response.clone()); }
       catch { /* Storage quota does not prevent online use. */ }
     }
-    return response;
+    return isolate(response);
   })());
 });
 `;
