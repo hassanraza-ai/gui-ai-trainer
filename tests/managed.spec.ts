@@ -45,6 +45,9 @@ test('starts and reconnects to a consented managed training job', async ({ page,
       expect(request.postDataJSON().command.join(' ')).not.toContain(token);
       submitted = true;
       result = { id: 'mock-job', status: { stage: 'QUEUED' } };
+    } else if (path === '/api/jobs/forge-test/mock-job/logs') {
+      await route.fulfill({ headers, contentType: 'text/event-stream', body: 'data: {"data":"Epoch 1 complete","timestamp":0}\n\n' });
+      return;
     } else if (path === '/api/jobs/forge-test/mock-job') {
       result = { id: 'mock-job', status: { stage: 'RUNNING' } };
     } else {
@@ -78,4 +81,6 @@ test('starts and reconnects to a consented managed training job', async ({ page,
   await secret.fill(token);
   await dialog.getByRole('button', { name: 'Refresh status' }).click();
   await expect(dialog.getByText('RUNNING', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Stream logs' }).click();
+  await expect(dialog.getByLabel('Managed training logs')).toContainText('Epoch 1 complete');
 });

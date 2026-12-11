@@ -96,3 +96,8 @@ export async function managedResult(job: ManagedJob, token: string, signal?: Abo
   if (!result) throw new Error('The job has not uploaded a result yet.');
   return result;
 }
+
+export function managedLogs(job: ManagedJob, token: string, signal?: AbortSignal) {
+  if (!job.jobId) throw new Error('This job has no managed logs yet.');
+  return hub.streamJobLogs({ ...credentials(token), namespace: job.namespace, jobId: job.jobId, fetch: fetchWith(signal) });
+}
