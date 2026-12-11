@@ -38,3 +38,21 @@ location / {
     root /srv/forge/dist;
     try_files $uri $uri/ /index.html;
 }
+
+# Include these exact-match locations only when the marketplace is configured.
+location = /api/team/marketplace/catalog {
+    proxy_set_header X-Forge-Proxy-Key "REPLACE_WITH_THE_TEAM_PROXY_SECRET";
+    proxy_set_header X-Forge-Subject "";
+    proxy_set_header Cookie "";
+    proxy_set_header Authorization "";
+    proxy_pass http://127.0.0.1:8787;
+}
+
+location = /api/team/marketplace/stripe {
+    proxy_set_header X-Forge-Proxy-Key "REPLACE_WITH_THE_TEAM_PROXY_SECRET";
+    proxy_set_header X-Forge-Subject "";
+    proxy_set_header Cookie "";
+    proxy_set_header Authorization "";
+    client_max_body_size 256k;
+    proxy_pass http://127.0.0.1:8787;
+}

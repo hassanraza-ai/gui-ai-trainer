@@ -2,11 +2,12 @@ import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import { createTeamService } from './service';
+import { configuredMarketplace } from './marketplace';
 
 const origin = process.env.FORGE_TEAM_ORIGIN ?? '';
 const database = new DatabaseSync(process.env.FORGE_TEAM_DATABASE ?? 'forge-team.sqlite');
 const handle = createTeamService({
-  database, origin, proxyKey: process.env.FORGE_TEAM_PROXY_KEY ?? '',
+  database, origin, marketplace: configuredMarketplace(database, origin), proxyKey: process.env.FORGE_TEAM_PROXY_KEY ?? '',
   recipeLimit: Number(process.env.FORGE_TEAM_RECIPE_LIMIT ?? 40),
 });
 const port = Number(process.env.FORGE_TEAM_PORT ?? 8787);

@@ -3,21 +3,23 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { parseRecipe } from '../../src/data/schema';
 
-export type TeamOptions = { database: DatabaseSync; origin: string; proxyKey: string; recipeLimit: number };
+export type MarketplaceHandler = (request: Request, path: string, subject: string) => Promise<Response>;
+export type TeamOptions = {
+  database: DatabaseSync; origin: string; proxyKey: string; recipeLimit: number; marketplace?: MarketplaceHandler;
+};
 const maxBody = 96 * 1024;
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
-const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
+export const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
 const memberRole = z.enum(['editor', 'viewer']);
 const id = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/;
 const inviteCode = /^[a-f0-9]{48}$/;
 
-class TeamError extends Error {
+export class TeamError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-async function body(request: Request) {
-  if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') throw new TeamError(415, 'Use application/json.');
-  if (!request.body) throw new TeamError(400, 'A JSON request body is required.');
+export async function readPayload(request: Request, maxBytes = maxBody) {
+  if (!request.body) throw new TeamError(400, 'A request body is required.');
   const stream = request.body.getReader();
   const parts: Uint8Array[] = [];
   let size = 0;
@@ -26,20 +28,26 @@ async function body(request: Request) {
       const { done, value } = await stream.read();
       if (done) break;
       size += value.byteLength;
-      if (size > maxBody) {
+      if (size > maxBytes) {
         await stream.cancel();
-        throw new TeamError(413, 'The request exceeds 96 KB.');
+        throw new TeamError(413, 'The request body is too large.');
       }
       parts.push(value);
     }
   } finally { stream.releaseLock(); }
-  try { return JSON.parse(Buffer.concat(parts, size).toString('utf8')) as unknown; }
+  return Buffer.concat(parts, size);
+}
+
+export async function body(request: Request) {
+  if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') throw new TeamError(415, 'Use application/json.');
+  const payload = await readPayload(request);
+  try { return JSON.parse(payload.toString('utf8')) as unknown; }
   catch { throw new TeamError(400, 'The request body is invalid JSON.'); }
 }
 
 const hashInvite = (code: string) => createHash('sha256').update(code).digest('hex');
 
-export function createTeamService({ database, origin, proxyKey, recipeLimit }: TeamOptions) {
+export function createTeamService({ database, origin, proxyKey, recipeLimit, marketplace }: TeamOptions) {
   if (Buffer.byteLength(proxyKey) < 32) throw new Error('Forge team service requires a proxy key of at least 32 bytes.');
   const site = new URL(origin);
   if (site.origin !== origin || (site.protocol !== 'https:' && site.hostname !== '127.0.0.1')) throw new Error('Set FORGE_TEAM_ORIGIN to the public HTTPS origin.');
@@ -100,12 +108,19 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit }: T
   return async function handle(request: Request) {
     const supplied = Buffer.from(request.headers.get('X-Forge-Proxy-Key') ?? '');
     const subject = request.headers.get('X-Forge-Subject') ?? '';
-    if (supplied.length !== expectedKey.length || !timingSafeEqual(expectedKey, supplied) || !subject || subject.length > 200 ||
-        /[\x00-\x1f\x7f,]/.test(subject)) return json({ error: 'Sign in to your team account.' }, 401);
     const method = request.method;
-    if (method !== 'GET' && request.headers.get('origin') !== origin) return json({ error: 'The request origin did not match Forge.' }, 403);
     const path = new URL(request.url).pathname;
+    if (supplied.length !== expectedKey.length || !timingSafeEqual(expectedKey, supplied)) return json({ error: 'Sign in to your team account.' }, 401);
+    const marketPrefix = '/api/team/marketplace/';
+    const marketPath = marketplace && path.startsWith(marketPrefix) ? path.slice(marketPrefix.length) : undefined;
+    const publicCatalog = marketPath === 'catalog' && method === 'GET';
+    const webhook = marketPath === 'stripe' && method === 'POST';
+    if (!publicCatalog && !webhook && (!subject || subject.length > 200 || /[\x00-\x1f\x7f,]/.test(subject))) {
+      return json({ error: 'Sign in to your team account.' }, 401);
+    }
+    if (!webhook && method !== 'GET' && request.headers.get('origin') !== origin) return json({ error: 'The request origin did not match Forge.' }, 403);
     try {
+      if (marketplace && marketPath !== undefined) return await marketplace(request, marketPath, subject);
       if (path === '/api/team/workspaces' && method === 'GET') {
         const list = database.prepare(`SELECT w.id, w.name, m.role,
           (SELECT COUNT(*) FROM recipes r WHERE r.workspace = w.id) AS recipeCount

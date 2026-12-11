@@ -14,7 +14,7 @@
     "test": "vitest run --maxWorkers=1 tests/exports.test.ts",
     "test:e2e": "playwright test --workers=1",
     "teams": "tsx services/team/server.ts",
-    "test:teams": "tsx --test --test-concurrency=1 tests/team-service.test.ts"
+    "test:teams": "tsx --test --test-concurrency=1 tests/team-service.test.ts tests/marketplace.test.ts"
   },
   "dependencies": {
     "@huggingface/hub": "2.17.11",
@@ -29,6 +29,7 @@
     "papaparse": "^5.7.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "stripe": "23.3.0",
     "tsx": "4.23.15",
     "yaml": "2.9.1",
     "zod": "^4.6.7"

@@ -116,6 +116,10 @@ The Python runner uses PyTorch for training and CPU ONNX Runtime for frozen feat
 
 The optional hosted build supports team recipes, SSO via an OIDC proxy, owner/editor/viewer roles, and recipe quotas. See the [team deployment instructions](docs/team-workspaces.md).
 
+## Template marketplace
+
+The optional hosted marketplace publishes reviewed template packs. It uses Stripe Checkout and Connect for payments and creator transfers. See the [marketplace deployment guide](docs/marketplace.md).
+
 ## Mobile authoring
 
 On a narrow screen, the editor keeps mode and undo controls in view while you scroll. Capture an image from **Data → Camera** to open it immediately for annotation. In the image library, **Previous example** and **Next example** keep you in the current search or filter while you label a set of images.
