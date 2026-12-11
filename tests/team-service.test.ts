@@ -48,6 +48,16 @@ test('team service enforces membership, invitation, origin and recipe quotas', a
     assert.equal(recipe.samples, undefined);
     assert.equal(recipe.runs, undefined);
 
+    const edit = workspace + '/recipes/' + saved.id;
+    assert.equal((await call(edit, 'viewer', 'PATCH', { key: 'epochs', before: 12, value: 18 })).status, 403);
+    assert.equal((await call(edit, 'editor', 'PATCH', { key: 'epochs', before: 12, value: 18 })).status, 200);
+    assert.equal((await call(edit, 'owner', 'PATCH', { key: 'batchSize', before: 16, value: 8 })).status, 200);
+    const collision = await call(edit, 'owner', 'PATCH', { key: 'epochs', before: 12, value: 32 });
+    assert.equal(collision.status, 409);
+    const { recipe: latest } = await collision.json();
+    assert.equal(latest.config.epochs, 18);
+    assert.equal(latest.config.batchSize, 8);
+
     const full = await call(workspace + '/recipes', 'owner', 'POST', { ...project, version: 1 });
     assert.equal(full.status, 409);
     assert.equal((await call(workspace + '/recipes/' + saved.id, 'editor', 'DELETE')).status, 403);

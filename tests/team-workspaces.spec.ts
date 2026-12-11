@@ -40,6 +40,11 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     const recipes = modal.getByRole('region', { name: 'Shared recipes' });
     await expect(recipes).toContainText('Flower classifier');
     await expect(modal.getByRole('button', { name: 'Share current project recipe' })).toBeDisabled();
+    await modal.getByRole('button', { name: 'Shared settings' }).click();
+    const settings = modal.getByRole('region', { name: 'Shared recipe settings' });
+    await settings.getByRole('spinbutton', { name: 'Epochs', exact: true }).fill('18');
+    await settings.getByRole('button', { name: 'Save shared setting' }).click();
+    await expect(settings.getByRole('button', { name: 'Save shared setting' })).toBeDisabled();
     await modal.getByRole('button', { name: 'Create one-time invite' }).click();
     const code = await modal.getByLabel('Invite code expires in 24 hours').inputValue();
     expect(code).toMatch(/^[a-f0-9]{48}$/);
@@ -52,6 +57,9 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await modal.getByRole('button', { name: 'Join workspace' }).click();
     await expect(modal.getByRole('combobox', { name: 'Workspace' })).toContainText('Education Lab · viewer');
     await expect(modal.getByRole('button', { name: 'Create one-time invite' })).toHaveCount(0);
+    await modal.getByRole('button', { name: 'Shared settings' }).click();
+    await expect(settings.getByRole('spinbutton', { name: 'Epochs', exact: true })).toHaveValue('18');
+    await expect(settings.getByRole('button', { name: 'Save shared setting' })).toHaveCount(0);
     await modal.getByRole('button', { name: 'Open copy' }).click();
     await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();
     await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).click();

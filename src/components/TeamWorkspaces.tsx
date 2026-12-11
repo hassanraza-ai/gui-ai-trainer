@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal } from '../App';
 import { parseRecipe } from '../data/schema';
 import { createProject, errorMessage, type Project } from '../domain';
@@ -11,6 +11,14 @@ const root = '/api/team';
 const workspacePath = (id: string) => `/workspaces/${encodeURIComponent(id)}`;
 
 class SignInRequired extends Error {}
+
+type SharedRecipe = ReturnType<typeof parseRecipe>;
+const recipeFields = [
+  { key: 'epochs', label: 'Epochs', min: 1, max: 200, step: 1 },
+  { key: 'batchSize', label: 'Batch size', min: 1, max: 128, step: 1 },
+  { key: 'learningRate', label: 'Learning rate', min: 0.000001, max: 1, step: 'any' },
+  { key: 'seed', label: 'Random seed', min: 0, max: 2147483600, step: 1 },
+] as const;
 
 async function request<T>(path: string, method = 'GET', value?: unknown): Promise<T> {
   const result = await fetch(root + path, {
@@ -30,11 +38,78 @@ function recipeFromProject(project: Project) {
   return { version: 1, name, task, labels, model, config, augment, graph };
 }
 
+function SharedSettings({ path, role, close }: { path: string; role: Role; close: () => void }) {
+  const [recipe, setRecipe] = useState<SharedRecipe>();
+  const [draft, setDraft] = useState<{ key: typeof recipeFields[number]['key']; before: number; value: string }>();
+  const [saving, setSaving] = useState(false);
+  const generation = useRef(0);
+  const editing = useRef(false);
+  const [problem, setProblem] = useState('');
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    async function refresh() {
+      if (pending || editing.current) return;
+      pending = true;
+      const current = generation.current;
+      try {
+        const value = parseRecipe(await request(path));
+        if (active && generation.current === current) setRecipe(value);
+      } catch (error) {
+        if (active && generation.current === current) setProblem(error instanceof SignInRequired ? 'Sign in again to refresh this recipe.' : errorMessage(error));
+      } finally { pending = false; }
+    }
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [path]);
+
+  async function save() {
+    if (!draft || !draft.value.trim() || editing.current) return;
+    editing.current = true;
+    generation.current++;
+    setSaving(true);
+    setProblem('');
+    try {
+      const response = await fetch(root + path, {
+        method: 'PATCH', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...draft, value: Number(draft.value) }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (payload.recipe) setRecipe(parseRecipe(payload.recipe));
+      if (!response.ok) {
+        if (response.status === 409) setDraft(undefined);
+        throw new Error(payload.error ?? 'The shared setting could not be saved.');
+      }
+      setDraft(undefined);
+    } catch (error) { setProblem(errorMessage(error)); }
+    finally { editing.current = false; setSaving(false); }
+  }
+
+  return <section className="panel padding form-stack" aria-label="Shared recipe settings">
+    <div className="section-title"><h3>{recipe?.name ?? 'Shared settings'}</h3><button className="button small" onClick={close}>Close settings</button></div>
+    {recipe && <form className="form-stack" onSubmit={event => { event.preventDefault(); void save(); }}>
+      <div className="field-grid">{recipeFields.map(({ key, label, min, max, step }) => <label className="field" key={key}>{label}
+        <input type="number" min={min} max={max} step={step} required readOnly={role === 'viewer'} disabled={saving || Boolean(draft && draft.key !== key)}
+          value={draft?.key === key ? draft.value : recipe.config[key]} onChange={event => setDraft({
+            key, before: draft?.key === key ? draft.before : recipe.config[key], value: event.target.value,
+          })} />
+      </label>)}</div>
+      {role !== 'viewer' && <div className="row-actions">
+        <button className="button primary" disabled={!draft || saving}>Save shared setting</button>
+        <button type="button" className="button" disabled={!draft || saving} onClick={() => setDraft(undefined)}>Discard edit</button>
+      </div>}
+    </form>}
+    {problem && <small className="negative" role="alert">{problem}</small>}
+  </section>;
+}
+
 export default function TeamWorkspaces({ project, open, close }: {
   project?: Project; open: (project: Project) => Promise<void>; close: () => void;
 }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [active, setActive] = useState('');
+  const [editing, setEditing] = useState('');
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [memberships, setMemberships] = useState<Membership[]>([]);
   const [quota, setQuota] = useState(0);
@@ -101,6 +176,7 @@ export default function TeamWorkspaces({ project, open, close }: {
         <label>Workspace<select aria-label="Workspace" value={active} disabled={busy} onChange={event => {
           const selected = event.target.value;
           setInvite('');
+          setEditing('');
           setConfirm('');
           void run(() => refresh(selected));
         }}>{workspaces.map(item => <option key={item.id} value={item.id}>{item.name} · {item.role}</option>)}</select></label>
@@ -114,7 +190,8 @@ export default function TeamWorkspaces({ project, open, close }: {
           }}>Share current project recipe</button>}
           {recipes.length ? <ul className="health-list">{recipes.map(recipe => <li key={recipe.id}>
             <span>{recipe.name}</span>
-            <div className="row-actions"><button className="button small" disabled={busy} onClick={() => { void run(async () => {
+            <div className="row-actions"><button className="button small" disabled={busy} onClick={() => setEditing(recipe.id)}>Shared settings</button>
+            <button className="button small" disabled={busy} onClick={() => { void run(async () => {
               const stored = parseRecipe(await request(workspacePath(active) + '/recipes/' + recipe.id));
               const { name, task, labels, model, config, graph, augment } = stored;
               await open({ ...createProject(name, task), labels, model, config, graph, augment });
@@ -122,9 +199,10 @@ export default function TeamWorkspaces({ project, open, close }: {
             {workspace.role === 'owner' && <button className="button small" disabled={busy} onClick={() => {
               const path = workspacePath(active) + '/recipes/' + recipe.id;
               if (confirm !== recipe.id) { setConfirm(recipe.id); return; }
-              void run(async () => { await request(path, 'DELETE'); setConfirm(''); await refresh(); });
+              void run(async () => { await request(path, 'DELETE'); setConfirm(''); setEditing(''); await refresh(); });
             }}>{confirm === recipe.id ? 'Confirm removal' : 'Remove'}</button>}</div>
           </li>)}</ul> : <p className="muted">No recipes have been shared here.</p>}
+          {editing && <SharedSettings key={editing} path={workspacePath(active) + '/recipes/' + editing} role={workspace.role} close={() => setEditing('')} />}
         </section>
         {workspace.role === 'owner' && <section className="form-stack" aria-label="Workspace membership">
           <h3>Members</h3>

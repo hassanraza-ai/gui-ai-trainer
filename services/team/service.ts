@@ -11,6 +11,7 @@ const maxBody = 96 * 1024;
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 export const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
 const memberRole = z.enum(['editor', 'viewer']);
+const recipeSetting = z.enum(['epochs', 'batchSize', 'learningRate', 'seed']);
 const id = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/;
 const inviteCode = /^[a-f0-9]{48}$/;
 
@@ -169,6 +170,22 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
           if (count >= recipeLimit) throw new TeamError(409, 'This workspace has reached its recipe quota.');
           database.prepare('INSERT INTO recipes VALUES (?, ?, ?, ?, ?)').run(recipeId, workspace, recipe.name, JSON.stringify(recipe), created);
           return json({ id: recipeId, name: recipe.name, created }, 201);
+        });
+      }
+      if (resource === 'recipes' && id.test(item ?? '') && method === 'PATCH') {
+        requireRole(workspace, subject, 'editor');
+        const { key, before, value } = z.object({ key: recipeSetting, before: z.number(), value: z.number() }).parse(await body(request));
+        return transaction(() => {
+          requireRole(workspace, subject, 'editor');
+          const stored = database.prepare('SELECT data FROM recipes WHERE workspace = ? AND id = ?').get(workspace, item);
+          if (!stored) throw new TeamError(404, 'Recipe not found.');
+          const recipe = recipeData(JSON.parse(String(stored.data)));
+          if (recipe.config[key] !== before && recipe.config[key] !== value) {
+            return json({ error: 'Another editor changed this field.', recipe }, 409);
+          }
+          const next = recipeData({ ...recipe, config: { ...recipe.config, [key]: value } });
+          database.prepare('UPDATE recipes SET data = ? WHERE workspace = ? AND id = ?').run(JSON.stringify(next), workspace, item);
+          return json({ recipe: next });
         });
       }
       if (resource === 'recipes' && id.test(item ?? '') && (method === 'GET' || method === 'DELETE')) {
