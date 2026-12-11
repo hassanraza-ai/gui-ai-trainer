@@ -11,6 +11,7 @@ import { getAsset } from '../data/db';
 import { audioAccept, importClips } from '../audio/clips';
 import { AudioClip, Microphone } from './AudioClip';
 import { AssetImage, CameraCapture, useObjectUrl } from './media';
+import { TablePreprocessing } from './TablePreprocessing';
 
 type StudioProps = { project: Project; update: UpdateProject; log: Log; next: () => void };
 type PendingTable = { columns: Column[]; rows: string[][]; name: string };
@@ -311,6 +312,8 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
           {pages > 1 && <div className="pagination row-actions"><button className="button small" disabled={shownPage <= 1} onClick={() => setPage(shownPage - 1)}>Previous</button><small>Page {shownPage} of {pages}</small><button className="button small" disabled={shownPage >= pages} onClick={() => setPage(shownPage + 1)}>Next</button></div>}
         </>}
       </section>
+
+      {!image && !audio && project.columns.length > 0 && <TablePreprocessing project={project} update={update} />}
 
       {image && <section className="panel padding">
         <div className="section-title"><div><h2>Augmentation</h2><p>Random variations applied to training examples.</p></div><button className="button small" disabled={!augmentSample} onClick={() => setPreview(value => !value)}>{preview ? 'Hide preview' : 'Preview variations'}</button></div>

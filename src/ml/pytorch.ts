@@ -108,8 +108,11 @@ def encode_row(row, preprocessing):
                 values.append(0.0)
         else:
             categories = feature["values"]
-            values.extend(float(raw == item) for item in categories)
-            values.append(float(raw not in categories))
+            if feature.get("encoding") == "ordinal":
+                values.append(categories.index(raw) + 1 if raw in categories else 0)
+            else:
+                values.extend(float(raw == item) for item in categories)
+                values.append(float(raw not in categories))
     return torch.tensor([values], dtype=torch.float32)
 
 

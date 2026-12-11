@@ -39,10 +39,11 @@ const metrics = z.array(z.looseObject({
   epoch: whole(1, 200), loss: finite, valLoss: finite.nullable(), score: finite.nullable(), valScore: finite.nullable(),
   seconds: finite, learningRate: finite, samplesPerSecond: finite,
 })).max(200);
-const column = z.looseObject({ name: z.string().min(1).max(100), kind: z.enum(['number', 'category']) });
+const encoding = z.literal('ordinal').optional();
+const column = z.looseObject({ name: z.string().min(1).max(100), kind: z.enum(['number', 'category']), encoding });
 const feature = z.discriminatedUnion('kind', [
   z.looseObject({ name: z.string().max(100), kind: z.literal('number'), mean: finite, scale: finite.positive() }),
-  z.looseObject({ name: z.string().max(100), kind: z.literal('category'), values: z.array(z.string().max(8192)).max(64) }),
+  z.looseObject({ name: z.string().max(100), kind: z.literal('category'), values: z.array(z.string().max(8192)).max(64), encoding }),
 ]);
 const preprocess = z.discriminatedUnion('kind', [
   z.looseObject({ kind: z.literal('audio'), version: z.literal(1) }),

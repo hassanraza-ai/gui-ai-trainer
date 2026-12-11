@@ -35,6 +35,10 @@ def validate(root):
             if name == "audio":
                 raw = subprocess.check_output([sys.executable, str(folder / "model.py"), str(root / "tone.wav")], text=True, env={**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1"})
                 torch.testing.assert_close(torch.tensor(json.loads(raw)).flatten(), torch.tensor(record["expected"]), rtol=1e-4, atol=1.5e-4)
+            if name == "regression":
+                prep = model.manifest["preprocessing"]
+                torch.testing.assert_close(module.encode_row({"x": "3", "y": "B"}, prep), torch.tensor([[1.0, 2.0]]))
+                torch.testing.assert_close(module.encode_row({"y": "Unknown"}, prep), torch.tensor([[0.0, 0.0]]))
         print(f"{name}: ONNX checker and PyTorch prediction passed")
 
 

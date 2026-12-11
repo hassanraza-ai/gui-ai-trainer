@@ -108,6 +108,8 @@ form.addEventListener('submit', async event => {
         if (feature.kind === 'number') {
           const num = Number(raw);
           vector.push(raw && Number.isFinite(num) ? Math.max(-1e6, Math.min(1e6, (num - feature.mean) / feature.scale)) : 0);
+        } else if (feature.encoding === 'ordinal') {
+          vector.push(feature.values.indexOf(raw) + 1);
         } else {
           vector.push(...feature.values.map(value => Number(raw === value)), Number(!feature.values.includes(raw)));
         }

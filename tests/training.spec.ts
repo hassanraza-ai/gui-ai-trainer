@@ -186,6 +186,12 @@ test('multi-label images expose class thresholds and tabular regression predicts
 
   await page.getByRole('button', { name: /Energy estimator/ }).click();
   await expect(page.getByRole('heading', { name: 'Data', exact: true })).toBeVisible();
+  const preprocessing = page.getByRole('region', { name: 'Tabular preprocessing' });
+  await preprocessing.getByRole('button', { name: 'Preview encoding' }).click();
+  await expect(preprocessing.getByRole('status')).toContainText('6 encoded inputs');
+  await preprocessing.getByRole('combobox', { name: 'Encoding for insulation' }).selectOption('ordinal');
+  await expect(preprocessing.getByRole('row', { name: /insulation/ })).toContainText('alphabetical codes from 1, unknown uses 0');
+  await expect(preprocessing.getByRole('status')).toContainText('3 encoded inputs');
   await configureTraining(page, 4);
   await page.getByRole('button', { name: 'Train model' }).click();
   await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });

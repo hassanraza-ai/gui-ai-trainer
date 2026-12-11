@@ -14,6 +14,8 @@ Forge is a local-first studio for building, training, evaluating, and exporting 
 
 Forge supports single-label and multi-label image classification, tabular classification, and tabular regression. Select **New project** to start from your own images or CSV. With a folder import, the immediate parent folder names the label. Split locks preserve membership when you apply a new split. The Play view accepts camera frames and images or individual tabular values.
 
+In a tabular project, open **Data → Tabular preprocessing** to standardize a numeric column or encode a categorical column with one-hot inputs or an ordinal code. **Preview encoding** shows the settings fitted from the training rows and the resulting input count. Checkpoints carry their fitted settings for Play, Compute Bridge, and exported demos.
+
 ## Transfer learning
 
 In an image project, select **MobileNetV3-Small** or **EfficientNet-Lite0** in **Design → Architecture**. Both presets decode 224 × 224 RGB images, run a frozen ImageNet-1k backbone locally, and train an editable TensorFlow.js head. They work with single-label and multi-label projects. Image augmentation uses one seeded variant per training example so the browser can reuse embeddings between epochs.

@@ -62,8 +62,8 @@ export const graphNodes = ['dataset', 'transform', 'split', 'model', 'loss', 'op
 export type GraphNode = typeof graphNodes[number];
 export interface Graph { edges: Array<{ source: GraphNode; target: GraphNode }>; positions: Partial<Record<GraphNode, { x: number; y: number }>> }
 
-export type Column = { name: string; kind: 'number' | 'category' };
-export type Feature = { name: string; kind: 'number'; mean: number; scale: number } | { name: string; kind: 'category'; values: string[] };
+export type Column = { name: string; kind: 'number' | 'category'; encoding?: 'ordinal' };
+export type Feature = { name: string; kind: 'number'; mean: number; scale: number } | { name: string; kind: 'category'; values: string[]; encoding?: 'ordinal' };
 export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'audio'; version: 1 } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number } };
 
 export interface Epoch {

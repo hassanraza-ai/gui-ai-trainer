@@ -18,7 +18,11 @@ function scaling(values: number[]) {
   return { mean, scale };
 }
 
-export function fitTable(project: Project, rows: string[][]): TablePrep {
+export function featureWidth(feature: Feature) {
+  return feature.kind === 'category' && feature.encoding !== 'ordinal' ? feature.values.length + 1 : 1;
+}
+
+export function fitTable(project: Pick<Project, 'target' | 'task' | 'columns'>, rows: string[][]): TablePrep {
   const features: Feature[] = project.columns.flatMap<Feature>((column, index) => {
     if (column.name === project.target) return [];
     if (column.kind === 'number') {
@@ -32,7 +36,7 @@ export function fitTable(project: Project, rows: string[][]): TablePrep {
     if (values.length > 64) throw new Error(`The column “${column.name}” has more than 64 categories. Remove ID-like columns from the CSV.`);
     return [{ ...column, kind: 'category', values }];
   });
-  const inputSize = features.reduce((sum, feature) => sum + (feature.kind === 'number' ? 1 : feature.values.length + 1), 0);
+  const inputSize = features.reduce((sum, feature) => sum + featureWidth(feature), 0);
   if (inputSize < 1 || inputSize > 1024) throw new Error('The table needs between 1 and 1,024 encoded features.');
   let target: TablePrep['target'];
   if (isRegression(project.task)) {
@@ -56,8 +60,9 @@ export function tableVector(preprocess: TablePrep, values: Record<string, string
       result[offset++] = Math.max(-1e6, Math.min(1e6, scaled));
     } else {
       const position = feature.values.indexOf(values[feature.name]?.trim());
-      result[offset + (position < 0 ? feature.values.length : position)] = 1;
-      offset += feature.values.length + 1;
+      if (feature.encoding === 'ordinal') result[offset] = position + 1;
+      else result[offset + (position < 0 ? feature.values.length : position)] = 1;
+      offset += featureWidth(feature);
     }
   }
   return result;

@@ -10,6 +10,7 @@ import { parseProject, parseRecipe } from '../src/data/schema';
 import { classification, regression } from '../src/ml/metrics';
 import { graphError } from '../src/ml/spec';
 import { gradCam } from '../src/ml/grad-cam';
+import { fitTable, tableVector } from '../src/ml/preprocess';
 
 ort.env.wasm.numThreads = 1;
 beforeAll(async () => { await tf.setBackend('cpu'); });
@@ -21,7 +22,7 @@ function runFor(project: Project): Run {
     config: project.config, model: project.model, task: project.task, labels: project.labels, augment: project.augment,
     datasetHash: 'a'.repeat(64), metrics: [], checkpoint: 1, bestEpoch: 1,
     preprocess: project.task === 'tabular-regression' ? {
-      kind: 'table', features: [{ name: 'x', kind: 'number', mean: 1, scale: 2 }, { name: 'y', kind: 'number', mean: 0, scale: 1 }], inputSize: 2, target: { mean: 8, scale: 3 },
+      kind: 'table', features: [{ name: 'x', kind: 'number', mean: 1, scale: 2 }, { name: 'y', kind: 'category', encoding: 'ordinal', values: ['A', 'B'] }], inputSize: 2, target: { mean: 8, scale: 3 },
     } : { kind: 'image', size: project.model.imageSize },
   };
 }
@@ -97,6 +98,19 @@ test('Grad-CAM follows the class logit and keeps only positive spatial contribut
     });
     expect(tf.memory().numTensors).toBe(before);
   } finally { input.dispose(); model.dispose(); }
+});
+
+test('tabular preprocessing fits training categories and encodes missing values consistently', () => {
+  const input = {
+    task: 'tabular-regression' as const, target: 'price', columns: [
+      { name: 'area', kind: 'number' }, { name: 'quality', kind: 'category', encoding: 'ordinal' },
+      { name: 'color', kind: 'category' }, { name: 'price', kind: 'number' },
+    ] satisfies Project['columns'],
+  };
+  const prep = fitTable(input, [['2', 'Medium', 'Blue', '4'], ['6', 'High', 'Red', '8'], ['', 'Medium', '', '6']]);
+  expect(prep.inputSize).toBe(5);
+  expect([...tableVector(prep, { area: 'bad', quality: ' Medium ', color: 'Red' })]).toEqual([0, 2, 0, 1, 0]);
+  expect([...tableVector(prep, { area: '6', quality: 'Low', color: '' })]).toEqual([1, 0, 0, 0, 1]);
 });
 
 test('evaluation metrics account for false positives, residuals and top-k', () => {

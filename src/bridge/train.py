@@ -89,8 +89,11 @@ class ForgeDataset(torch.utils.data.Dataset):
                     vector.append(0.0)
             else:
                 values = feature["values"]
-                vector.extend(float(raw == option) for option in values)
-                vector.append(float(raw not in values))
+                if feature.get("encoding") == "ordinal":
+                    vector.append(values.index(raw) + 1 if raw in values else 0)
+                else:
+                    vector.extend(float(raw == option) for option in values)
+                    vector.append(float(raw not in values))
         return np.asarray(vector, dtype=np.float32), row
 
     def __getitem__(self, index):

@@ -5,12 +5,14 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import type { TablePrep } from '../src/ml/preprocess';
 
 const runProcess = promisify(execFile);
 
 test('Compute Bridge produces a notebook and a consented job with no test examples', async ({ page }, testInfo) => {
   await page.goto('./');
   await page.getByRole('button', { name: /Flower classifier/ }).click();
+  await page.getByRole('combobox', { name: 'Encoding for petal_width' }).selectOption('ordinal');
   const modes = page.getByRole('navigation', { name: 'Editor modes' });
   await modes.getByRole('button', { name: 'Train', exact: true }).click();
   const epochs = page.getByRole('spinbutton', { name: 'Epochs', exact: true });
@@ -39,6 +41,7 @@ test('Compute Bridge produces a notebook and a consented job with no test exampl
   const files = unzipSync(await readFile(packagePath));
   const manifest = JSON.parse(strFromU8(files['job.json']));
   expect(manifest.run.config.epochs).toBe(2);
+  expect((manifest.run.preprocess as TablePrep).features).toContainEqual(expect.objectContaining({ name: 'petal_width', encoding: 'ordinal' }));
   expect(manifest.samples.some((sample: { split: string }) => sample.split === 'val')).toBe(true);
   expect(manifest.samples.every((sample: { split: string }) => sample.split !== 'test')).toBe(true);
   expect(requests).toEqual([]);
@@ -96,8 +99,10 @@ test('Compute Bridge produces a notebook and a consented job with no test exampl
   const reference = exported.predictions[0];
   const rawId = manifest.samples.find((sample: { id: string }) => sample.id === reference.sampleId).hash;
   const rawRow = JSON.parse(strFromU8(files[`assets/${rawId}`]));
-  const values = manifest.run.preprocess.features.map((feature: { name: string; mean: number; scale: number }) =>
-    (Number(rawRow[manifest.columns.indexOf(feature.name)]) - feature.mean) / feature.scale);
+  const values = (manifest.run.preprocess as TablePrep).features.map(feature => {
+    const raw = rawRow[manifest.columns.indexOf(feature.name)];
+    return feature.kind === 'number' ? (Number(raw) - feature.mean) / feature.scale : feature.values.indexOf(raw) + 1;
+  });
   const ort = await import('onnxruntime-web/wasm');
   ort.env.wasm.numThreads = 1;
   const session = await ort.InferenceSession.create(new Uint8Array(await readFile(onnxPath)).buffer);
