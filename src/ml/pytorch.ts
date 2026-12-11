@@ -2,7 +2,7 @@ import { strToU8 } from 'fflate';
 import type { Checkpoint } from '../data/db';
 import spectrum from '../audio/forge_spectrum.py?raw';
 import minilm from '../text/forge_minilm.py?raw';
-import { isAudio, isDetection, isRegression, isText, type Run } from '../domain';
+import { isAudio, isDetection, isRegression, isSegmentation, isText, type Run } from '../domain';
 import { checkpointWeights } from './onnx';
 
 export const pytorchRuntime = `"""Forge model using channels-last inputs and original checkpoint weights."""
@@ -20,8 +20,8 @@ class ForgeModel(torch.nn.Module):
         folder = Path(folder) if folder else Path(__file__).parent
         self.manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
         self.backbone = None
-        self.detection = self.manifest["task"] == "object-detection"
-        if not self.manifest.get("features_only") and (self.manifest["model"].get("backbone") or self.detection):
+        self.spatial = self.manifest["task"] in {"object-detection", "image-segmentation"}
+        if not self.manifest.get("features_only") and (self.manifest["model"].get("backbone") or self.spatial):
             import onnxruntime as ort
 
             options = ort.SessionOptions()
@@ -52,7 +52,7 @@ class ForgeModel(torch.nn.Module):
 
     def forward(self, x):
         if self.backbone is not None:
-            features = self.backbone.run(["spatial_features" if self.detection else "features"], {"input": x.detach().cpu().numpy()})[0]
+            features = self.backbone.run(["spatial_features" if self.spatial else "features"], {"input": x.detach().cpu().numpy()})[0]
             x = torch.from_numpy(features).to(x.device)
         for spec in self.manifest["model"]["layers"]:
             if spec.get("disabled"):
@@ -94,7 +94,7 @@ class ForgeModel(torch.nn.Module):
                 x = self.activate(x, spec["activation"])
         x = x @ self.weight("prediction", "kernel") + self.weight("prediction", "bias")
         x = self.activate(x, self.manifest["activation"])
-        if self.detection:
+        if self.spatial:
             return x.flatten(start_dim=1)
         target = self.manifest["preprocessing"].get("target")
         return x * target["scale"] + target["mean"] if target else x
@@ -147,7 +147,7 @@ if __name__ == "__main__":
         from forge_spectrum import spectrum
 
         x = torch.from_numpy(spectrum(Path(args.input).read_bytes())[None])
-    elif prep["kind"] == "detection":
+    elif prep["kind"] in {"detection", "segmentation"}:
         x = encode_image(args.input, 224, crop=False)
     elif prep["kind"] == "image":
         x = encode_image(args.input, prep["size"])
@@ -176,7 +176,7 @@ export function pytorchFiles(run: Run, checkpoint: Checkpoint, backbone?: ArrayB
     packed.set(new Uint8Array(tensor.values.buffer), offset);
     offset += tensor.values.byteLength;
   }
-  const activation = isRegression(run.task) || isDetection(run.task) ? 'linear' : run.task === 'image-multilabel' ? 'sigmoid' : 'softmax';
+  const activation = isRegression(run.task) || isDetection(run.task) || isSegmentation(run.task) ? 'linear' : run.task === 'image-multilabel' ? 'sigmoid' : 'softmax';
   return {
     'model.py': strToU8(pytorchRuntime),
     ...(isAudio(run.task) ? { 'forge_spectrum.py': strToU8(spectrum) } : {}),

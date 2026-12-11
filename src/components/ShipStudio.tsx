@@ -78,7 +78,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
             setLink(recipeLink(project)); setCopied(false);
           }); }}><Link2 size={16} /> Share recipe</button>
         </div>
-        {run && run.preprocess?.kind !== 'detection' && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => {
+        {run && run.preprocess?.kind !== 'detection' && run.preprocess?.kind !== 'segmentation' && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => {
           void action('Preparing static demo…', async () => {
             const [{ staticDemo }, exports, checkpoint] = await Promise.all([import('../ml/demo'), import('../ml/exports'), getRunCheckpoint(run)]);
             const files = exports.tfFiles(run, checkpoint);

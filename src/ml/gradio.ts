@@ -2,6 +2,7 @@ import { strToU8, zipSync } from 'fflate';
 import type { Checkpoint } from '../data/db';
 import type { Project, Run } from '../domain';
 import { detectorAnchors, detectorGrid, detectorImageSize } from '../detection/encoding';
+import { maskGrid } from '../segmentation/masks';
 import { backboneNotices, completeOnnx, textModelFiles } from './exports';
 import app from './gradio_app.py?raw';
 import spectrum from '../audio/forge_spectrum.py?raw';
@@ -22,6 +23,7 @@ export async function gradioZip(title: string, run: Run, model: Uint8Array) {
     'model.json': strToU8(JSON.stringify({
       title, task: run.task, labels: run.labels.map(item => item.name), colors: run.labels.map(item => item.color),
       preprocessing: run.preprocess,
+      segmentation: kind === 'segmentation' ? { size: detectorImageSize, grid: maskGrid } : undefined,
       detector: kind === 'detection' ? { size: detectorImageSize, grid: detectorGrid, anchors: detectorAnchors } : undefined,
     }, null, 2)),
     'requirements.txt': strToU8([`gradio==${version}`, 'onnxruntime', 'numpy', 'Pillow', ...(kind === 'text' ? ['tokenizers'] : []), ''].join('\n')),

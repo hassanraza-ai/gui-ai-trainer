@@ -4,7 +4,7 @@ import Papa from 'papaparse';
 import { Empty, type Log, type UpdateProject } from '../App';
 import { datasetHash } from '../data/dataset';
 import { download, safeFilename } from '../data/download';
-import { errorMessage, isAudio, isDetection, isImage, isRegression, type Prediction, type Project, type Run } from '../domain';
+import { errorMessage, isAudio, isDetection, isImage, isRegression, isSegmentation, type Prediction, type Project, type Run } from '../domain';
 import { classification, regression } from '../ml/metrics';
 import { askWorker, getRunCheckpoint, newModelWorker } from '../ml/session';
 import type { WorkerResponse } from '../ml/protocol';
@@ -14,11 +14,19 @@ import { MetricsChart } from './MetricsChart';
 import { RunComparison } from './RunComparison';
 import { DetectedObjects } from './DetectedObjects';
 import { detectionMetrics } from '../detection/metrics';
+import { maskMetrics } from '../segmentation/masks';
+import { MaskOverlay } from './MaskOverlay';
 
 const percent = (value: number) => `${(100 * value).toFixed(1)}%`;
 const fixed = (value: number | null) => value === null ? '—' : value.toFixed(3);
 
 function stats(run: Run, predictions: Prediction[], threshold: number) {
+  if (isSegmentation(run.task)) {
+    const metrics = maskMetrics(predictions, run.labels.length);
+    return [{ label: 'Mean foreground IoU', value: metrics.meanIou === null ? '—' : percent(metrics.meanIou) },
+      { label: 'Mean foreground Dice', value: metrics.meanDice === null ? '—' : percent(metrics.meanDice) },
+      { label: 'Pixel accuracy', value: metrics.accuracy === null ? '—' : percent(metrics.accuracy) }];
+  }
   if (isDetection(run.task)) {
     const metrics = detectionMetrics(predictions.map(item => ({ predicted: item.objects ?? [], expected: item.truth ?? [] })), run.labels.length, threshold);
     return [{ label: 'mAP@0.50', value: metrics.map50 === null ? '—' : percent(metrics.map50) },
@@ -58,12 +66,14 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
   const multi = run?.task === 'image-multilabel';
   const isReg = run && isRegression(run.task);
   const detection = run && isDetection(run.task);
-  const accuracy = useMemo(() => run && !isReg && !detection ? classification(examples, run.labels.length, multi, threshold) : undefined, [run, isReg, detection, examples, multi, threshold]);
+  const segmentation = run && isSegmentation(run.task);
+  const accuracy = useMemo(() => run && !isReg && !detection && !segmentation ? classification(examples, run.labels.length, multi, threshold) : undefined, [run, isReg, detection, segmentation, examples, multi, threshold]);
   const errors = accuracy?.examples.filter(item => cell ? item.expected.includes(cell[0]) && item.result.includes(cell[1]) : !item.matched)
     .sort((a, b) => order === 'uncertain' ? a.confidence - b.confidence : b.confidence - a.confidence);
   const detectionReport = useMemo(() => run && detection && examples.length ? detectionMetrics(examples.map(item => ({
     predicted: item.objects ?? [], expected: item.truth ?? [],
   })), run.labels.length, threshold) : undefined, [run, detection, examples, threshold]);
+  const masks = useMemo(() => run && segmentation && examples.length ? maskMetrics(examples, run.labels.length) : undefined, [run, segmentation, examples]);
   const residuals = isReg ? regression(examples).examples.toSorted((a, b) => Math.abs(b.residual) - Math.abs(a.residual)) : [];
   const candidates = runs.filter(item => item.id !== run?.id && item.predictions?.length);
   const comparison = candidates.find(item => item.id === compare);
@@ -108,7 +118,7 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
     if (format === 'json') {
       download(JSON.stringify({ task: run.task, split: run.evaluatedOn, labels: run.labels, threshold, metrics: stats(run, examples, threshold), examples }, null, 2), `${name}.json`, 'application/json');
     } else {
-      download(Papa.unparse(examples.map(item => ({ example: item.name, actual: JSON.stringify(item.truth ?? item.actual), prediction: JSON.stringify(item.objects ?? item.values), source: item.group ?? '' })), { escapeFormulae: true }), `${name}.csv`, 'text/csv');
+      download(Papa.unparse(examples.map(item => ({ example: item.name, actual: JSON.stringify(item.actualMask ?? item.truth ?? item.actual), prediction: JSON.stringify(item.mask ?? item.objects ?? item.values), source: item.group ?? '' })), { escapeFormulae: true }), `${name}.csv`, 'text/csv');
     }
   }
 
@@ -125,6 +135,20 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
         </div>}
       </section>
       {comparison && <RunComparison run={run} baseline={comparison} group={group} threshold={threshold} />}
+      {masks && <section className="panel padding">
+        <div className="section-title"><div><h2>Segmentation results</h2><p>Per-class overlap and examples with predicted masks.</p></div></div>
+        <div className="table-wrap"><table aria-label="Per-class segmentation metrics"><thead><tr><th>Class</th><th>Annotated pixels</th><th>IoU</th><th>Dice</th></tr></thead>
+          <tbody>{masks.perClass.map(item => <tr key={item.label}><th scope="row">{item.label ? run.labels[item.label - 1].name : 'Background'}</th>
+            <td>{item.count}</td><td>{item.iou === null ? '—' : percent(item.iou)}</td><td>{item.dice === null ? '—' : percent(item.dice)}</td></tr>)}</tbody>
+        </table></div>
+        <div className="sample-grid top-gap">{examples.slice(0, 16).flatMap(item => {
+          const sample = project.samples.find(entry => entry.id === item.sampleId);
+          return sample && item.mask ? [<article className="sample-card" key={sample.id}>
+            <div className="detection-frame"><AssetImage hash={sample.hash} alt={sample.name} /><MaskOverlay labels={run.labels} mask={item.mask} /></div>
+            <div className="sample-copy"><strong>{sample.name}</strong></div>
+          </article>] : [];
+        })}</div>
+      </section>}
       {detectionReport && <section className="panel padding">
         <div className="section-title"><div><h2>Detection results</h2><p>Dashed boxes are annotations. Solid boxes are predictions at the selected confidence.</p></div></div>
         <div className="table-wrap"><table aria-label="Per-class detection metrics"><thead><tr><th>Class</th><th>Objects</th><th>AP@0.50</th><th>AP@0.50–0.95</th></tr></thead>

@@ -21,5 +21,5 @@ export type WorkerResponse =
   | { type: 'epoch'; metric: Epoch; bestEpoch: number; predictions: Prediction[] }
   | { type: 'finish'; status: 'completed' | 'stopped'; message: string; predictions: Prediction[]; evaluatedOn?: 'train' | 'val' }
   | { type: 'error'; message: string; id?: number }
-  | { type: 'prediction'; id: number; values: number[]; milliseconds: number; backend: string; heatmap?: Heatmap; objects?: Prediction['objects'] }
+  | { type: 'prediction'; id: number; values: number[]; milliseconds: number; backend: string; heatmap?: Heatmap; objects?: Prediction['objects']; mask?: number[] }
   | { type: 'score'; predictions: Prediction[] };

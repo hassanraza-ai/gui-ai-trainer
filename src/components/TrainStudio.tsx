@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react';
 import { Activity, ArrowRight, Cloud, Cpu, Gauge, Pause, Play, Square, Timer } from 'lucide-react';
 import { Empty, type Log, type UpdateProject } from '../App';
 import { datasetHealth } from '../data/dataset';
-import { formatBytes, isDetection, isRegression, type Epoch, type Project, type Run, type TrainConfig } from '../domain';
+import { formatBytes, isDetection, isRegression, isSegmentation, type Epoch, type Project, type Run, type TrainConfig } from '../domain';
 import type { TrainingSession } from '../ml/session';
 import { graphError, memoryLimit, projectModelInfo } from '../ml/spec';
 import { MetricsChart } from './MetricsChart';
@@ -76,7 +76,7 @@ export default function TrainStudio({ project, update, log, training, next, data
   const estimate = projectModelInfo(project);
   const blocked = graphError(project.graph) ?? (health.split.train < 2 ? (isDetection(project.task) ? 'Review at least two training images and draw a box for each class.' : 'Add at least two labeled training examples.') : estimate.error) ??
     (estimate.memory > memoryLimit ? 'Reduce the batch size or model width to fit the training budget.' : undefined);
-  const detection = isDetection(run?.task ?? project.task);
+  const spatial = isDetection(project.task) || isSegmentation(project.task);
   const regression = isRegression(run?.task ?? project.task);
   const score = regression ? 'MAE' : 'Accuracy';
   const adjust = smoothing ? smooth : (values: Array<number | null>) => values;
@@ -111,7 +111,7 @@ export default function TrainStudio({ project, update, log, training, next, data
             <button className="button primary" disabled={Boolean(blocked) || runningElsewhere} onClick={() => { setSelection(''); void training.start(project); }}><Play size={16} /> Train model</button>
             {recoverable && <button className="button" onClick={() => { void training.start(project, run); }}>{run.checkpoint ? `Resume from epoch ${run.checkpoint}` : 'Restart interrupted run'}</button>}
           </>)}
-          {!active && !search && !detection && <button className="button" onClick={() => setBridge(true)}><Cloud size={16} /> Compute Bridge</button>}
+          {!active && !search && !spatial && <button className="button" onClick={() => setBridge(true)}><Cloud size={16} /> Compute Bridge</button>}
           {run?.checkpoint && <button className="button" onClick={next}>Evaluate checkpoint <ArrowRight size={15} /></button>}
         </div>
         {active && <><progress className="training-progress" value={training.fraction} max={1} aria-label="Training progress" /><div className="status-meta" role="status">{training.message}{remaining !== undefined && <span><Timer size={14} /> {remaining.toFixed(0)} s estimated left</span>}</div></>}
@@ -119,18 +119,18 @@ export default function TrainStudio({ project, update, log, training, next, data
         {blocked && !active && <p className="negative top-gap" role="status">{blocked} {health.split.train < 2 && <button className="text-button" onClick={data}>Open Data <ArrowRight size={14} /></button>}</p>}
         {run?.error && <p className="negative top-gap">{run.error}</p>}
       </section>
-      {!detection && <AutoML project={project} training={training} update={update} blocked={blocked ?? (!health.split.val ? 'Add labeled validation examples to rank trials.' : undefined)} />}
+      {!spatial && <AutoML project={project} training={training} update={update} blocked={blocked ?? (!health.split.val ? 'Add labeled validation examples to rank trials.' : undefined)} />}
       <div className="stat-tiles">
         {[
           { name: 'Epoch', value: run ? `${latest?.epoch ?? 0}/${run.config.epochs}` : '—' },
           { name: 'Training loss', value: metricValue(latest?.loss) },
-          detection ? { name: 'Validation loss', value: metricValue(latest?.valLoss) } : { name: `Validation ${score}`, value: metricValue(latest?.valScore, !regression) },
+          spatial ? { name: 'Validation loss', value: metricValue(latest?.valLoss) } : { name: `Validation ${score}`, value: metricValue(latest?.valScore, !regression) },
           { name: 'Examples / sec', value: latest?.samplesPerSecond.toFixed(1) ?? '—' },
         ].map(item => <div className="panel stat-tile" key={item.name}><small>{item.name}</small><strong>{item.value}</strong></div>)}
       </div>
       <section className="panel padding">
         <div className="section-title"><div><h2>Learning curves</h2><p>Training and validation metrics by epoch.</p></div>
-          <div className="row-actions">{(['loss', 'score', 'rate'] as const).filter(item => !detection || item !== 'score').map(item => <button key={item} className={`button small ${chart === item ? 'primary' : ''}`} aria-pressed={chart === item} onClick={() => setChart(item)}>{item === 'loss' ? 'Loss' : item === 'score' ? score : 'Rate'}</button>)}</div></div>
+          <div className="row-actions">{(['loss', 'score', 'rate'] as const).filter(item => !spatial || item !== 'score').map(item => <button key={item} className={`button small ${chart === item ? 'primary' : ''}`} aria-pressed={chart === item} onClick={() => setChart(item)}>{item === 'loss' ? 'Loss' : item === 'score' ? score : 'Rate'}</button>)}</div></div>
         {latest ? <>
           <MetricsChart series={series} label={`${chart === 'score' ? score : chart} by epoch`} floor={0} ceiling={chart === 'score' && !regression ? 1 : undefined} />
           <label className="checkline muted"><input type="checkbox" checked={smoothing} disabled={chart === 'rate'} onChange={event => setSmoothing(event.target.checked)} /> Smooth curves</label>
@@ -139,7 +139,7 @@ export default function TrainStudio({ project, update, log, training, next, data
             latest.loss < (metrics.at(-3)?.loss ?? 0) && <p className="notice top-gap">Validation loss is rising while training loss falls. Additional examples, dropout or augmentation may improve generalization.</p>}
         </> : <Empty icon={<Gauge size={24} />} title="No training metrics yet" description="Loss and validation metrics appear here after the first epoch." />}
       </section>
-      {run && !detection && <SamplePredictions run={run} project={project} />}
+      {run && !spatial && <SamplePredictions run={run} project={project} />}
     </div>
     <aside className="flow-stack">
       <section className="panel padding form-stack">

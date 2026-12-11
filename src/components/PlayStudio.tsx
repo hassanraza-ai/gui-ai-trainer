@@ -6,6 +6,7 @@ import { audioAccept, canonicalClip, importClips } from '../audio/clips';
 import { AudioClip, Microphone } from './AudioClip';
 import { GradCamOverlay } from './GradCamOverlay';
 import { DetectedObjects } from './DetectedObjects';
+import { MaskOverlay } from './MaskOverlay';
 import { encodedImage, importImages, readRow } from '../data/dataset';
 import { errorMessage, isRegression, type Project, type Run, type TestCase, uid } from '../domain';
 import { argmax, pickedLabels, rank } from '../ml/metrics';
@@ -30,7 +31,9 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   const run = runs.find(item => item.id === runId) ?? runs[0];
   const imagePrep = run?.preprocess?.kind === 'image' ? run.preprocess : undefined;
   const detection = run?.preprocess?.kind === 'detection';
-  const image = Boolean(imagePrep || detection);
+  const segmentation = run?.preprocess?.kind === 'segmentation';
+  const spatial = detection || segmentation;
+  const image = Boolean(imagePrep || spatial);
   const audio = run?.preprocess?.kind === 'audio';
   const text = run?.preprocess?.kind === 'text';
   const keyword = run?.task === 'keyword-spotting';
@@ -44,6 +47,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   const [explaining, setExplaining] = useState(false);
   const [microphone, setMicrophone] = useState(false);
   const [threshold, setThreshold] = useState(0.75);
+  const [showMask, setShowMask] = useState(true);
   const [boxThreshold, setBoxThreshold] = useState(0.25);
   const [timeline, setTimeline] = useState<string[]>([]);
   const [camera, setCamera] = useState(false);
@@ -245,7 +249,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   if (!run) return <Empty icon={<ScanLine size={27} />} title="Train a model to try it live" description="After the first checkpoint, you can upload an example or use a camera." action={<button className="button primary" onClick={train}>Open Training <ArrowRight size={16} /></button>} />;
   const regression = isRegression(run.task);
   const shownBoxes = result?.objects?.filter(box => box.score >= boxThreshold) ?? [];
-  const leaders = result && !regression && !detection ? rank(result.values).slice(0, 3) : [];
+  const leaders = result && !regression && !spatial ? rank(result.values).slice(0, 3) : [];
 
   return <div className={demo ? 'studio-grid play-studio demo-play' : 'studio-grid play-studio'}>
     <div className="flow-stack">
@@ -271,12 +275,16 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
             const chosen = event.dataTransfer.files[0];
             if (chosen) { setCamera(false); void useInput(chosen, chosen.name); }
           }}>
-            {camera && detection && <CameraCapture continuous capture={blob => { void useInput(blob, 'Camera frame', true); }} />}
-            {camera && !detection ? <CameraCapture continuous capture={blob => { void useInput(blob, 'Camera frame', true); }} /> :
-              detection && imageUrl ? <div className="detection-frame"><img src={imageUrl} alt={name} /><DetectedObjects labels={run.labels} predicted={shownBoxes} /></div> :
+            {camera && spatial && <CameraCapture continuous capture={blob => { void useInput(blob, 'Camera frame', true); }} />}
+            {camera && !spatial ? <CameraCapture continuous capture={blob => { void useInput(blob, 'Camera frame', true); }} /> :
+              spatial && imageUrl ? <div className="detection-frame"><img src={imageUrl} alt={name} />
+                {detection && <DetectedObjects labels={run.labels} predicted={shownBoxes} />}
+                {segmentation && showMask && result?.mask && <MaskOverlay mask={result.mask} labels={run.labels} />}
+              </div> :
               heat && imagePrep && input instanceof Blob ? <GradCamOverlay image={input} size={imagePrep.size} map={heat.map} label={heat.label} /> :
                 imageUrl ? <img src={imageUrl} alt={name} /> : <Empty icon={<FileImage size={25} />} title="Drop your image here" description="JPEG, PNG, WebP, GIF and BMP are supported." />}
           </div>
+          {segmentation && <label className="checkline top-gap"><input type="checkbox" checked={showMask} onChange={event => setShowMask(event.target.checked)} /> Show segmentation mask</label>}
           {detection && <label className="field top-gap">Detection confidence · {Math.round(boxThreshold * 100)}%<input type="range" min="0.05" max="0.95" step="0.05" value={boxThreshold} onChange={event => setBoxThreshold(Number(event.target.value))} /></label>}
         </> : audio ? <div className="flow-stack" onDragOver={event => event.preventDefault()} onDrop={event => {
           event.preventDefault();
@@ -317,7 +325,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
         {localError && <p className="negative top-gap" role="alert">{localError}</p>}
         {working && <p className="muted top-gap" role="status">Running prediction…</p>}
       </section>
-      {!demo && !detection && <section className="panel padding">
+      {!demo && !spatial && <section className="panel padding">
         <div className="section-title"><div><h2>Saved test cases</h2><p>Check whether a checkpoint still predicts the expected outputs.</p></div><button className="button" disabled={!project.tests.length || working || testing} onClick={() => { void testAll(); }}><FlaskConical size={16} /> {testing ? 'Running tests…' : 'Run all'}</button></div>
         {regression && <label className="field top-gap">Numeric tolerance<input type="number" min={0} step="any" value={tolerance} onChange={event => setTolerance(Math.max(0, Number(event.target.value)))} /></label>}
         {!project.tests.length ? <p className="muted">Try an example and save it as a test case.</p> :
@@ -331,7 +339,13 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
       <section className="panel padding form-stack">
         <h2>Prediction</h2>
         {result ? <div className="prediction-output">
-          {detection ? <><p role="status">{shownBoxes.length} {shownBoxes.length === 1 ? 'object' : 'objects'} detected</p><ul className="health-list">{shownBoxes.slice(0, 20).map((box, index) =>
+          {segmentation ? <ul className="health-list" aria-label="Predicted mask coverage">
+            {['Background', ...run.labels.map(label => label.name)].map((label, index) => {
+              const values = result.mask ?? [];
+              const portion = values.length ? values.filter(value => value === index).length / values.length : 0;
+              return <li key={index}><span>{label}</span><strong>{(100 * portion).toFixed(1)}%</strong></li>;
+            })}
+          </ul> : detection ? <><p role="status">{shownBoxes.length} {shownBoxes.length === 1 ? 'object' : 'objects'} detected</p><ul className="health-list">{shownBoxes.slice(0, 20).map((box, index) =>
             <li key={index}><span>{run.labels[box.label].name}</span><strong>{(100 * box.score).toFixed(1)}%</strong></li>)}</ul></> : regression ? <strong className="pred-number mono" aria-label="Predicted value">{asLabel(run, result.values)}</strong> :
             leaders.map(({ index, value }) => <div className="confidence" key={index}>
               <div className="balance-row"><strong>{run.labels[index]?.name}</strong><code>{(100 * value).toFixed(1)}%</code></div>
@@ -339,7 +353,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
             </div>)}
           <p className="muted mono">{result.milliseconds.toFixed(0)} ms · {result.backend.toUpperCase()}{fps !== undefined ? ` · ${fps.toFixed(1)} ${audio ? 'clips/s' : 'FPS'}` : ''}</p>
         </div> : <p className="muted">Choose an input to see the model’s prediction.</p>}
-        {!demo && !detection && <div className="row-actions">
+        {!demo && !spatial && <div className="row-actions">
           <button className="button small" disabled={!result || working || testing} onClick={() => { setExpected(result ? asLabel(run, result.values) : ''); setSave(true); }}><Check size={15} /> Save as test</button>
           {(image || audio) && <button className="button small" disabled={!result || working || testing || adding} onClick={() => { void addExample(); }}><Plus size={15} /> Add to dataset</button>}
         </div>}

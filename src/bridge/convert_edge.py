@@ -122,7 +122,7 @@ def to_tensorflow(folder, shape):
             if "activation" in layer:
                 x = activate(x, layer["activation"])
         x = activate(tf.linalg.matmul(x, weight("prediction", "kernel")) + weight("prediction", "bias"), manifest["activation"])
-        if manifest["task"] == "object-detection":
+        if manifest["task"] in {"object-detection", "image-segmentation"}:
             x = tf.reshape(x, [1, -1])
         target = manifest["preprocessing"].get("target")
         return x * target["scale"] + target["mean"] if target else x

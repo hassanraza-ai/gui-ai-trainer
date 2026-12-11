@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Log } from '../App';
 import { db } from '../data/db';
 import { datasetHash, datasetHealth } from '../data/dataset';
-import { defaultAugment, errorMessage, isDetection, uid, type Project, type Run, type SearchTrial } from '../domain';
+import { defaultAugment, errorMessage, isDetection, isSegmentation, uid, type Project, type Run, type SearchTrial } from '../domain';
 import { graphError, usesAugmentation } from './spec';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 import { searchCandidates } from './search';
@@ -147,7 +147,7 @@ export function useTrainingSession(write: Apply, log: Log) {
   }
 
   async function startSearch(project: Project, total: number, minutes: number) {
-    if (lock.current || searchController.current || isDetection(project.task)) return;
+    if (lock.current || searchController.current || isDetection(project.task) || isSegmentation(project.task)) return;
     const health = datasetHealth(project);
     const problem = graphError(project.graph) ?? (health.split.train < 2 ? 'Add at least two labeled training examples.' :
       !health.split.val ? 'Add labeled validation examples to rank trials.' : health.exactLeaks ? 'Resolve the reported split leak first.' : undefined);

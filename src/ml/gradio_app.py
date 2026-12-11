@@ -148,6 +148,22 @@ def detection_prediction(image, confidence):
     return image, result
 
 
+def segmentation_prediction(image):
+    settings = MANIFEST["segmentation"]
+    grid = settings["grid"]
+    count = len(LABELS) + 1
+    values = predict(image_input(image, settings["size"], crop=False))
+    mask = np.argmax(values.reshape(grid, grid, count), axis=-1)
+    rgb = [(0, 0, 0, 0)] + [
+        tuple(int(color.removeprefix("#")[i:i+2], 16) for i in (0, 2, 4)) + (145,)
+        for color in MANIFEST["colors"]
+    ]
+    overlay = Image.fromarray(np.array(rgb, dtype=np.uint8)[mask], mode="RGBA")
+    canvas = ImageOps.exif_transpose(image).convert("RGBA")
+    canvas.alpha_composite(overlay.resize(canvas.size, Image.Resampling.NEAREST))
+    return canvas.convert("RGB")
+
+
 def create_app():
     output = gr.Number(label="Prediction") if MANIFEST["task"] == "tabular-regression" else gr.Label(label="Prediction")
     kind = PREP["kind"]
@@ -156,6 +172,9 @@ def create_app():
                   gr.Slider(0.05, 0.95, value=0.25, step=0.05, label="Confidence")]
         function = detection_prediction
         output = [gr.Image(label="Detected objects"), gr.JSON(label="Boxes")]
+    elif kind == "segmentation":
+        function, inputs = segmentation_prediction, gr.Image(type="pil", label="Image", sources=["upload", "webcam"])
+        output = gr.Image(label="Segmentation mask")
     elif kind == "image":
         function, inputs = image_prediction, gr.Image(type="pil", label="Image", sources=["upload", "webcam"])
     elif kind == "text":

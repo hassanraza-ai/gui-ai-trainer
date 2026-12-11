@@ -1,6 +1,6 @@
 import { unzipSync } from 'fflate';
 import Papa from 'papaparse';
-import { isDetection, isRegression, makeLabel, uid, type Augment, type Column, type Project, type Sample, type Split } from '../domain';
+import { isDetection, isRegression, isSegmentation, makeLabel, uid, type Augment, type Column, type Project, type Sample, type Split } from '../domain';
 import { digest, getAsset, putAsset } from './db';
 
 const fileLimit = 18 * 1024 ** 2;
@@ -32,7 +32,7 @@ export function splitDataset(project: Project, train: number, val: number, metho
   const counts = new Map<string, Sample[]>();
   const random = seeded(project.config.seed);
   for (const sample of project.samples) {
-    if (sample.excluded || (project.splitLocked && sample.split === 'test') || (isDetection(project.task) && sample.boxes === undefined)) continue;
+    if (sample.excluded || (project.splitLocked && sample.split === 'test') || (isDetection(project.task) && sample.boxes === undefined) || (isSegmentation(project.task) && sample.regions === undefined)) continue;
     const key = method === 'stratified' ? (sample.labels[0] ?? '') : method === 'grouped' ? (sample.group ?? sample.id) : '';
     const members = counts.get(key) ?? [];
     members.push(sample);
@@ -328,14 +328,14 @@ export async function readRow(hash: string): Promise<string[]> {
 export function datasetHash(project: Project) {
   return digest(JSON.stringify({
     task: project.task, target: project.target, labels: project.labels.map(label => [label.id, label.name]), columns: project.columns,
-    samples: project.samples.map(item => [item.hash, item.split, [...item.labels].sort(), Boolean(item.excluded), ...(item.boxes ? [item.boxes.map(({ labelId, x, y, width, height }) => [labelId, x, y, width, height])] : [])]),
+    samples: project.samples.map(item => [item.hash, item.split, [...item.labels].sort(), Boolean(item.excluded), ...(item.regions ? [item.regions.map(({ labelId, points }) => [labelId, points.map(({ x, y }) => [x, y])])] : []), ...(item.boxes ? [item.boxes.map(({ labelId, x, y, width, height }) => [labelId, x, y, width, height])] : [])]),
   }));
 }
 
 export function datasetHealth(project: Project) {
   const active = project.samples.filter(sample => !sample.excluded);
   const counts = project.labels.map(label => active.filter(sample => sample.labels.includes(label.id)).length);
-  const labeled = active.filter(sample => isDetection(project.task) ? sample.boxes !== undefined : isRegression(project.task) || sample.labels.length);
+  const labeled = active.filter(sample => isDetection(project.task) ? sample.boxes !== undefined : isSegmentation(project.task) ? sample.regions !== undefined : isRegression(project.task) || sample.labels.length);
   const split = { train: 0, val: 0, test: 0 };
   const hashes = new Map<string, Split>();
   const exactLeaks = new Set<string>();

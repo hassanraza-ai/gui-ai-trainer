@@ -49,7 +49,8 @@ export async function createEdgeJob(run: Run, checkpoint: Checkpoint, target: Ed
   if (backbone) Object.assign(files, { 'backbone.onnx': new Uint8Array(backbone) }, backboneNotices(run));
   if (prep.kind === 'text') Object.assign(files, await textModelFiles());
   const saved = JSON.parse(strFromU8(files['manifest.json']));
-  const input = prep.kind === 'detection' ? `Resize RGB images to 224 × 224 without cropping and scale channels to [0, 1]. Pass the spatial_features output of backbone.onnx to the edge model. The output has ${detectorGrid} × ${detectorGrid} cells and ${detectorAnchors} anchors per cell. Each anchor returns raw objectness, relative center, square-root width and height, and class logits.` :
+  const input = prep.kind === 'segmentation' ? 'Resize RGB to 224 × 224 without cropping and scale values to [0, 1]. Pass spatial_features from backbone.onnx into the mobile model. Its flat 28 × 28 mask logits list background first for each pixel.' :
+    prep.kind === 'detection' ? `Resize RGB images to 224 × 224 without cropping and scale channels to [0, 1]. Pass the spatial_features output of backbone.onnx to the edge model. The output has ${detectorGrid} × ${detectorGrid} cells and ${detectorAnchors} anchors per cell. Each anchor returns raw objectness, relative center, square-root width and height, and class logits.` :
     prep.kind === 'text' ? 'Run the included MiniLM tokenizer and encoder first. Pass the mean-pooled, L2-normalized 384-value embedding to the edge model.' :
       prep.kind === 'image' && prep.backbone ? 'Center-crop and resize RGB images to 224 × 224, scale channels to [0, 1], and pass the features output of backbone.onnx to the edge model.' :
         prep.kind === 'image' ? `Center-crop and resize RGB images to ${prep.size} × ${prep.size} and scale channels to [0, 1].` :

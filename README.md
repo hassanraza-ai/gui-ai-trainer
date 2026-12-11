@@ -36,6 +36,12 @@ Use **Train** to fit a convolutional detection head on spatial features from fro
 
 ONNX combines the frozen encoder and trained head. The TensorFlow.js and PyTorch archives include both stages. Detector exports return grid logits with their input and decoding conventions in the model metadata or README. [MobileNetV3 source](https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k)
 
+## Semantic segmentation
+
+Create a **Semantic segmentation** project, add foreground classes, and open each image in Data. Click around an object and choose **Close polygon**. Review empty scenes with **Mark as background**. Forge uses those masks to train a decoder on two frozen MobileNetV3 feature scales connected by an upsampling and skip connection.
+
+Evaluate reports foreground IoU and Dice, pixel accuracy, and per-class scores on the selected split. Use Play to view predictions or Ship to export the checkpoint. Masks have a 28 × 28 grid, so narrow or distant objects may need tighter input images. ONNX combines the frozen encoder and decoder and returns grid logits with background first.
+
 ## Audio classification and keyword spotting
 
 Open the **Sound classifier** template to train on synthetic tones. For speech or other sounds, create an **Audio classification** or **Keyword spotting** project, then upload labeled files or record examples. Keyword datasets should include a background class and examples from multiple speakers or recording environments.

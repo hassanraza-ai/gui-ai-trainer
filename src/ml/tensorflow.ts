@@ -1,10 +1,11 @@
 import * as tf from '@tensorflow/tfjs';
 import * as layers from '@tensorflow/tfjs-layers';
 import type { Checkpoint } from '../data/db';
-import { isDetection, isRegression, type Run, type Layer, type ModelSpec, type Task, type TrainConfig } from '../domain';
+import { isDetection, isRegression, isSegmentation, type Run, type Layer, type ModelSpec, type Task, type TrainConfig } from '../domain';
 import { headActivation } from './spec';
 import { detectionChannels } from '../detection/encoding';
 import { detectionLoss } from '../detection/loss';
+import { maskPixels } from '../segmentation/masks';
 
 export { tf, layers };
 
@@ -65,6 +66,16 @@ function optimizer(config: TrainConfig) {
 }
 
 export function compile(model: layers.LayersModel, task: Task, config: TrainConfig, classes = 0) {
+  if (isSegmentation(task)) {
+    model.compile({ optimizer: optimizer(config), loss: (target, logits) => tf.tidy(() => {
+      const truth = target.reshape([-1, maskPixels, classes + 1]);
+      const output = logits.reshape([-1, maskPixels, classes + 1]);
+      const weights = tf.onesLike(truth.slice([0, 0, 0], [-1, -1, 1])).sub(truth.slice([0, 0, 0], [-1, -1, 1]).mul(0.65));
+      const perPixel = tf.logSoftmax(output, -1).mul(truth).sum(-1, true).neg();
+      return perPixel.mul(weights).sum().div(weights.sum().maximum(1));
+    }) });
+    return;
+  }
   if (isDetection(task)) {
     model.compile({ optimizer: optimizer(config), loss: detectionLoss(classes) });
     return;
@@ -81,11 +92,12 @@ export function buildModel(spec: ModelSpec, shape: number[], outputs: number, ta
   let value = input;
   spec.layers.filter(layer => !layer.disabled).forEach((layer, index) => { value = createLayer(layer, config.seed + index + 1).apply(value) as layers.SymbolicTensor; });
   const detection = isDetection(task);
+  const segmentation = isSegmentation(task);
   const logits = layers.layers.dense({
-    name: 'prediction', units: detection ? detectionChannels(outputs) : outputs, activation: headActivation({ task }),
+    name: 'prediction', units: detection ? detectionChannels(outputs) : segmentation ? outputs + 1 : outputs, activation: headActivation({ task }),
     kernelInitializer: layers.initializers.glorotUniform({ seed: config.seed + 213 }),
   }).apply(value) as layers.SymbolicTensor;
-  const prediction = detection ? layers.layers.flatten({ name: 'detection_grid' }).apply(logits) as layers.SymbolicTensor : logits;
+  const prediction = detection || segmentation ? layers.layers.flatten({ name: 'spatial_grid' }).apply(logits) as layers.SymbolicTensor : logits;
   const model = layers.model({ inputs: input, outputs: prediction });
   compile(model, task, config, outputs);
   return model;
@@ -99,7 +111,7 @@ export function loadModel(checkpoint: Checkpoint, restoreOptimizer = false) {
 }
 
 export async function restoreTrainingModel(checkpoint: Checkpoint, run: Run) {
-  if (!isDetection(run.task)) return loadModel(checkpoint, true);
+  if (!isDetection(run.task) && !isSegmentation(run.task)) return loadModel(checkpoint, true);
   const model = await loadModel(checkpoint);
   compile(model, run.task, run.config, run.labels.length);
   const specs = checkpoint.specs as tf.io.WeightsManifestEntry[];

@@ -1,7 +1,7 @@
 export const SCHEMA_VERSION = '1.0.0';
 export const APP_VERSION = '0.1.0';
 
-export type Task = 'image-classification' | 'image-multilabel' | 'tabular-classification' | 'tabular-regression' | 'audio-classification' | 'keyword-spotting' | 'text-classification' | 'object-detection';
+export type Task = 'image-classification' | 'image-multilabel' | 'tabular-classification' | 'tabular-regression' | 'audio-classification' | 'keyword-spotting' | 'text-classification' | 'object-detection' | 'image-segmentation';
 export const backboneIds = ['mobilenet-v3-small', 'efficientnet-lite0'] as const;
 export type Backbone = typeof backboneIds[number];
 export type Mode = 'design' | 'data' | 'train' | 'evaluate' | 'play' | 'ship';
@@ -16,6 +16,8 @@ export interface BoxAnnotation {
   width: number;
   height: number;
 }
+export interface Point { x: number; y: number }
+export interface MaskRegion { id: string; labelId: string; points: Point[] }
 export interface Sample {
   id: string;
   hash: string;
@@ -29,6 +31,7 @@ export interface Sample {
   height?: number;
   fingerprint?: string;
   boxes?: BoxAnnotation[];
+  regions?: MaskRegion[];
   group?: string;
   addedAt: string;
 }
@@ -73,7 +76,7 @@ export interface Graph { edges: Array<{ source: GraphNode; target: GraphNode }>;
 
 export type Column = { name: string; kind: 'number' | 'category'; encoding?: 'ordinal' };
 export type Feature = { name: string; kind: 'number'; mean: number; scale: number } | { name: string; kind: 'category'; values: string[]; encoding?: 'ordinal' };
-export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'audio'; version: 1 } | { kind: 'text'; version: 1 } | { kind: 'detection'; version: 1 } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number } };
+export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'audio'; version: 1 } | { kind: 'text'; version: 1 } | { kind: 'detection'; version: 1 } | { kind: 'segmentation'; version: 1 } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number } };
 
 export interface Epoch {
   epoch: number;
@@ -91,6 +94,8 @@ export interface Prediction {
   actual: number[];
   values: number[];
   group?: string;
+  mask?: number[];
+  actualMask?: number[];
   objects?: Array<{ x: number; y: number; width: number; height: number; label: number; score: number }>;
   truth?: Array<{ x: number; y: number; width: number; height: number; label: number }>;
 }
@@ -168,6 +173,7 @@ export const taskNames: Record<Task, string> = {
   'keyword-spotting': 'Keyword spotting',
   'text-classification': 'Text classification',
   'object-detection': 'Object detection',
+  'image-segmentation': 'Semantic segmentation',
 };
 
 export const modeLabels: Record<Mode, string> = {
@@ -175,6 +181,7 @@ export const modeLabels: Record<Mode, string> = {
 };
 export const splitNames: Record<Split, string> = { train: 'Train', val: 'Validation', test: 'Test' };
 const labelColors = ['#ffb66d', '#74d7a7', '#b3a2ff', '#7ec7ec', '#efa6c8', '#ead176', '#ffa29a', '#a7c981'];
+export const isSegmentation = (task: Task) => task === 'image-segmentation';
 export const isDetection = (task: Task) => task === 'object-detection';
 export const isImage = (task: Task) => task.startsWith('image-') || isDetection(task);
 export const isAudio = (task: Task) => task === 'audio-classification' || task === 'keyword-spotting';
@@ -205,6 +212,10 @@ export const defaultGraph: Graph = {
 };
 
 export function makeModel(task: Task): ModelSpec {
+  if (isSegmentation(task)) return { name: 'MobileNetV3 mask decoder', imageSize: 224, layers: [
+    { id: 'segmentation_skip', type: 'conv', filters: 16, kernel: 1, stride: 1, activation: 'relu' },
+    { id: 'segmentation_mask', type: 'conv', filters: 16, kernel: 3, stride: 1, activation: 'relu' },
+  ] };
   if (isDetection(task)) return { name: 'MobileNetV3 spatial detector', imageSize: 224,
     layers: [
       { id: 'detector_projection', type: 'conv', filters: 24, kernel: 1, stride: 1, activation: 'relu' },

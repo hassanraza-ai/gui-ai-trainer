@@ -4,6 +4,7 @@ import type { Checkpoint } from '../data/db';
 import { isRegression, type Activation, type Layer, type Run } from '../domain';
 import { backbones } from './backbones';
 import { detectionFields, detectionOutputSize, detectorAnchors, detectorGrid } from '../detection/encoding';
+import { maskGrid, maskPixels } from '../segmentation/masks';
 import { headActivation, inspectModel, runInput } from './spec';
 
 type Tensor = { name: string; shape: number[]; values: Float32Array<ArrayBuffer> };
@@ -38,7 +39,8 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
   const shape = runInput(run);
   const outputs = isRegression(run.task) ? 1 : run.labels.length;
   const detection = run.preprocess?.kind === 'detection';
-  const validated = inspectModel(run.model, shape, outputs, 1, detection);
+  const segmentation = run.preprocess?.kind === 'segmentation';
+  const validated = inspectModel(run.model, shape, outputs, 1, segmentation ? 'segmentation' : detection ? 'detection' : undefined);
   if (validated.error) throw new Error(validated.error);
   const weights = checkpointWeights(checkpoint);
   const pick = (name: string, ending: string) => {
@@ -120,7 +122,7 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
     }
   }
   dense('prediction', headActivation(run));
-  if (detection) node('Flatten', [], [int('axis', 1)]);
+  if (detection || segmentation) node('Flatten', [], [int('axis', 1)]);
   const target = run.preprocess?.kind === 'table' ? run.preprocess.target : undefined;
   if (target) {
     node('Mul', [addWeight({ name: 'target_scale', shape: [], values: new Float32Array([target.scale]) })]);
@@ -132,15 +134,15 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
   });
   const model: onnx.IModelProto = {
     irVersion: 8, opsetImport: [{ domain: '', version: 13 }], producerName: 'Forge', producerVersion: '0.1.0',
-    graph: { name: run.model.name, node: nodes, initializer: initializers, input: [descriptor('input', shape)], output: [descriptor('prediction', [detection ? detectionOutputSize(outputs) : outputs])] },
+    graph: { name: run.model.name, node: nodes, initializer: initializers, input: [descriptor('input', shape)], output: [descriptor('prediction', [detection ? detectionOutputSize(outputs) : segmentation ? maskPixels * (outputs + 1) : outputs])] },
     metadataProps: [{ key: 'forge.preprocess', value: JSON.stringify(run.preprocess) }, { key: 'forge.labels', value: JSON.stringify(run.labels.map(label => label.name)) }, { key: 'forge.task', value: run.task }],
   };
-  const pretrained = detection ? 'mobilenet-v3-small' : run.model.backbone;
+  const pretrained = detection || segmentation ? 'mobilenet-v3-small' : run.model.backbone;
   if (pretrained) {
     if (!backbone) throw new Error('The pretrained weights are required to export the complete model.');
     const source = onnx.ModelProto.decode(new Uint8Array(backbone));
     const graph = source.graph;
-    const features = detection ? 'spatial_features' : 'features';
+    const features = detection || segmentation ? 'spatial_features' : 'features';
     if (!graph || graph.input?.length !== 1 || graph.input[0].name !== 'input' || graph.output?.length !== 1 ||
         graph.output[0].name !== features || source.opsetImport.length !== 1 ||
         Number(source.opsetImport[0].version) !== 13) throw new Error('The pretrained backbone has an incompatible ONNX graph.');
@@ -160,6 +162,10 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
       { key: 'forge.backbone.license', value: apache },
     );
   }
+  if (segmentation) model.metadataProps!.push({ key: 'forge.segmentation', value: JSON.stringify({
+    grid: [maskGrid, maskGrid], classes: ['Background', ...run.labels.map(label => label.name)], layout: 'row-major pixels, classes last',
+    input: 'RGB resized to 224 × 224 without cropping, values in [0, 1]', output: 'Read one logit vector per pixel. The largest logit selects its class.',
+  }) });
   if (detection) model.metadataProps!.push({
     key: 'forge.detection', value: JSON.stringify({ grid: detectorGrid, anchors: detectorAnchors, fields: detectionFields(outputs),
       input: 'RGB resized to 224 × 224 without cropping, values in [0, 1]',

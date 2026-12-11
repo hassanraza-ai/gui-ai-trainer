@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { db, getAsset } from '../data/db';
 import { datasetHash, datasetHealth, readRow } from '../data/dataset';
-import { defaultAugment, isAudio, isDetection, isImage, isRegression, isText, uid, type Preprocess, type Project } from '../domain';
+import { defaultAugment, isAudio, isDetection, isImage, isRegression, isSegmentation, isText, uid, type Preprocess, type Project } from '../domain';
 import { backboneBytes, backbones } from '../ml/backbones';
 import { fitTable } from '../ml/preprocess';
 import { graphError, projectModelInfo, usesAugmentation } from '../ml/spec';
@@ -26,7 +26,7 @@ export function bridgeDataset(project: Project) {
 }
 
 export async function createJob(project: Project, progress: (message: string) => void) {
-  if (isDetection(project.task)) throw new Error('Object detection projects currently support box annotation and dataset export.');
+  if (isDetection(project.task) || isSegmentation(project.task)) throw new Error('Train spatial vision models in the browser. Use Ship to convert the resulting checkpoint.');
   const problem = graphError(project.graph);
   if (problem) throw new Error(problem);
   const dataset = bridgeDataset(project);

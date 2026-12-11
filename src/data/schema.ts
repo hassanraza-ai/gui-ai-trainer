@@ -7,7 +7,7 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const finite = z.number().finite();
 const whole = (min: number, max: number) => z.number().int().min(min).max(max);
 const decimal = (min: number, max: number) => finite.min(min).max(max);
-const task = z.enum(['image-classification', 'image-multilabel', 'tabular-classification', 'tabular-regression', 'audio-classification', 'keyword-spotting', 'text-classification', 'object-detection']);
+const task = z.enum(['image-classification', 'image-multilabel', 'tabular-classification', 'tabular-regression', 'audio-classification', 'keyword-spotting', 'text-classification', 'object-detection', 'image-segmentation']);
 const split = z.enum(['train', 'val', 'test']);
 const label = z.looseObject({ id: key, name: z.string().min(1).max(180), color: z.string().regex(/^#[0-9a-f]{6}$/i) });
 const labels = z.array(label).max(128).refine(values => new Set(values.map(value => value.id)).size === values.length, 'Label IDs must be unique.');
@@ -48,6 +48,7 @@ const feature = z.discriminatedUnion('kind', [
 const preprocess = z.discriminatedUnion('kind', [
   z.looseObject({ kind: z.literal('audio'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('text'), version: z.literal(1) }),
+  z.looseObject({ kind: z.literal('segmentation'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('detection'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('image'), size: whole(16, 224), backbone: z.enum(backboneIds).optional() }),
   z.looseObject({ kind: z.literal('table'), features: z.array(feature).min(1).max(48), inputSize: whole(1, 1024),
@@ -59,6 +60,9 @@ const box = z.looseObject({
 }).refine(value => value.x + value.width <= 1 + 1e-9 && value.y + value.height <= 1 + 1e-9, 'Boxes must fit inside the image.');
 const sample = z.looseObject({
   boxes: z.array(box).max(300).optional(),
+  regions: z.array(z.object({ id: key, labelId: key,
+    points: z.array(z.object({ x: decimal(0, 1), y: decimal(0, 1) })).min(3).max(200),
+  })).max(80).optional(),
   id: key, hash, name: z.string().min(1).max(1000), mime: z.string().max(100), bytes: whole(0, 18 * 1024 ** 2),
   labels: z.array(key).max(128), split, excluded: z.boolean().optional(), addedAt: z.string().datetime(),
   width: whole(1, 36_000_000).optional(), height: whole(1, 36_000_000).optional(),
@@ -70,6 +74,7 @@ const run = z.looseObject({
   status: z.enum(['running', 'paused', 'completed', 'stopped', 'failed']), config, model, task, labels, augment,
   datasetHash: hash, preprocess: preprocess.optional(), metrics, evaluatedOn: split.optional(),
   predictions: z.array(z.looseObject({ sampleId: key, name: z.string().max(1000), actual: z.array(finite).max(128), values: z.array(finite).max(128), group: z.string().optional(),
+    mask: z.array(whole(0, 128)).max(784).optional(), actualMask: z.array(whole(0, 128)).max(784).optional(),
     objects: z.array(detectionTarget.extend({ score: decimal(0, 1) })).max(100).optional(), truth: z.array(detectionTarget).max(300).optional(),
   })).max(3000).optional(),
   holdoutUses: whole(0, 1_000_000).optional(), backend: z.string().max(40).optional(),
@@ -100,6 +105,9 @@ export function parseProject(raw: unknown): Project {
   const labelIds = new Set(project.labels.map(label => label.id));
   if (project.samples.some(item => item.boxes && (!unique(item.boxes) || item.boxes.some(value => !labelIds.has(value.labelId))))) {
     throw new Error('An image contains conflicting box IDs or references a missing class.');
+  }
+  if (project.samples.some(item => item.regions && (!unique(item.regions) || item.regions.some(value => !labelIds.has(value.labelId))))) {
+    throw new Error('An image contains conflicting mask region IDs or references a missing class.');
   }
   return project;
 }

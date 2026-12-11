@@ -2,7 +2,7 @@ import { readClip } from '../audio/clips';
 import { logMel } from '../audio/spectrum.mjs';
 import { db, type Checkpoint } from '../data/db';
 import { imageVector, seeded } from '../data/dataset';
-import { errorMessage, isDetection, isText, outputSize, type Augment, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
+import { errorMessage, isDetection, isSegmentation, isText, outputSize, type Augment, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
 import { exampleVector, epochOrder, prepare, tableVector, type Example } from './preprocess';
 import { buildModel, layers, loadModel, restoreTrainingModel, saveModel, setBackend, tf, updateLearningRate } from './tensorflow';
 import { backboneNames } from './backbones';
@@ -13,6 +13,7 @@ import type { WorkerRequest, WorkerResponse } from './protocol';
 import { gradCam } from './grad-cam';
 import type { DetectorExtractor } from '../detection/spatial';
 import { decodeDetections, detectionTargets } from '../detection/encoding';
+import { sparseMask } from '../segmentation/masks';
 
 const scope = self as DedicatedWorkerGlobalScope;
 const graphicsFailure = /webgl|gpu|glsl|context lost|framebuffer|texture size|render target|not enough space for an image/i;
@@ -97,11 +98,13 @@ async function predictions(model: layers.LayersModel, items: Example[], preproce
       result = model.predict(xs);
       if (Array.isArray(result)) throw new Error('This model has more than one output.');
       const output = await result.array() as number[][];
-      batch.forEach(({ sample, y }, offset) => {
+      batch.forEach(({ sample, y, mask }, offset) => {
         const record = { sampleId: sample.id, name: sample.name, group: sample.group };
         if (preprocess.kind === 'detection') {
           results.push({ ...record, actual: [], values: [],
             objects: decodeDetections(output[offset], run.labels.length), truth: detectionTargets(sample.boxes ?? [], run.labels) });
+        } else if (preprocess.kind === 'segmentation') {
+          results.push({ ...record, actual: [], values: [], mask: sparseMask(output[offset], run.labels.length + 1), actualMask: mask });
         } else results.push({ ...record, actual: unscale(y, preprocess), values: unscale(output[offset], preprocess) });
       });
     } finally { tf.dispose([xs, ys, ...(result ? Array.isArray(result) ? result : [result] : [])]); }
@@ -118,10 +121,10 @@ function learningRate(run: Run, epoch: number) {
 }
 
 async function encodersFor(run: Run): Promise<Encoders> {
-  if (isDetection(run.task)) {
+  if (isDetection(run.task) || isSegmentation(run.task)) {
     send({ type: 'progress', message: 'Loading spatial MobileNet features…' });
     const { createDetectorExtractor } = await import('../detection/spatial');
-    return { detector: await createDetectorExtractor(baseUrl) };
+    return { detector: await createDetectorExtractor(baseUrl, isSegmentation(run.task)) };
   }
   if (isText(run.task)) {
     send({ type: 'progress', message: 'Loading frozen MiniLM weights…' });
@@ -152,6 +155,7 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
     model = checkpoint ? await restoreTrainingModel(checkpoint, run) : buildModel(run.model, shape, outputSize(run.task, run.labels), run.task, run.config);
     const config = run.config;
     const detection = preprocess.kind === 'detection';
+    const segmentation = preprocess.kind === 'segmentation';
     let history = checkpoint?.progress?.metrics ?? run.metrics;
     let bestEpoch = checkpoint?.progress?.bestEpoch ?? run.bestEpoch ?? 0;
     let bestLoss = history.find(metric => metric.epoch === bestEpoch)?.valLoss ?? history.find(metric => metric.epoch === bestEpoch)?.loss ?? Infinity;
@@ -174,13 +178,13 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
       const scale = preprocess.kind === 'table' ? preprocess.target?.scale ?? 1 : 1;
       const metric: Epoch = {
         epoch, loss: fitted.loss, valLoss: validation?.loss ?? null,
-        score: detection ? null : fitted.score * scale, valScore: !detection && validation ? validation.score * scale : null,
+        score: detection || segmentation ? null : fitted.score * scale, valScore: !detection && !segmentation && validation ? validation.score * scale : null,
         seconds, learningRate: rate, samplesPerSecond: fitted.complete / Math.max(0.001, seconds),
       };
       history = [...history, metric];
       const loss = metric.valLoss ?? metric.loss;
       if (loss < bestLoss - 0.00001) { bestEpoch = epoch; bestLoss = loss; }
-      const saved = await saveModel(model, run.id, epoch, detection);
+      const saved = await saveModel(model, run.id, epoch, detection || segmentation);
       saved.progress = { metrics: history, preprocess, bestEpoch, backend };
       const keep = new Set([epoch, bestEpoch, ...history.toSorted((a, b) => (a.valLoss ?? a.loss) - (b.valLoss ?? b.loss)).slice(0, 3).map(item => item.epoch)]);
       await db.transaction('rw', db.checkpoints, async () => {
@@ -202,7 +206,7 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
           model = await loadModel(best);
         }
       }
-      computed = await predictions(model, scored.slice(0, detection ? 250 : 3000), preprocess, shape, config.batchSize, run);
+      computed = await predictions(model, scored.slice(0, detection || segmentation ? 250 : 3000), preprocess, shape, config.batchSize, run);
     }
     send({ type: 'finish', status: stopped ? 'stopped' : 'completed', message: stopped ? 'Training stopped.' : reason, predictions: computed, evaluatedOn });
   } catch (error) {
@@ -228,7 +232,7 @@ async function score(request: Extract<WorkerRequest, { type: 'score' }>) {
   if (!prepared.samples.test.length) throw new Error('This dataset has no held-out test examples.');
   const model = await loadModel(request.checkpoint);
   try {
-    const result = await predictions(model, prepared.samples.test.slice(0, prepared.preprocess.kind === 'detection' ? 250 : 3000), prepared.preprocess, prepared.shape, request.run.config.batchSize, request.run);
+    const result = await predictions(model, prepared.samples.test.slice(0, ['detection', 'segmentation'].includes(prepared.preprocess.kind) ? 250 : 3000), prepared.preprocess, prepared.shape, request.run.config.batchSize, request.run);
     send({ type: 'score', predictions: result });
   } finally { model.dispose(); }
 }
@@ -254,7 +258,7 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
   }
   const { model, encoders } = cachedModel;
   let values: Float32Array;
-  if (preprocess.kind === 'detection') {
+  if (preprocess.kind === 'detection' || preprocess.kind === 'segmentation') {
     if (!(input instanceof Blob) || !encoders.detector) throw new Error('Choose an image for object detection.');
     values = await encoders.detector.encode(input);
   } else if (preprocess.kind === 'text') {
@@ -284,7 +288,9 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
     const heatmap = heat && { width: heat.shape[1], height: heat.shape[0], values: Float32Array.from(await heat.data()) };
     const output = Array.from(await result.data());
     const detection = preprocess.kind === 'detection';
-    send({ type: 'prediction', id, values: detection ? [] : unscale(output, preprocess),
+    const segmentation = preprocess.kind === 'segmentation';
+    send({ type: 'prediction', id, values: detection || segmentation ? [] : unscale(output, preprocess),
+      mask: segmentation ? sparseMask(output, run.labels.length + 1) : undefined,
       objects: detection ? decodeDetections(output, run.labels.length) : undefined,
       milliseconds: performance.now() - start, backend: encoders.image || encoders.text || encoders.detector ? `${tf.getBackend()} + WASM` : tf.getBackend(), heatmap });
   } finally { tf.dispose([tensor, result, heat]); }
