@@ -10,6 +10,7 @@ import { parseProject, parseRecipe } from '../src/data/schema';
 import { classification, regression } from '../src/ml/metrics';
 import { graphError } from '../src/ml/spec';
 import { gradCam } from '../src/ml/grad-cam';
+import { createEdgeJob, edgeNotebook, type EdgeTarget } from '../src/bridge/edge';
 import { detectionMetrics, overlap, suppressBoxes } from '../src/detection/metrics';
 import { fitTable, tableVector } from '../src/ml/preprocess';
 
@@ -57,6 +58,14 @@ test.each(['tiny', 'balanced', 'depthwise', 'dense', 'regression', 'custom'] as 
     x.dispose();
     model.optimizer.dispose();
     model.dispose();
+  }
+  const edgeFolder = process.env.FORGE_EDGE_FIXTURES;
+  const edgeTarget = process.env.FORGE_EDGE_TARGET as EdgeTarget | undefined;
+  if (edgeFolder && edgeTarget && (name === 'balanced' || name === 'regression')) {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    await mkdir(edgeFolder, { recursive: true });
+    await writeFile(`${edgeFolder}/${name}.forge-convert`, await createEdgeJob(run, checkpoint, edgeTarget));
+    await writeFile(`${edgeFolder}/${name}.ipynb`, edgeNotebook(edgeTarget));
   }
   if (process.env.FORGE_EXPORT_FIXTURES) {
     const { mkdir, writeFile } = await import('node:fs/promises');

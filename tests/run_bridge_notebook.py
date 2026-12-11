@@ -7,7 +7,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 
-def run_notebook(notebook_file, job_file, destination):
+def run_notebook(notebook_file, job_file, destination, expected="forge-run.forge-result"):
     source = json.loads(notebook_file.read_text())
     assert source["nbformat"] == 4
     downloaded = []
@@ -25,8 +25,8 @@ def run_notebook(notebook_file, job_file, destination):
         if cell["cell_type"] != "code" or cell["source"][0].startswith("%pip"):
             continue
         exec(compile("".join(cell["source"]), notebook_file.name, "exec"), environment)
-    assert downloaded == ["forge-run.forge-result"]
+    assert downloaded == [expected]
 
 
 if __name__ == "__main__":
-    run_notebook(*(Path(argument).resolve() for argument in sys.argv[1:]))
+    run_notebook(*(Path(argument).resolve() for argument in sys.argv[1:4]), *sys.argv[4:])

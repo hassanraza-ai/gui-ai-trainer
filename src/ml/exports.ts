@@ -96,7 +96,7 @@ export async function completeOnnx(run: Run, checkpoint: Checkpoint) {
   return toOnnx(run, checkpoint, backbone);
 }
 
-async function exportBackbone(run: Run) {
+export async function exportBackbone(run: Run) {
   if (run.preprocess?.kind === 'detection') {
     const { detectorBackboneBytes } = await import('../detection/spatial');
     return (await detectorBackboneBytes(document.baseURI)).buffer;

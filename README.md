@@ -56,6 +56,12 @@ Open **Train → Compute Bridge** to download a Colab notebook and a training pa
 
 Download the resulting `.forge-result` file and import it through **Train → Compute Bridge** in the original project. The run appears alongside local runs and works in Evaluate, Play, and Ship. Keep the original dataset and split assignments until the result has been imported.
 
+### TensorFlow Lite and Core ML
+
+In **Ship → Convert for mobile**, choose **TensorFlow Lite** or **Core ML** and download the notebook and conversion package. Run the notebook in Colab, choose the package in the upload cell, and download the resulting ZIP. It includes the model, input shapes, preprocessing files, and a validation report. Conversion packages contain the selected checkpoint without training examples.
+
+For pretrained vision, text, and detection checkpoints, the package includes the frozen ONNX encoder separately. Feed its features into the mobile model. Core ML conversion in Linux verifies the package specification. Run the package on macOS or iOS to check predictions there. [TensorFlow Lite converter](https://www.tensorflow.org/api_docs/python/tf/lite/TFLiteConverter) · [Core ML packages](https://apple.github.io/coremltools/docs-guides/source/convert-to-ml-program.html)
+
 For local Python training, extract the Python files and `requirements.txt` from the job package, install the requirements in your Python environment, and run:
 
 ```bash

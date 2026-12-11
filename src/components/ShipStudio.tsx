@@ -5,6 +5,7 @@ import { download, safeFilename } from '../data/download';
 import { errorMessage, type Project } from '../domain';
 import { getRunCheckpoint } from '../ml/session';
 import type { ExportType } from '../ml/exports';
+import { EdgeConversion } from './EdgeConversion';
 
 const formats = [
   { type: 'onnx', title: 'ONNX', description: 'Portable model for ONNX Runtime and other compatible runtimes.', icon: Workflow },
@@ -16,6 +17,7 @@ const formats = [
 
 export default function ShipStudio({ project, update, log, train }: { project: Project; update: UpdateProject; log: Log; train: () => void }) {
   const [selected, setSelected] = useState('');
+  const [edge, setEdge] = useState(false);
   const [busy, setBusy] = useState('');
   const [link, setLink] = useState('');
   const [copied, setCopied] = useState(false);
@@ -60,6 +62,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
           <article key={type} className="export-card"><span className="tile-icon"><Icon size={18} /></span><h3>{title}</h3><p>{type === 'onnx' && run.preprocess?.kind === 'text' ? 'Classifier head with a 384-feature MiniLM embedding input.' : description}</p>
             <button className={`button ${type === 'onnx' ? 'primary' : ''}`} disabled={Boolean(busy)} onClick={() => { void save(type); }}><ArrowDownToLine size={16} /> Download {title}</button>
           </article>)}</div>
+        <button className="button top-gap" onClick={() => setEdge(true)}><Workflow size={16} /> Convert for mobile</button>
       </section> : <Empty icon={<Box size={25} />} title="Train a model to export weights" description="You can back up this project or share its settings at any time." action={<button className="button primary" onClick={train}>Open Training <ArrowRight size={16} /></button>} />}
       <section className="panel padding">
         <div className="section-title"><div><h2>Share this project</h2><p>Download a full backup or share the pipeline settings as a link.</p></div></div>
@@ -92,6 +95,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
         <div><dt>Model export</dt><dd>Learned weights</dd></div><div><dt>Project backup</dt><dd>Data and runs</dd></div><div><dt>Recipe link</dt><dd>Settings and label names</dd></div>
       </dl></section>
     </aside>
+    {edge && run && <EdgeConversion run={run} projectName={project.name} close={() => setEdge(false)} />}
     {link && <Modal title="Share recipe" close={() => setLink('')}><div className="form-stack">
       <p className="muted">Anyone with this link can load the model architecture, training settings, and label names.</p>
       <label>Recipe link<input type="text" readOnly value={link} onFocus={event => event.target.select()} /></label>

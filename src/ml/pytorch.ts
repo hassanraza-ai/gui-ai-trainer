@@ -5,7 +5,7 @@ import minilm from '../text/forge_minilm.py?raw';
 import { isAudio, isDetection, isRegression, isText, type Run } from '../domain';
 import { checkpointWeights } from './onnx';
 
-const python = `"""Forge model using channels-last inputs and original checkpoint weights."""
+export const pytorchRuntime = `"""Forge model using channels-last inputs and original checkpoint weights."""
 
 import json
 from pathlib import Path
@@ -21,7 +21,7 @@ class ForgeModel(torch.nn.Module):
         self.manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
         self.backbone = None
         self.detection = self.manifest["task"] == "object-detection"
-        if self.manifest["model"].get("backbone") or self.detection:
+        if not self.manifest.get("features_only") and (self.manifest["model"].get("backbone") or self.detection):
             import onnxruntime as ort
 
             options = ort.SessionOptions()
@@ -178,7 +178,7 @@ export function pytorchFiles(run: Run, checkpoint: Checkpoint, backbone?: ArrayB
   }
   const activation = isRegression(run.task) || isDetection(run.task) ? 'linear' : run.task === 'image-multilabel' ? 'sigmoid' : 'softmax';
   return {
-    'model.py': strToU8(python),
+    'model.py': strToU8(pytorchRuntime),
     ...(isAudio(run.task) ? { 'forge_spectrum.py': strToU8(spectrum) } : {}),
     ...(isText(run.task) ? { 'forge_minilm.py': strToU8(minilm) } : {}),
     'weights.safetensors': packed,
