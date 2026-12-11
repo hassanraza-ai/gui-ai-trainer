@@ -16,6 +16,10 @@ Forge supports single-label and multi-label image classification, tabular classi
 
 In a tabular project, open **Data → Tabular preprocessing** to standardize a numeric column or encode a categorical column with one-hot inputs or an ordinal code. **Preview encoding** shows the settings fitted from the training rows and the resulting input count. Checkpoints carry their fitted settings for Play, Compute Bridge, and exported demos.
 
+## AutoML
+
+In **Train → AutoML**, configure 8–20 sequential trials and a time budget. The first trial uses the current settings. Later trials sample the learning rate, layer width, dropout, and enabled image augmentation strength. Forge ranks saved checkpoints by validation loss. You can switch editor modes during a search, pause or cancel it, and apply the best settings for a new run. Frozen pretrained backbones stay frozen during search.
+
 ## Transfer learning
 
 In an image project, select **MobileNetV3-Small** or **EfficientNet-Lite0** in **Design → Architecture**. Both presets decode 224 × 224 RGB images, run a frozen ImageNet-1k backbone locally, and train an editable TensorFlow.js head. They work with single-label and multi-label projects. Image augmentation uses one seeded variant per training example so the browser can reuse embeddings between epochs.

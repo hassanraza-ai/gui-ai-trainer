@@ -8,6 +8,7 @@ import { graphError, memoryLimit, projectModelInfo } from '../ml/spec';
 import { MetricsChart } from './MetricsChart';
 import { NumberField } from './ModelBuilder';
 import { AssetImage } from './media';
+import { AutoML } from './AutoML';
 
 const ComputeBridge = lazy(() => import('./ComputeBridge'));
 
@@ -66,6 +67,7 @@ export default function TrainStudio({ project, update, log, training, next, data
   const [smoothing, setSmoothing] = useState(false);
   const [chart, setChart] = useState<'loss' | 'score' | 'rate'>('loss');
   const active = training.context?.projectId === project.id ? training.context : undefined;
+  const search = training.search?.projectId === project.id ? training.search : undefined;
   const run = project.runs.find(item => item.id === (active?.runId ?? selection)) ?? project.runs[0];
   const metrics = run?.metrics ?? [];
   const latest = metrics.at(-1);
@@ -84,9 +86,9 @@ export default function TrainStudio({ project, update, log, training, next, data
     { label: `Training ${score}`, color: '--accent', values: adjust(metrics.map(item => item.score)) },
     { label: `Validation ${score}`, color: '--blue', values: adjust(metrics.map(item => item.valScore)) },
   ] : [{ label: 'Learning rate', color: '--purple', values: metrics.map(item => item.learningRate) }];
-  const runningElsewhere = Boolean(training.context && !active);
-  const recoverable = run && !training.context && ['running', 'paused', 'failed', 'stopped'].includes(run.status) && (run.checkpoint ?? 0) < run.config.epochs;
-  const remaining = active && latest ? ((1 - training.fraction) * config.epochs * latest.seconds) : undefined;
+  const runningElsewhere = Boolean((training.context && !active) || (training.search && !search));
+  const recoverable = run && !training.context && !training.search && ['running', 'paused', 'failed', 'stopped'].includes(run.status) && (run.checkpoint ?? 0) < run.config.epochs;
+  const remaining = active && run && latest ? ((1 - training.fraction) * run.config.epochs * latest.seconds) : undefined;
 
   function writeConfig(changes: Partial<TrainConfig>) {
     update(value => ({ ...value, config: { ...value.config, ...changes } }));
@@ -100,15 +102,15 @@ export default function TrainStudio({ project, update, log, training, next, data
       <section className="panel padding">
         <div className="section-title"><div><h2>Run control</h2><p>{active ? training.message : run ? statusName(run, false) : 'Start a run to see live metrics.'}</p></div><span className="tile-icon"><Activity size={20} /></span></div>
         <div className="row-actions">
-          {active ? <>
+          {!search && (active ? <>
             {active.status === 'paused' ? <button className="button primary" onClick={() => training.control('resume')}><Play size={16} /> Resume</button> :
               <button className="button" disabled={active.status !== 'running'} onClick={() => training.control('pause')}><Pause size={16} /> Pause</button>}
             <button className="button danger" disabled={active.status === 'stopping'} onClick={() => training.control('stop')}><Square size={15} /> {active.status === 'stopping' ? 'Stopping…' : 'Stop and keep best'}</button>
           </> : <>
             <button className="button primary" disabled={Boolean(blocked) || runningElsewhere} onClick={() => { setSelection(''); void training.start(project); }}><Play size={16} /> Train model</button>
             {recoverable && <button className="button" onClick={() => { void training.start(project, run); }}>{run.checkpoint ? `Resume from epoch ${run.checkpoint}` : 'Restart interrupted run'}</button>}
-          </>}
-          {!active && <button className="button" onClick={() => setBridge(true)}><Cloud size={16} /> Compute Bridge</button>}
+          </>)}
+          {!active && !search && <button className="button" onClick={() => setBridge(true)}><Cloud size={16} /> Compute Bridge</button>}
           {run?.checkpoint && <button className="button" onClick={next}>Evaluate checkpoint <ArrowRight size={15} /></button>}
         </div>
         {active && <><progress className="training-progress" value={training.fraction} max={1} aria-label="Training progress" /><div className="status-meta" role="status">{training.message}{remaining !== undefined && <span><Timer size={14} /> {remaining.toFixed(0)} s estimated left</span>}</div></>}
@@ -116,6 +118,7 @@ export default function TrainStudio({ project, update, log, training, next, data
         {blocked && !active && <p className="negative top-gap" role="status">{blocked} {health.split.train < 2 && <button className="text-button" onClick={data}>Open Data <ArrowRight size={14} /></button>}</p>}
         {run?.error && <p className="negative top-gap">{run.error}</p>}
       </section>
+      <AutoML project={project} training={training} update={update} blocked={blocked ?? (!health.split.val ? 'Add labeled validation examples to rank trials.' : undefined)} />
       <div className="stat-tiles">
         {[
           { name: 'Epoch', value: run ? `${latest?.epoch ?? 0}/${run.config.epochs}` : '—' },

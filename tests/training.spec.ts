@@ -101,6 +101,49 @@ test('a tabular run restores model and optimizer after reload', async ({ page })
   await expect(page.getByRole('button', { name: 'Evaluate checkpoint' })).toBeVisible();
 });
 
+test('AutoML runs eight validation trials across editor modes and applies the saved winner', async ({ page }) => {
+  test.setTimeout(95_000);
+  await openTemplate(page, 'Flower classifier');
+  await configureTraining(page, 1);
+  const automl = page.getByRole('region', { name: 'AutoML' });
+  await automl.getByRole('button', { name: 'Configure search' }).click();
+  await automl.getByRole('button', { name: 'Start search' }).click();
+  await expect(automl.getByRole('progressbar', { name: 'Search progress' })).toBeVisible();
+  const modes = page.getByRole('navigation', { name: 'Editor modes' });
+  await modes.getByRole('button', { name: 'Data', exact: true }).click();
+  await modes.getByRole('button', { name: 'Train', exact: true }).click();
+  const results = automl.getByRole('table', { name: 'Search results' });
+  await expect(results.getByRole('row')).toHaveCount(9, { timeout: 65_000 });
+  await expect(automl.getByRole('progressbar')).toHaveCount(0, { timeout: 30_000 });
+  await expect(results.getByText('completed', { exact: true })).toHaveCount(8);
+  const rankedScores = await results.locator('tbody tr td:first-of-type').allTextContents();
+  expect(rankedScores.map(Number)).toEqual(rankedScores.map(Number).sort((a, b) => a - b));
+
+  await page.reload();
+  await modes.getByRole('button', { name: 'Train', exact: true }).click();
+  const best = results.getByRole('row', { name: /Best/ });
+  const expectedRate = Number(await best.getByRole('cell').nth(1).textContent());
+  const learningRate = page.getByRole('spinbutton', { name: 'Learning rate', exact: true });
+  await learningRate.fill('0.12345');
+  await learningRate.press('Tab');
+  await automl.getByRole('button', { name: 'Apply best settings' }).click();
+  expect(Number(await learningRate.inputValue())).toBeCloseTo(expectedRate, 4);
+});
+
+test('AutoML can pause and cancel before launching another trial', async ({ page }) => {
+  await openTemplate(page, 'Flower classifier');
+  await configureTraining(page, 200);
+  const automl = page.getByRole('region', { name: 'AutoML' });
+  await automl.getByRole('button', { name: 'Configure search' }).click();
+  await automl.getByRole('button', { name: 'Start search' }).click();
+  await automl.getByRole('button', { name: 'Pause search' }).click();
+  await expect(automl.getByRole('button', { name: 'Resume search' })).toBeVisible();
+  await automl.getByRole('button', { name: 'Cancel search' }).click();
+  await expect(automl.getByRole('progressbar')).toHaveCount(0);
+  await expect(automl.getByRole('table', { name: 'Search results' }).getByRole('row')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Train model' })).toBeEnabled();
+});
+
 test('comparison pairs validation and held-out results from two checkpoints', async ({ page }) => {
   await openTemplate(page, 'Flower classifier');
   await configureTraining(page, 1);

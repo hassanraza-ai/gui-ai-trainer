@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { Log } from '../App';
 import { db } from '../data/db';
 import { datasetHash, datasetHealth } from '../data/dataset';
-import { defaultAugment, errorMessage, uid, type Project, type Run } from '../domain';
+import { defaultAugment, errorMessage, uid, type Project, type Run, type SearchTrial } from '../domain';
 import { graphError, usesAugmentation } from './spec';
 import type { WorkerRequest, WorkerResponse } from './protocol';
+import { searchCandidates } from './search';
 
 type Apply = (id: string, apply: (project: Project) => Project, record?: boolean) => void;
+type SearchProgress = { id: string; projectId: string; started: number; total: number; current: number; stopping?: 'canceled' | 'budget' };
+type TrialInput = { trial: SearchTrial; name: string; signal: AbortSignal };
 
 export function newModelWorker() {
   const worker = new Worker(new URL('./train.worker.ts', import.meta.url), { type: 'module', name: 'forge-model' });
@@ -28,18 +31,22 @@ export async function getRunCheckpoint(run: Run) {
 export function useTrainingSession(write: Apply, log: Log) {
   const worker = useRef<Worker | null>(null);
   const lock = useRef(false);
+  const searchController = useRef<AbortController | null>(null);
   const [context, setContext] = useState<{ projectId: string; runId: string; status: 'starting' | 'running' | 'paused' | 'stopping' }>();
   const [message, setMessage] = useState('');
   const [fraction, setFraction] = useState(0);
   const [backend, setBackend] = useState('');
+  const [search, setSearch] = useState<SearchProgress>();
 
-  useEffect(() => () => { worker.current?.terminate(); }, []);
+  useEffect(() => () => { searchController.current?.abort(); worker.current?.terminate(); }, []);
 
-  async function start(project: Project, requested?: Run) {
-    if (lock.current) return;
+  async function start(project: Project, requested?: Run, candidate?: TrialInput) {
+    if (lock.current || (searchController.current && !candidate)) return;
     lock.current = true;
     let run: Run | undefined;
     let activeWorker: Worker | undefined;
+    let done: () => void;
+    const completion = new Promise<void>(resolve => { done = resolve; });
     function patch(change: (run: Run) => Run) {
       write(project.id, value => ({ ...value, runs: value.runs.map(item => item.id === run?.id ? change(item) : item) }), false);
     }
@@ -48,9 +55,11 @@ export function useTrainingSession(write: Apply, log: Log) {
       worker.current = null;
       lock.current = false;
       setContext(undefined);
+      done();
     }
     try {
       const currentHash = await datasetHash(project);
+      if (candidate?.signal.aborted) { dispose(); return; }
       let input = project;
       let checkpoint;
       if (requested) {
@@ -70,9 +79,9 @@ export function useTrainingSession(write: Apply, log: Log) {
         if (error) throw new Error(error);
         if (datasetHealth(project).split.train < 2) throw new Error('Add at least two labeled training examples in Data.');
         run = {
-          id: uid(), name: `Run ${String(project.runs.length + 1).padStart(2, '0')}`, notes: '', status: 'running',
+          id: uid(), name: candidate?.name ?? `Run ${String(project.runs.length + 1).padStart(2, '0')}`, notes: '', status: 'running',
           createdAt: new Date().toISOString(), config: project.config, model: project.model, task: project.task, labels: project.labels,
-          augment: usesAugmentation(project.graph) ? project.augment : defaultAugment, datasetHash: currentHash, metrics: [],
+          augment: usesAugmentation(project.graph) ? project.augment : defaultAugment, datasetHash: currentHash, metrics: [], trial: candidate?.trial,
         };
       }
       const initial = run;
@@ -114,7 +123,8 @@ export function useTrainingSession(write: Apply, log: Log) {
         dispose();
       }
       activeWorker.onerror = event => fail(event.message || 'The training worker stopped unexpectedly.');
-      askWorker(activeWorker, { type: 'train', project: input, run, resume: checkpoint });
+      askWorker(activeWorker, { type: 'train', project: { ...input, runs: [], tests: [] }, run, resume: checkpoint });
+      await completion;
     } catch (error) {
       const message = errorMessage(error);
       if (run) patch(item => ({ ...item, status: 'failed', error: message }));
@@ -129,6 +139,46 @@ export function useTrainingSession(write: Apply, log: Log) {
     askWorker(worker.current, { type });
   }
 
+  function stopSearch(reason: 'canceled' | 'budget' = 'canceled') {
+    if (!searchController.current || searchController.current.signal.aborted) return;
+    searchController.current.abort(reason);
+    setSearch(value => value && { ...value, stopping: reason });
+    control('stop');
+  }
+
+  async function startSearch(project: Project, total: number, minutes: number) {
+    if (lock.current || searchController.current) return;
+    const health = datasetHealth(project);
+    const problem = graphError(project.graph) ?? (health.split.train < 2 ? 'Add at least two labeled training examples.' :
+      !health.split.val ? 'Add labeled validation examples to rank trials.' : health.exactLeaks ? 'Resolve the reported split leak first.' : undefined);
+    if (problem) { log(problem, 'error'); return; }
+    if (project.runs.length + total > 200) { log('This search would exceed the project limit of 200 saved runs.', 'error'); return; }
+
+    const id = uid();
+    const controller = new AbortController();
+    searchController.current = controller;
+    const started = Date.now();
+    const deadline = started + minutes * 60_000;
+    const number = new Set(project.runs.flatMap(run => run.trial ? [run.trial.id] : [])).size + 1;
+    const timer = window.setTimeout(() => stopSearch('budget'), minutes * 60_000);
+    try {
+      for (const candidate of searchCandidates(project, id, total)) {
+        if (Date.now() >= deadline) stopSearch('budget');
+        if (controller.signal.aborted) break;
+        const current = candidate.trial.index;
+        setSearch({ id, projectId: project.id, started, total, current });
+        await start(candidate.project, undefined, { trial: candidate.trial, name: `Search ${number} · Trial ${current}`, signal: controller.signal });
+      }
+      const reason = controller.signal.reason;
+      log(reason === 'budget' ? 'AutoML reached its time budget.' : reason === 'canceled' ? 'AutoML canceled. Scored trials were kept.' : 'AutoML search finished.', 'success');
+    } catch (error) { log(errorMessage(error), 'error'); }
+    finally {
+      window.clearTimeout(timer);
+      searchController.current = null;
+      setSearch(undefined);
+    }
+  }
+
   useEffect(() => {
     const hidden = () => {
       if (!context || !document.hidden || context.status !== 'running') return;
@@ -140,7 +190,7 @@ export function useTrainingSession(write: Apply, log: Log) {
     return () => document.removeEventListener('visibilitychange', hidden);
   }, [context]);
 
-  return { context, message, fraction, backend, start, control };
+  return { context, message, fraction, backend, start, control, search, startSearch, stopSearch };
 }
 
 export type TrainingSession = ReturnType<typeof useTrainingSession>;

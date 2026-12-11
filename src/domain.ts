@@ -83,6 +83,14 @@ export interface Prediction {
   values: number[];
   group?: string;
 }
+export interface SearchTrial {
+  id: string;
+  index: number;
+  total: number;
+  width: number;
+  dropout: number | null;
+  augmentation: number | null;
+}
 export interface Run {
   id: string;
   name: string;
@@ -104,6 +112,7 @@ export interface Run {
   checkpoint?: number;
   bestEpoch?: number;
   error?: string;
+  trial?: SearchTrial;
 }
 export interface TestCase {
   id: string;

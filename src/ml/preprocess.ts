@@ -93,12 +93,14 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
     if (noTrain.length) throw new Error(`Add training examples for ${noTrain.map(label => label.name).join(', ')}.`);
     if (project.task !== 'image-multilabel' && project.labels.length < 2) throw new Error('Add at least two classes for classification.');
   }
+  const preparedSamples = health.labeled.filter(sample => splitOnly ? sample.split === splitOnly : sample.split !== 'test');
   const rows = new Map<string, string[]>();
   if (!image && !audio) {
-    for (const [index, sample] of health.labeled.entries()) {
+    const needed = splitOnly && !existing ? health.labeled.filter(sample => sample.split === 'train' || sample.split === splitOnly) : preparedSamples;
+    for (const [index, sample] of needed.entries()) {
       if (stopped()) throw new Error('Training stopped during preparation.');
       rows.set(sample.id, await readRow(sample.hash));
-      if (index % 20 === 0) progress(`Reading row ${index + 1} of ${health.labeled.length}`);
+      if (index % 20 === 0) progress(`Reading row ${index + 1} of ${needed.length}`);
     }
   }
   const preprocess: Preprocess = existing ?? (audio ? { kind: 'audio', version: 1 } : image ? { kind: 'image', size: project.model.imageSize, backbone: project.model.backbone } :
@@ -114,7 +116,6 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
   const useAugment = Boolean(augment && Object.values(augment).some(Boolean));
   // For transfer learning, cache one seeded augmented embedding per training example.
   const random = seeded(project.config.seed);
-  const preparedSamples = health.labeled.filter(sample => !splitOnly || sample.split === splitOnly);
   let usedBytes = 0;
   const maxCache = 80 * 1024 ** 2;
   for (const [index, sample] of preparedSamples.entries()) {
