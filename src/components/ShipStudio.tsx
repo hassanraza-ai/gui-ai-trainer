@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, Box, Code2, Copy, FileArchive, FileText, Link2, Package, Workflow } from 'lucide-react';
 import { Empty, Modal, type Log, type UpdateProject } from '../App';
 import { download, safeFilename } from '../data/download';
@@ -6,6 +6,8 @@ import { errorMessage, type Project } from '../domain';
 import { getRunCheckpoint } from '../ml/session';
 import type { ExportType } from '../ml/exports';
 import { EdgeConversion } from './EdgeConversion';
+
+const HubDialog = lazy(() => import('./HubDialog').then(module => ({ default: module.HubDialog })));
 
 const formats = [
   { type: 'onnx', title: 'ONNX', description: 'Portable model for ONNX Runtime and other compatible runtimes.', icon: Workflow },
@@ -18,6 +20,7 @@ const formats = [
 export default function ShipStudio({ project, update, log, train }: { project: Project; update: UpdateProject; log: Log; train: () => void }) {
   const [selected, setSelected] = useState('');
   const [edge, setEdge] = useState(false);
+  const [hub, setHub] = useState(false);
   const [busy, setBusy] = useState('');
   const [link, setLink] = useState('');
   const [copied, setCopied] = useState(false);
@@ -90,6 +93,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
             log('Gradio demo exported.', 'success');
           });
         }}><Package size={16} /> Download Gradio demo</button>}
+        {run && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => setHub(true)}><Link2 size={16} /> Publish to Hugging Face</button>}
         {busy && <p className="muted top-gap" role="status">{busy}</p>}
       </section>
     </div>
@@ -102,6 +106,9 @@ export default function ShipStudio({ project, update, log, train }: { project: P
         <div><dt>Model export</dt><dd>Learned weights</dd></div><div><dt>Project backup</dt><dd>Data and runs</dd></div><div><dt>Recipe link</dt><dd>Settings and label names</dd></div>
       </dl></section>
     </aside>
+    {hub && run && <Suspense fallback={<p role="status">Opening Hugging Face publishing…</p>}>
+      <HubDialog mode="publish" project={project} run={run} close={() => setHub(false)} />
+    </Suspense>}
     {edge && run && <EdgeConversion run={run} projectName={project.name} close={() => setEdge(false)} />}
     {link && <Modal title="Share recipe" close={() => setLink('')}><div className="form-stack">
       <p className="muted">Anyone with this link can load the model architecture, training settings, and label names.</p>

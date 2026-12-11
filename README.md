@@ -56,6 +56,12 @@ Open **Train → Compute Bridge** to download a Colab notebook and a training pa
 
 Download the resulting `.forge-result` file and import it through **Train → Compute Bridge** in the original project. The run appears alongside local runs and works in Evaluate, Play, and Ship. Keep the original dataset and split assignments until the result has been imported.
 
+### Hugging Face model repositories
+
+Publish the selected checkpoint from **Ship → Publish to Hugging Face** using an existing model repository and a write token. Forge adds the ONNX model, model card, and restorable checkpoint to the repository's `forge/` folder. Training examples, saved test cases, and individual predictions stay in the local project. Tokens are used for the current request and cleared afterwards.
+
+From the workspace, use **Import from Hugging Face** to open the published checkpoint as a local project. Add a read token for private repositories. [Hugging Face access tokens](https://huggingface.co/docs/hub/security-tokens)
+
 ### Gradio demo
 
 Use **Ship → Download Gradio demo** to package a selected checkpoint as a runnable app. The archive includes `app.py`, the ONNX model, preprocessing files, and requirements. Run it locally or upload the files to a Gradio Space. Hosted apps send user inputs to the hosting server for inference. [Hugging Face Spaces configuration](https://huggingface.co/docs/hub/spaces-config-reference)

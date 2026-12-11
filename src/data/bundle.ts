@@ -1,5 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { APP_VERSION, createProject, uid, type Project } from '../domain';
+import { APP_VERSION, createProject, uid, type Project, type Run } from '../domain';
 import { db, digest, getAsset, putAsset, type Checkpoint } from './db';
 import { readClip } from '../audio/clips';
 import { encodedImage } from './dataset';
@@ -45,7 +45,28 @@ export async function exportBundle(project: Project, progress?: (message: string
   return new Uint8Array(zipSync(entries, { level: 0 }));
 }
 
-export async function importBundle(file: Blob, progress?: (message: string) => void): Promise<Project> {
+export function exportCheckpoint(project: Project, run: Run, checkpoint: Checkpoint) {
+  if (checkpoint.runId !== run.id || !run.preprocess) throw new Error('The selected run has no portable checkpoint.');
+  const { weights, ...meta } = checkpoint;
+  if (weights.byteLength > 48 * 1024 ** 2) throw new Error('Publishing supports checkpoints up to 48 MB.');
+  const snapshot = createProject(project.name, run.task);
+  const publishedRun: Run = {
+    id: run.id, name: run.name, notes: '', status: 'completed', createdAt: run.createdAt,
+    config: run.config, model: run.model, task: run.task, labels: run.labels, augment: run.augment,
+    datasetHash: run.datasetHash, preprocess: run.preprocess, metrics: [], checkpoint: checkpoint.epoch, bestEpoch: checkpoint.epoch, backend: run.backend,
+  };
+  const { progress: _progress, ...portable } = meta;
+  const path = `runs/${run.id}/${meta.epoch}`;
+  return new Uint8Array(zipSync({
+    'project.json': json({
+      ...snapshot, model: run.model, config: run.config, labels: run.labels, augment: run.augment, runs: [publishedRun],
+    }),
+    [`${path}/checkpoint.json`]: json(portable),
+    [`${path}/weights.bin`]: new Uint8Array(weights),
+  }, { level: 0 }));
+}
+
+export async function importBundle(file: Blob, progress?: (message: string) => void, modelOnly = false): Promise<Project> {
   if (file.size > maximum + 4 * 1024 ** 2) throw new Error('The project backup exceeds the import budget.');
   let total = 0;
   let count = 0;
@@ -59,6 +80,11 @@ export async function importBundle(file: Blob, progress?: (message: string) => v
   if (!entries['project.json']) throw new Error('This archive does not contain a Forge project.');
   if (entries['project.json'].length > 20 * 1024 ** 2) throw new Error('The project manifest is too large.');
   let project = parseProject(JSON.parse(strFromU8(entries['project.json'])));
+  if (modelOnly && (project.samples.length || project.tests.length || project.runs.length !== 1 ||
+      !project.runs[0].checkpoint || !project.runs[0].preprocess ||
+      Object.keys(entries).some(path => path.startsWith('assets/')))) {
+    throw new Error('The repository needs a Forge checkpoint package with one model.');
+  }
   if (entries['assets/test-rows.json']) {
     const rows = JSON.parse(strFromU8(entries['assets/test-rows.json']));
     if (!rows || typeof rows !== 'object' || Array.isArray(rows)) throw new Error('Saved test inputs are invalid.');

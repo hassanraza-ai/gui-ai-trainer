@@ -17,6 +17,7 @@ const TrainStudio = lazy(() => import('./components/TrainStudio'));
 const EvaluateStudio = lazy(() => import('./components/EvaluateStudio'));
 const PlayStudio = lazy(() => import('./components/PlayStudio'));
 const ShipStudio = lazy(() => import('./components/ShipStudio'));
+const HubDialog = lazy(() => import('./components/HubDialog').then(module => ({ default: module.HubDialog })));
 const templateIcons = { shapes: Shapes, textures: Grid2X2, badges: Tags, flowers: Flower2, energy: Zap, tones: AudioLines, topics: Text };
 
 export const modeIcons = {
@@ -107,7 +108,7 @@ export function App() {
     const saved = localStorage.getItem('forge-theme');
     return saved === 'light' || saved === 'contrast' ? saved : 'dark';
   });
-  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | keyof typeof helpPages | null>(null);
+  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | keyof typeof helpPages | null>(null);
   const [query, setQuery] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -211,6 +212,7 @@ export function App() {
   const commands = [
     { name: 'New project', icon: Plus, action: () => setDialog('create') },
     { name: 'Import project backup', icon: FileUp, action: () => { close(); importInput.current?.click(); } },
+    { name: 'Import from Hugging Face', icon: FileUp, action: () => setDialog('hub') },
     { name: 'Workspace home', icon: House, action: () => { close(); goHome(); } },
     { name: 'Settings', icon: Settings2, action: () => setDialog('settings') },
     { name: 'Keyboard shortcuts', icon: CircleHelp, action: () => setDialog('help') },
@@ -282,6 +284,7 @@ export function App() {
           <div className="row-actions">
             <button className="button primary" onClick={() => setDialog('create')} disabled={isBusy}><Plus size={18} /> New project <ArrowRight size={17} /></button>
             <button className="button" disabled={isBusy || Boolean(importStatus || building)} onClick={() => importInput.current?.click()}><FileUp size={16} /> Import project</button>
+            <button className="button" disabled={isBusy || Boolean(importStatus || building)} onClick={() => setDialog('hub')}>Import from Hugging Face</button>
           </div>
         </div>
         <div className="hero-graphic" aria-hidden="true">
@@ -364,6 +367,14 @@ export function App() {
       <p className="muted">{helpPages[dialog].description}</p>
       <div className="flow-stack top-gap">{helpPages[dialog].sections.map(([heading, body]) => <section className="help-section" key={heading}><h3>{heading}</h3><p>{body}</p></section>)}</div>
     </Modal>}
+    {dialog === 'hub' && <Suspense fallback={<p role="status">Opening Hugging Face import…</p>}>
+      <HubDialog mode="restore" close={close} onRestore={async imported => {
+        await ws.add(imported);
+        close();
+        show('play');
+        log(`Imported ${imported.name} from Hugging Face.`, 'success');
+      }} />
+    </Suspense>}
     {dialog === 'palette' && <Modal title="Search commands" close={close}><form className="form-stack" onSubmit={event => { event.preventDefault(); commands[0]?.action(); }}><input autoFocus placeholder="Find an action…" aria-label="Find an action" value={query} onChange={event => setQuery(event.target.value)} /><div className="commands">{commands.map(item => { const Icon = item.icon; return <button key={item.name} type="button" onClick={item.action}><Icon size={17} />{item.name}<ChevronRight size={15} /></button>; })}{!commands.length && <p className="muted">No matching actions.</p>}</div></form></Modal>}
     {remove && <Modal title="Delete project?" close={() => setRemove(undefined)}><p className="muted">{remove.name} and its model checkpoints will be deleted from this browser.</p><div className="modal-actions"><button className="button" onClick={() => setRemove(undefined)}><ArrowLeft size={15} /> Keep project</button><button className="button danger" onClick={() => { const item = remove; setRemove(undefined); if (training.context?.projectId === item.id) { log('Stop the active run before deleting its project.', 'error'); return; } void ws.remove(item).catch(cause => log(errorMessage(cause), 'error')); }}>Delete project</button></div></Modal>}
     <div className="sr-only" role="status">{logs.at(-1)?.message}</div>
