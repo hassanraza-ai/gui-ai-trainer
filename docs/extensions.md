@@ -32,3 +32,9 @@ A manifest uses API version 1 and accepts up to eight templates. The maximum fil
 ```
 
 Optional recipe settings include `config`, `augment`, and `graph`. Omitted settings use Forge defaults. Template names within a manifest must be unique. To install a new version of a local manifest, uninstall its previous version first.
+
+## Publisher signatures
+
+A Forge operator can configure a trusted P-256 public key with the build setting `VITE_FORGE_EXTENSION_JWK`. Generate or provision the private key outside this repository. Run `node scripts/sign-extension.mjs public-key key.pem` to obtain the public JSON value. A signed package wraps the same declarative manifest in a statement with `type: "forge-extension"` and a `manifest` field. Run `node scripts/sign-extension.mjs sign key.pem statement.json` and distribute the resulting JSON envelope.
+
+For revocations, serve a second signed statement at a same-origin path configured with `VITE_FORGE_EXTENSION_REVOCATIONS`. Give it `type: "forge-revocations"`, an ISO timestamp in `expires`, and a `revoked` array of package IDs followed by `@` and the exact version. Forge refreshes that list before opening a signed template. Keep the file reachable and renew it before expiration. The curated and unsigned local manifests remain available through the existing registry.

@@ -254,3 +254,21 @@ test('audio log-mel preprocessing and the portable model preserve the tensor lay
     model.dispose();
   }
 });
+
+
+test('verifies signed extensions and rejects withdrawn or modified releases', async () => {
+  const { verifyExtensionRelease } = await import('../src/data/extension-signatures');
+  const key = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const trust = await crypto.subtle.exportKey('jwk', key.publicKey);
+  const project = createProject('Fixture', 'image-classification');
+  const manifest = {
+    apiVersion: 1, id: 'forge.signature-fixture', version: '1.2.3', name: 'Signed fixture', description: 'Tiny classifier', author: 'Forge',
+    templates: [{ ...project, version: 1 }],
+  };
+  const payload = JSON.stringify({ type: 'forge-extension', manifest });
+  const signature = Buffer.from(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key.privateKey, new TextEncoder().encode(payload))).toString('base64url');
+  const envelope = { payload, signature };
+  expect(await verifyExtensionRelease(envelope, trust)).toMatchObject({ id: manifest.id });
+  await expect(verifyExtensionRelease(envelope, trust, ['forge.signature-fixture@1.2.3'])).rejects.toThrow('withdrawn');
+  await expect(verifyExtensionRelease({ ...envelope, payload: payload.replace('Tiny classifier', 'Changed') }, trust)).rejects.toThrow('signature');
+});

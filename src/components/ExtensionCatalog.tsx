@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Download, FileUp, Plus, Trash2 } from 'lucide-react';
 import { Modal } from '../App';
-import { curatedExtensions, installExtension, registry, uninstallExtension, useExtensionTemplate, type Extension } from '../data/extensions';
+import { curatedExtensions, installExtension, registry, uninstallExtension, projectFromInstalledExtension, type Extension } from '../data/extensions';
 import { errorMessage, type Project } from '../domain';
 
 export function ExtensionCatalog({ close, create }: { close: () => void; create: (project: Project) => Promise<void> }) {
@@ -50,7 +50,7 @@ export function ExtensionCatalog({ close, create }: { close: () => void; create:
         {!entries ? <p role="status">Loading installed extensions…</p> : !entries.length ? <p className="muted">Install an extension to use its templates.</p> : entries.map(item => <div className="panel padding form-stack" key={item.id}>
           <strong>{item.name}</strong><small>{item.author} · {item.version}</small>
           <div className="row-actions">{item.templates.map(template => <button className="button small" key={template.name} disabled={working} onClick={() => {
-            void change(() => create(useExtensionTemplate(template)));
+            void change(async () => create(await projectFromInstalledExtension(item.id, template.name)));
           }}><Plus size={14} /> {template.name}</button>)}</div>
           <button className="button small" disabled={working} onClick={() => { void change(() => uninstallExtension(item.id)); }}><Trash2 size={14} /> Uninstall {item.name}</button>
         </div>)}
