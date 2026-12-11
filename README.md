@@ -72,6 +72,14 @@ Open **Train → Compute Bridge** to download a Colab notebook and a training pa
 
 Download the resulting `.forge-result` file and import it through **Train → Compute Bridge** in the original project. The run appears alongside local runs and works in Evaluate, Play, and Ship. Keep the original dataset and split assignments until the result has been imported.
 
+### Language model LoRA
+
+Open **LoRA fine-tuning** from the workspace or search commands. Import a JSONL file with one unique `prompt` and `completion` per line. You can assign `train`, `val`, or `test` to each line, or let Forge create a seeded split. Download the job and notebook, then upload the job when prompted in Colab. The job includes training and validation records. Test records stay in the source JSONL file.
+
+The notebook uses PEFT and a pinned SmolLM2-135M-Instruct base model. Its loss covers the completion tokens. The output ZIP contains the adapter configuration, Safetensors weights, and training measurements. Import the ZIP in Forge to compare validation loss before and after training. Extract the two adapter files to a folder and use PEFT to load the adapter on the pinned base revision in the metrics file. [SmolLM2 model card](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [PEFT checkpoints](https://huggingface.co/docs/peft/developer_guides/checkpoint)
+
+To run locally, extract `train_lora.py` and `requirements.txt` from the job and install the requirements. Run `python train_lora.py project.forge-lora --device auto`. The runner downloads the base model on its first use and supports CPU and CUDA.
+
 ### GitHub experiments
 
 Use **Ship → Publish a GitHub experiment** to record an architecture, settings, and run measurements in `forge/project.json` on a new branch. An optional draft pull request makes experiments reviewable in GitHub. Use a fine-grained token with Contents write permission and Pull requests write permission when opening a draft. Branch creation follows the selected repository's rules. [GitHub REST API permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens)
