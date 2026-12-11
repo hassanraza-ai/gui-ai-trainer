@@ -2,6 +2,7 @@ import type { Epoch, Prediction, Preprocess, Project, Run } from '../domain';
 import type { Checkpoint } from '../data/db';
 
 export type WorkerRequest =
+  | { type: 'configure'; baseUrl: string }
   | { type: 'train'; project: Project; run: Run; resume?: Checkpoint }
   | { type: 'pause' | 'resume' | 'stop' }
   | { type: 'predict'; id: number; run: Run; input: Blob | Record<string, string>; checkpoint: Checkpoint }

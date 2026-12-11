@@ -20,8 +20,9 @@ def validate(root):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             with ZipFile(root / f"{name}.zip") as archive:
-                for asset in ("model.py", "weights.safetensors", "manifest.json"):
-                    (folder / asset).write_bytes(archive.read(asset))
+                for asset in ("model.py", "weights.safetensors", "manifest.json", "backbone.onnx"):
+                    if asset in archive.namelist():
+                        (folder / asset).write_bytes(archive.read(asset))
             spec = importlib.util.spec_from_file_location("model", folder / "model.py")
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)

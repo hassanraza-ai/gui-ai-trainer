@@ -81,7 +81,7 @@ jobs:
         env:
           FORGE_EXPORT_FIXTURES: test-results/exports
       - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
-      - run: python -m pip install onnx safetensors
+      - run: python -m pip install onnx onnxruntime safetensors
       - run: python tests/check_python_exports.py test-results/exports
 
   deploy:

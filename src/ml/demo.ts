@@ -1,5 +1,9 @@
 import { strToU8, zipSync } from 'fflate';
+import ortUrl from 'onnxruntime-web/wasm?url';
+import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
+import ortModuleUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
 import tfjsUrl from '@tensorflow/tfjs/dist/tf.fesm.min.js?url';
+import ortLicense from '../../public/backbones/onnxruntime-LICENSE.txt?raw';
 import { safeFilename } from '../data/download';
 import type { Project } from '../domain';
 
@@ -42,10 +46,20 @@ const setup = Promise.all(['settings.json','preprocess.json'].map(async path => 
       controls.set(feature.name, field(feature.name, node));
     }
   }
-  const model = await tf.loadLayersModel(new URL('model.json', location.href).href);
+  const model = prep.backbone ? undefined : await tf.loadLayersModel(new URL('model.json', location.href).href);
+  let ort, session;
+  if (prep.backbone) {
+    ort = await import('./ort-runtime.mjs');
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.wasmPaths = {
+      wasm: new URL('./ort.wasm', location.href).href,
+      mjs: new URL('./ort-wasm.mjs', location.href).href,
+    };
+    session = await ort.InferenceSession.create(new URL('./playground.onnx', location.href).href);
+  }
   button.disabled = false;
   feedback.textContent = 'Ready';
-  return {model, prep, controls};
+  return {model, ort, session, prep, controls};
 });
 setup.catch(error => { feedback.textContent = error.message; });
 form.addEventListener('submit', async event => {
@@ -53,7 +67,7 @@ form.addEventListener('submit', async event => {
   button.disabled = true;
   let bitmap;
   try {
-    const {model, prep, controls} = await setup;
+    const {model, ort, session, prep, controls} = await setup;
     let canvas;
     if (prep.kind === 'image') {
       const input = controls.get('image').files[0];
@@ -67,7 +81,15 @@ form.addEventListener('submit', async event => {
       ctx.drawImage(bitmap, (bitmap.width-side)/2, (bitmap.height-side)/2, side, side, 0, 0, prep.size, prep.size);
       preview.src = canvas.toDataURL(); preview.hidden = false;
     }
-    const result = tf.tidy(() => {
+    async function run() {
+      if (session) {
+        const rgb = tf.tidy(() => tf.browser.fromPixels(canvas).toFloat().div(255));
+        try {
+          const prediction = await session.run({ input: new ort.Tensor('float32', await rgb.data(), [1, prep.size, prep.size, 3]) });
+          return Array.from(prediction.prediction.data);
+        } finally { rgb.dispose(); }
+      }
+      const result = tf.tidy(() => {
       if (canvas) return model.predict(tf.browser.fromPixels(canvas).toFloat().div(255).expandDims(0));
       const vector = [];
       for (const feature of prep.features) {
@@ -80,33 +102,46 @@ form.addEventListener('submit', async event => {
         }
       }
       return model.predict(tf.tensor2d([vector]));
-    });
-    try {
-      const values = Array.from(await result.data());
-      feedback.textContent = prep.target ? (values[0] * prep.target.scale + prep.target.mean).toFixed(3)
-        : values.map((value, index) => ({value, name: prep.labels[index]})).sort((a,b) => b.value - a.value).slice(0,3)
-          .map(({name,value}) => name + '  ' + (100*value).toFixed(1) + '%').join('\\n');
-    } finally { result.dispose(); }
+      });
+      try { return Array.from(await result.data()); }
+      finally { result.dispose(); }
+    }
+    const values = await run();
+    feedback.textContent = prep.target ? (values[0] * prep.target.scale + prep.target.mean).toFixed(3)
+      : values.map((value, index) => ({value, name: prep.labels[index]})).sort((a,b) => b.value - a.value).slice(0,3)
+        .map(({name,value}) => name + '  ' + (100*value).toFixed(1) + '%').join('\\n');
   } catch (error) { feedback.textContent = error.message; }
   finally { bitmap?.close(); button.disabled = false; }
 });
 `;
 const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' data: blob:; style-src 'self'">
 <title>Forge Playground</title><link rel="stylesheet" href="demo.css"><script src="demo.js" type="module"></script></head>
 <body><main><h1>Forge Playground</h1><p></p><form><button disabled>Predict</button></form><img alt="Model input" hidden><output aria-live="polite">Loading model…</output></main></body></html>`;
 
-export async function staticDemo(project: Project, files: Record<string, Uint8Array>) {
-  const response = await fetch(tfjsUrl);
-  if (!response.ok) throw new Error('Could not prepare the local demo runtime.');
+export async function staticDemo(project: Project, files: Record<string, Uint8Array>, onnx?: Uint8Array<ArrayBuffer>) {
+  async function runtime(url: string) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Could not prepare the local demo runtime.');
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  const tf = await runtime(tfjsUrl);
+  const ort: Record<string, Uint8Array> = onnx ? {
+    'playground.onnx': onnx,
+    'ort-runtime.mjs': await runtime(ortUrl),
+    'ort-wasm.mjs': await runtime(ortModuleUrl),
+    'ort.wasm': await runtime(ortWasmUrl),
+    'onnxruntime-LICENSE.txt': strToU8(ortLicense),
+  } : {};
   return new Uint8Array(zipSync({
     ...files,
+    ...ort,
     'index.html': strToU8(html),
     'demo.js': strToU8(js),
     'demo.css': strToU8(css),
     'settings.json': strToU8(JSON.stringify({ name: project.name, description: project.description })),
-    'tf-runtime.js': new Uint8Array(await response.arrayBuffer()),
+    'tf-runtime.js': tf,
     'README.md': strToU8(`# Forge playground\n\nServe this folder from a static host or start \`python -m http.server\` and open its local URL. To embed it, use an iframe pointing to the hosted index.html. The demo runs locally and contains no training examples.\n\nProject: ${safeFilename(project.name)}\n`),
   }, { level: 0 }));
 }

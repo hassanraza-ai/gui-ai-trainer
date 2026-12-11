@@ -4,6 +4,8 @@ import { reproducibility } from '../data/bundle';
 import { APP_VERSION, isRegression, taskNames, type Project, type Run } from '../domain';
 import { classification, regression } from './metrics';
 import { checkpointWeights, toOnnx } from './onnx';
+import license from '../../LICENSE?raw';
+import { backboneBytes, backbones } from './backbones';
 import { pytorchFiles } from './pytorch';
 
 const text = (value: unknown) => strToU8(JSON.stringify(value, null, 2));
@@ -11,7 +13,7 @@ const zip = (files: Record<string, Uint8Array>) => new Uint8Array(zipSync(files,
 export type ExportType = 'tfjs' | 'onnx' | 'pytorch' | 'card' | 'repro';
 export const extensions: Record<ExportType, string> = { tfjs: '-tfjs.zip', onnx: '.onnx', pytorch: '-pytorch.zip', card: '-model-card.md', repro: '-reproducibility.zip' };
 
-export function tfFiles(run: Run, checkpoint: Checkpoint) {
+export function tfFiles(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer): Record<string, Uint8Array> {
   const tensors = checkpointWeights(checkpoint);
   const bytes = new Uint8Array(tensors.reduce((sum, tensor) => sum + tensor.values.byteLength, 0));
   let offset = 0;
@@ -20,13 +22,14 @@ export function tfFiles(run: Run, checkpoint: Checkpoint) {
     offset += tensor.values.byteLength;
   }
   return {
+    ...(backbone ? { 'backbone.onnx': new Uint8Array(backbone) } : {}),
     'weights.bin': bytes,
     'model.json': text({
       format: 'layers-model', generatedBy: `Forge ${APP_VERSION}`, convertedBy: null, modelTopology: checkpoint.topology,
       weightsManifest: [{ paths: ['weights.bin'], weights: tensors.map(({ name, shape }) => ({ name, shape, dtype: 'float32' })) }],
     }),
     'preprocess.json': text({ task: run.task, labels: run.labels.map(label => label.name), ...run.preprocess }),
-    'README.md': strToU8('# Forge TensorFlow.js export\n\nServe these files over HTTP and load model.json with tf.loadLayersModel(). Image inputs are channels-last RGB, center-cropped and scaled to [0, 1]. Use preprocess.json for input dimensions, tabular normalization and target scaling.\n'),
+    'README.md': strToU8((backbone ? '# Forge TensorFlow.js transfer learning export\n\nUse ONNX Runtime to run backbone.onnx. Its input is named input and has shape [batch, 224, 224, 3]. Pass RGB values in [0, 1] after center cropping and resizing. Feed the features output to the TensorFlow.js model.\n\n' : '# Forge TensorFlow.js export\n\n') + 'Serve these files over HTTP and load model.json with tf.loadLayersModel(). Image inputs are channels-last RGB, center-cropped and scaled to [0, 1]. Use preprocess.json for input dimensions, tabular normalization and target scaling.\n'),
   };
 }
 
@@ -47,15 +50,32 @@ export function modelCard(project: Project, run: Run) {
     '## Reproduce', '', `- Forge: ${APP_VERSION}`, `- Backend: ${run.backend ?? 'Unknown'}`,
     `- Random seed: ${run.config.seed}`, `- Optimizer: ${run.config.optimizer}`, `- Learning rate: ${run.config.learningRate}`,
     `- Batch size: ${run.config.batchSize}`, '', '## License and provenance', '',
+    ...(run.model.backbone ? [`Frozen ImageNet-1k backbone: ${backbones[run.model.backbone].source} (Apache-2.0).`, ''] : []),
     'Review the rights for the training data and intended use before distributing this model. The project owner sets the model license.', '',
   ].join('\n');
 }
 
-export function exportModel(type: ExportType, project: Project, run: Run, checkpoint: Checkpoint) {
+export function backboneNotices(run: Run): Record<string, Uint8Array> {
+  if (!run.model.backbone) return {};
+  const info = backbones[run.model.backbone];
+  return {
+    'backbone-LICENSE.txt': strToU8(license),
+    'backbone-NOTICE.txt': strToU8(`Original ImageNet-1k weights and model from timm contributors.\nSource: ${info.source}\nLicense: Apache-2.0.\nForge removed the classifier and converted the frozen feature extractor to ONNX.\n`),
+  };
+}
+
+export async function completeOnnx(run: Run, checkpoint: Checkpoint) {
+  const backbone = run.model.backbone ? await backboneBytes(run.model.backbone) : undefined;
+  return toOnnx(run, checkpoint, backbone);
+}
+
+export async function exportModel(type: ExportType, project: Project, run: Run, checkpoint: Checkpoint) {
+  const frozen = run.model.backbone;
+  const backbone = frozen && (type === 'tfjs' || type === 'pytorch') ? await backboneBytes(frozen) : undefined;
   switch (type) {
-    case 'tfjs': return zip(tfFiles(run, checkpoint));
-    case 'onnx': return toOnnx(run, checkpoint);
-    case 'pytorch': return zip(pytorchFiles(run, checkpoint));
+    case 'tfjs': return zip({ ...tfFiles(run, checkpoint, backbone), ...backboneNotices(run) });
+    case 'onnx': return completeOnnx(run, checkpoint);
+    case 'pytorch': return zip({ ...pytorchFiles(run, checkpoint, backbone), ...backboneNotices(run) });
     case 'card': return modelCard(project, run);
     case 'repro': return zip({
       'run.json': text(reproducibility(project, run)),

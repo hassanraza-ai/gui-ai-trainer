@@ -14,6 +14,12 @@ Forge is a local-first studio for building, training, evaluating, and exporting 
 
 Forge supports single-label and multi-label image classification, tabular classification, and tabular regression. Select **New project** to start from your own images or CSV. With a folder import, the immediate parent folder names the label. Split locks preserve membership when you apply a new split. The Play view accepts camera frames and images or individual tabular values.
 
+## Transfer learning
+
+In an image project, select **MobileNetV3-Small** or **EfficientNet-Lite0** in **Design → Architecture**. Both presets decode 224 × 224 RGB images, run a frozen ImageNet-1k backbone locally, and train an editable TensorFlow.js head. They work with single-label and multi-label projects. Image augmentation uses one seeded variant per training example so the browser can reuse embeddings between epochs.
+
+Forge downloads the selected weights and ONNX Runtime Web on first use and caches them for offline use. The ONNX export combines the backbone and head. The TensorFlow.js and PyTorch archives include both stages and their licenses. See the [backbone sources and license](public/backbones/NOTICE.txt).
+
 ## Browser support
 
 The training worker tries TensorFlow.js WebGL and falls back to CPU. Camera access and durable storage require a secure context such as HTTPS or localhost. The production site caches the editor and worker for offline use after the first successful load. Export backups for important projects because browser storage can be cleared or evicted.

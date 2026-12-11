@@ -1,18 +1,21 @@
 import { db, type Checkpoint } from '../data/db';
 import { imageVector, seeded } from '../data/dataset';
-import { errorMessage, outputSize, type Augment, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
+import { errorMessage, outputSize, type Augment, type Backbone, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
 import { exampleVector, epochOrder, prepare, tableVector, type Example } from './preprocess';
 import { buildModel, layers, loadModel, saveModel, setBackend, tf, updateLearningRate } from './tensorflow';
+import { backboneNames } from './backbones';
+import type { Extractor } from './backbone-runtime';
 import { elements } from './spec';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 
 const scope = self as DedicatedWorkerGlobalScope;
 const graphicsFailure = /webgl|gpu|glsl|context lost|framebuffer|texture size|render target|not enough space for an image/i;
+let baseUrl: string;
 let stopped = false;
 let paused = false;
 let pauseResolve: (() => void) | undefined;
 let training = false;
-let cachedModel: { key: string; model: layers.LayersModel } | undefined;
+let cachedModel: { key: string; model: layers.LayersModel; extractor?: Extractor } | undefined;
 let predictionQueue = Promise.resolve();
 
 function send(message: WorkerResponse) {
@@ -103,14 +106,23 @@ function learningRate(run: Run, epoch: number) {
   return base;
 }
 
+async function extractorFor(id?: Backbone) {
+  if (!id) return;
+  send({ type: 'progress', message: `Loading ${backboneNames[id]} pretrained weights…` });
+  const { createExtractor } = await import('./backbone-runtime');
+  return createExtractor(id, baseUrl);
+}
+
 async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu = false) {
   const backend = await setBackend(useCpu ? 'cpu' : run.config.backend);
   send({ type: 'state', status: 'running', message: `Preparing on TensorFlow.js ${backend === 'cpu' ? 'CPU' : 'WebGL'}`, backend });
   const aug = run.augment;
-  const prepared = await prepare(project, aug, message => send({ type: 'progress', message }), () => stopped, checkpoint?.progress?.preprocess ?? run.preprocess);
-  const { preprocess, shape, samples, useAugment } = prepared;
   let model: layers.LayersModel | undefined;
   try {
+    const extractor = await extractorFor(run.model.backbone);
+    const prepared = await prepare(project, aug, message => send({ type: 'progress', message }), () => stopped, checkpoint?.progress?.preprocess ?? run.preprocess, extractor)
+      .finally(() => extractor?.release());
+    const { preprocess, shape, samples, useAugment } = prepared;
     model = checkpoint ? await loadModel(checkpoint, true) : buildModel(run.model, shape, outputSize(run.task, run.labels), run.task, run.config);
     const config = run.config;
     let history = checkpoint?.progress?.metrics ?? run.metrics;
@@ -183,7 +195,9 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
 
 async function score(request: Extract<WorkerRequest, { type: 'score' }>) {
   await setBackend(request.run.config.backend);
-  const prepared = await prepare(request.project, undefined, message => send({ type: 'progress', message }), () => false, request.run.preprocess);
+  const extractor = await extractorFor(request.run.model.backbone);
+  const prepared = await prepare(request.project, undefined, message => send({ type: 'progress', message }), () => false, request.run.preprocess, extractor, 'test')
+    .finally(() => extractor?.release());
   if (!prepared.samples.test.length) throw new Error('This dataset has no held-out test examples.');
   const model = await loadModel(request.checkpoint);
   try {
@@ -200,15 +214,23 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
   const key = `${run.id}:${checkpoint.epoch}`;
   if (cachedModel?.key !== key) {
     cachedModel?.model.dispose();
+    await cachedModel?.extractor?.release();
     cachedModel = undefined;
     await setBackend(run.config.backend);
-    cachedModel = { key, model: await loadModel(checkpoint) };
+    const model = await loadModel(checkpoint);
+    try {
+      cachedModel = { key, model, extractor: await extractorFor(run.model.backbone) };
+    } catch (error) {
+      model.dispose();
+      throw error;
+    }
   }
   const model = cachedModel.model;
   let values: Float32Array;
   if (preprocess.kind === 'image') {
     if (!(input instanceof Blob)) throw new Error('Choose an image first.');
-    values = await imageVector(input, preprocess.size);
+    const pixels = await imageVector(input, preprocess.size);
+    values = cachedModel.extractor ? await cachedModel.extractor.encode(pixels) : pixels;
   } else {
     if (input instanceof Blob) throw new Error('Enter the table features first.');
     values = tableVector(preprocess, input);
@@ -216,13 +238,16 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
   const shape = model.inputs[0].shape.slice(1) as number[];
   const result = tf.tidy(() => model.predict(tf.tensor(values, [1, ...shape])) as tf.Tensor);
   try {
-    send({ type: 'prediction', id, values: unscale(Array.from(await result.data()), preprocess), milliseconds: performance.now() - start, backend: tf.getBackend() });
+    send({ type: 'prediction', id, values: unscale(Array.from(await result.data()), preprocess), milliseconds: performance.now() - start, backend: cachedModel.extractor ? `${tf.getBackend()} + WASM` : tf.getBackend() });
   } finally { result.dispose(); }
 }
 
 scope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
   const request = event.data;
   switch (request.type) {
+    case 'configure':
+      baseUrl = request.baseUrl;
+      break;
     case 'train':
       if (training) return;
       stopped = false;

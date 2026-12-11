@@ -3,6 +3,8 @@ import { datasetHealth, imageVector, numberValue, readRow, seeded, shuffle } fro
 import { isImage, isRegression, type Augment, type Feature, type Preprocess, type Project, type Sample } from '../domain';
 import { elements, inputShape, memoryLimit, projectModelInfo } from './spec';
 
+import type { Extractor } from './backbone-runtime';
+
 export type TablePrep = Extract<Preprocess, { kind: 'table' }>;
 export interface Example { sample: Sample; row?: string[]; blob?: Blob; x?: Float32Array; y: number[] }
 
@@ -72,7 +74,7 @@ function labelVector(project: Project, sample: Sample, row: string[] | undefined
   return project.labels.map(label => Number(sample.labels.includes(label.id)));
 }
 
-export async function prepare(project: Project, augment: Augment | undefined, progress: (message: string) => void, stopped: () => boolean, existing?: Preprocess) {
+export async function prepare(project: Project, augment: Augment | undefined, progress: (message: string) => void, stopped: () => boolean, existing?: Preprocess, extractor?: Extractor, splitOnly?: Sample['split']) {
   const health = datasetHealth(project);
   if (health.split.train < 2) throw new Error('Add at least two labeled training examples.');
   if (health.exactLeaks) throw new Error('The same sample is in multiple splits. Resolve the reported split leak in Data.');
@@ -91,8 +93,9 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
       if (index % 20 === 0) progress(`Reading row ${index + 1} of ${health.labeled.length}`);
     }
   }
-  const preprocess: Preprocess = existing ?? (image ? { kind: 'image', size: project.model.imageSize } :
+  const preprocess: Preprocess = existing ?? (image ? { kind: 'image', size: project.model.imageSize, backbone: project.model.backbone } :
     fitTable(project, health.labeled.filter(sample => sample.split === 'train').map(sample => rows.get(sample.id)!)));
+  if (preprocess.kind === 'image' && preprocess.backbone !== extractor?.id) throw new Error('The checkpoint and pretrained backbone do not match.');
   const shape = inputShape(project, preprocess);
   const model = projectModelInfo(project, preprocess);
   if (model.error) throw new Error(model.error);
@@ -101,20 +104,26 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
 
   const samples: Record<Sample['split'], Example[]> = { train: [], val: [], test: [] };
   const useAugment = Boolean(augment && Object.values(augment).some(Boolean));
+  // For transfer learning, cache one seeded augmented embedding per training example.
+  const random = seeded(project.config.seed);
+  const preparedSamples = health.labeled.filter(sample => !splitOnly || sample.split === splitOnly);
   let usedBytes = 0;
   const maxCache = 80 * 1024 ** 2;
-  for (const [index, sample] of health.labeled.entries()) {
+  for (const [index, sample] of preparedSamples.entries()) {
     if (stopped()) throw new Error('Training stopped during preparation.');
     const row = rows.get(sample.id);
     const item: Example = { sample, row, y: labelVector(project, sample, row, preprocess) };
-    if (preprocess.kind === 'image' && usedBytes < maxCache && !(sample.split === 'train' && useAugment)) {
+    if (preprocess.kind === 'image' && extractor) {
+      const pixels = await imageVector(await getAsset(sample.hash), preprocess.size, sample.split === 'train' ? augment : undefined, random);
+      item.x = await extractor.encode(pixels);
+    } else if (preprocess.kind === 'image' && usedBytes < maxCache && !(sample.split === 'train' && useAugment)) {
       item.x = await imageVector(await getAsset(sample.hash), preprocess.size);
       usedBytes += item.x.byteLength;
     } else if (preprocess.kind === 'table') item.x = tableVector(preprocess, rowValues(project, row!));
     samples[sample.split].push(item);
-    if (index % 15 === 0) progress(`Preparing example ${index + 1} of ${health.labeled.length}`);
+    if (index % 15 === 0) progress(`${extractor ? 'Extracting features' : 'Preparing examples'} · ${index + 1} of ${preparedSamples.length}`);
   }
-  return { preprocess, shape, samples, useAugment };
+  return { preprocess, shape, samples, useAugment: useAugment && !extractor };
 }
 
 export async function exampleVector(example: Example, preprocess: Preprocess, aug?: Augment, random?: () => number) {

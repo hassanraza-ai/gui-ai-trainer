@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { defaultAugment, defaultConfig, defaultGraph, graphNodes, SCHEMA_VERSION, type Project } from '../domain';
+import { backboneIds, defaultAugment, defaultConfig, defaultGraph, graphNodes, SCHEMA_VERSION, type Project } from '../domain';
 
 const activation = z.enum(['linear', 'relu', 'sigmoid', 'tanh', 'softmax']);
 const key = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
@@ -23,7 +23,7 @@ const layer = z.discriminatedUnion('type', [
   z.looseObject({ ...base, type: z.literal('reshape'), shape: z.array(whole(1, 65_536)).min(1).max(3) }),
   z.looseObject({ ...base, type: z.enum(['gap', 'flatten', 'batchnorm']) }),
 ]);
-export const model = z.looseObject({ name: z.string().max(100), imageSize: whole(16, 160), layers: z.array(layer).max(32) });
+export const model = z.looseObject({ name: z.string().max(100), imageSize: whole(16, 224), backbone: z.enum(backboneIds).optional(), layers: z.array(layer).max(32) });
 export const config = z.looseObject({
   epochs: whole(1, 200), batchSize: whole(1, 128), learningRate: decimal(0.000001, 1), optimizer: z.enum(['adam', 'sgd', 'rmsprop']),
   schedule: z.enum(['constant', 'cosine', 'step']), loss: z.enum(['default', 'mae']), patience: whole(0, 200), seed: whole(0, 2147483600),
@@ -45,7 +45,7 @@ const feature = z.discriminatedUnion('kind', [
   z.looseObject({ name: z.string().max(100), kind: z.literal('category'), values: z.array(z.string().max(8192)).max(64) }),
 ]);
 const preprocess = z.discriminatedUnion('kind', [
-  z.looseObject({ kind: z.literal('image'), size: whole(16, 160) }),
+  z.looseObject({ kind: z.literal('image'), size: whole(16, 224), backbone: z.enum(backboneIds).optional() }),
   z.looseObject({ kind: z.literal('table'), features: z.array(feature).min(1).max(48), inputSize: whole(1, 1024),
     target: z.looseObject({ mean: finite, scale: finite.positive() }).optional() }),
 ]);

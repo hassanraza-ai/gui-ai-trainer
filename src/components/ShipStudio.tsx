@@ -36,7 +36,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
     await action('Preparing model export…', async () => {
       const { exportModel, extensions } = await import('../ml/exports');
       const checkpoint = await getRunCheckpoint(run);
-      const artifact = exportModel(type, project, run, checkpoint);
+      const artifact = await exportModel(type, project, run, checkpoint);
       download(artifact, `${name}${extensions[type]}`, type === 'card' ? 'text/markdown' : 'application/octet-stream');
       if (type === 'tfjs' || type === 'onnx' || type === 'pytorch') update(value => ({ ...value, shipped: true }), false);
       log(`Exported ${formats.find(format => format.type === type)?.title}.`, 'success');
@@ -72,8 +72,10 @@ export default function ShipStudio({ project, update, log, train }: { project: P
         </div>
         {run && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => {
           void action('Preparing static demo…', async () => {
-            const [{ staticDemo }, { tfFiles }, checkpoint] = await Promise.all([import('../ml/demo'), import('../ml/exports'), getRunCheckpoint(run)]);
-            download(await staticDemo(project, tfFiles(run, checkpoint)), `${name}-playground.zip`, 'application/zip');
+            const [{ staticDemo }, exports, checkpoint] = await Promise.all([import('../ml/demo'), import('../ml/exports'), getRunCheckpoint(run)]);
+            const files = exports.tfFiles(run, checkpoint);
+            const onnx = run.model.backbone ? await exports.completeOnnx(run, checkpoint) : undefined;
+            download(await staticDemo(project, { ...files, ...exports.backboneNotices(run) }, onnx), `${name}-playground.zip`, 'application/zip');
             log('Static playground exported.', 'success');
           });
         }}><Package size={16} /> Download static playground</button>}

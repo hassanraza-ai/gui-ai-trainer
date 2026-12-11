@@ -3,6 +3,7 @@ import { ArrowDown, ArrowRight, ArrowUp, Boxes, Code2, Copy, Cpu, Database, Netw
 import { type UpdateProject } from '../App';
 import { formatBytes, isImage, isRegression, outputSize, uid, type Activation, type Layer, type Preprocess, type Project } from '../domain';
 import { imageModels, makePresetModel, tableModels } from '../data/templates';
+import { backbones, backboneNames } from '../ml/backbones';
 import { readRow } from '../data/dataset';
 import { fitTable } from '../ml/preprocess';
 import { graphError, headActivation, inputShape, layerNames, memoryLimit, projectModelInfo } from '../ml/spec';
@@ -80,6 +81,7 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
   }, [image, columns, target, tableUses, project.id, project.task]);
   const shape = inputShape(project, prep?.projectId === project.id ? prep.value : undefined);
   const info = projectModelInfo(project, prep?.projectId === project.id ? prep.value : undefined);
+  const backbone = project.model.backbone && backbones[project.model.backbone];
   const outputs = outputSize(project.task, project.labels);
   const profiles = image ? imageModels : tableModels;
   const activeLayer = project.model.layers.find(layer => layer.id === active);
@@ -112,8 +114,8 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
       {view === 'graph' && <Suspense fallback={<p role="status">Opening graph…</p>}><Pipeline project={project} update={update} /></Suspense>}
       {view === 'spec' && <section className="panel padding"><h2>Model specification</h2><pre className="code-panel">{JSON.stringify({ input: shape, ...project.model, head: { outputs, activation: headActivation(project) } }, null, 2)}</pre></section>}
       {view === 'stack' && <section className="panel padding">
-        <div className="section-title"><div><h2>{project.model.name}</h2><p>Layers run from input to output.</p></div><span className="tile-icon"><Boxes size={19} /></span></div>
-        <div className="layer-terminal"><strong>Input</strong><code>{shapes(shape)}</code></div>
+        <div className="section-title"><div><h2>{project.model.name}</h2><p>{backbone ? 'Edit the layers that train on extracted image features.' : 'Layers run from input to output.'}</p></div><span className="tile-icon"><Boxes size={19} /></span></div>
+        <div className="layer-terminal"><strong>{backbone ? 'Frozen backbone output' : 'Input'}</strong><code>{shapes(shape)}</code></div>
         <ol className="layer-list">
           {info.steps.map(({ layer, output, params, error }, index) => <li key={layer.id} className={layer.id === active ? 'layer-item active' : 'layer-item'}>
             <div className="layer-row">
@@ -147,8 +149,9 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
         <div className="section-title"><h2>Inspector</h2><Cpu size={17} /></div>
         <dl className="shortcuts">
           <div><dt>Input shape</dt><dd className="mono">{shapes(shape)}</dd></div>
-          <div><dt>Parameters</dt><dd className="mono">{info.params.toLocaleString()}</dd></div>
-          <div><dt>Operations / example</dt><dd className="mono">{info.operations.toLocaleString()}</dd></div>
+          {backbone && <div><dt>Frozen parameters</dt><dd className="mono">{backbone.parameters.toLocaleString()}</dd></div>}
+          <div><dt>{backbone ? 'Head parameters' : 'Parameters'}</dt><dd className="mono">{info.params.toLocaleString()}</dd></div>
+          <div><dt>{backbone ? 'Head operations / example' : 'Operations / example'}</dt><dd className="mono">{info.operations.toLocaleString()}</dd></div>
           <div><dt>Training memory estimate</dt><dd className="mono">{formatBytes(info.memory)}</dd></div>
         </dl>
         <div className="meter top-gap" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(estimated)} aria-label="Estimated training budget used"><span style={{ width: `${estimated}%`, minWidth: 3, background: estimated >= 100 ? 'var(--red)' : estimated >= 80 ? 'var(--accent)' : 'var(--green)' }} /></div>
@@ -169,7 +172,8 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
             update(value => ({ ...value, model: makePresetModel(value.task, preset) })); setActive('');
           }}>Reset selected preset</button>
         </div></details>
-        {image && <NumberField label="Square input (px)" value={project.model.imageSize} min={16} max={160} update={imageSize => update(value => ({ ...value, model: { ...value.model, imageSize } }))} />}
+        {backbone && project.model.backbone && <div className="notice"><p>{backboneNames[project.model.backbone]} uses {backbone.size} × {backbone.size} images and downloads {formatBytes(backbone.bytes)} of pretrained weights on first use.</p><small><a href={backbone.source} target="_blank" rel="noreferrer">ImageNet weights · Apache-2.0</a></small></div>}
+        {image && !backbone && <NumberField label="Square input (px)" value={project.model.imageSize} min={16} max={160} update={imageSize => update(value => ({ ...value, model: { ...value.model, imageSize } }))} />}
       </section>
       <details className="panel padding"><summary>Project details</summary><div className="form-stack top-gap">
         <label>Project name<input defaultValue={project.name} key={project.name} maxLength={80} onBlur={event => {

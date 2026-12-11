@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const root = 'dist';
 const index = join(root, 'index.html');
-const policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' http: https:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'";
+const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' http: https:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'";
 const html = await readFile(index, 'utf8');
 await writeFile(index, html.replace('<head>', `<head>
     <meta http-equiv="Content-Security-Policy" content="${policy}" />
@@ -14,6 +14,8 @@ const paths = (await readdir(root, { recursive: true, withFileTypes: true }))
   .map(entry => join(entry.parentPath, entry.name).slice(root.length + 1))
   .sort();
 
+const lazy = paths.filter(path => /\.(onnx|wasm)$/.test(path) || /ort-wasm-.*\.mjs$/.test(path));
+const eager = paths.filter(path => !lazy.includes(path));
 const digest = createHash('sha256');
 for (const path of paths) {
   digest.update(path);
@@ -23,8 +25,10 @@ for (const path of paths) {
 const worker = `'use strict';
 const SCOPE = self.registration.scope;
 const CACHE_PREFIX = 'forge-shell:' + new URL(SCOPE).pathname + ':';
+const RUNTIME_CACHE = 'forge-runtime:' + new URL(SCOPE).pathname;
 const CACHE = CACHE_PREFIX + '${digest.digest('hex').slice(0, 16)}';
-const SHELL = new Set(${JSON.stringify(['./', ...paths])}.map(path => new URL(path, SCOPE).href));
+const LAZY = new Set(${JSON.stringify(lazy)}.map(path => new URL(path, SCOPE).href));
+const SHELL = new Set(${JSON.stringify(['./', ...eager])}.map(path => new URL(path, SCOPE).href));
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([...SHELL])));
@@ -34,6 +38,8 @@ self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const names = await caches.keys();
     await Promise.all(names.filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE).map(name => caches.delete(name)));
+    const runtime = await caches.open(RUNTIME_CACHE);
+    await Promise.all((await runtime.keys()).filter(request => !LAZY.has(request.url)).map(request => runtime.delete(request)));
     await self.clients.claim();
   })());
 });
@@ -43,16 +49,23 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || !request.url.startsWith(SCOPE)) return;
   const url = new URL(request.url);
   const navigation = request.mode === 'navigate';
-  if (!navigation && !SHELL.has(url.href)) return;
+  const onDemand = LAZY.has(url.href);
+  if (!navigation && !onDemand && !SHELL.has(url.href)) return;
   event.respondWith((async () => {
-    const cache = await caches.open(CACHE);
+    const cache = await caches.open(onDemand ? RUNTIME_CACHE : CACHE);
     if (navigation) {
       const shell = await cache.match(new URL('./', SCOPE), { ignoreVary: true });
       if (shell) return shell;
       return fetch(request);
     }
     const asset = await cache.match(request, { ignoreVary: true });
-    return asset || fetch(request);
+    if (asset) return asset;
+    const response = await fetch(request);
+    if (onDemand && response.ok) {
+      try { await cache.put(request, response.clone()); }
+      catch { /* Storage quota does not prevent online use. */ }
+    }
+    return response;
   })());
 });
 `;

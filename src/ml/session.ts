@@ -9,7 +9,9 @@ import type { WorkerRequest, WorkerResponse } from './protocol';
 type Apply = (id: string, apply: (project: Project) => Project, record?: boolean) => void;
 
 export function newModelWorker() {
-  return new Worker(new URL('./train.worker.ts', import.meta.url), { type: 'module', name: 'forge-model' });
+  const worker = new Worker(new URL('./train.worker.ts', import.meta.url), { type: 'module', name: 'forge-model' });
+  askWorker(worker, { type: 'configure', baseUrl: new URL(import.meta.env.BASE_URL, document.baseURI).href });
+  return worker;
 }
 export function askWorker(worker: Worker, request: WorkerRequest) {
   worker.postMessage(request);

@@ -2,6 +2,8 @@ export const SCHEMA_VERSION = '1.0.0';
 export const APP_VERSION = '0.1.0';
 
 export type Task = 'image-classification' | 'image-multilabel' | 'tabular-classification' | 'tabular-regression';
+export const backboneIds = ['mobilenet-v3-small', 'efficientnet-lite0'] as const;
+export type Backbone = typeof backboneIds[number];
 export type Mode = 'design' | 'data' | 'train' | 'evaluate' | 'play' | 'ship';
 export type Split = 'train' | 'val' | 'test';
 export type Activation = 'linear' | 'relu' | 'sigmoid' | 'tanh' | 'softmax';
@@ -31,7 +33,7 @@ export type Layer =
   | { id: string; type: 'activation'; activation: Activation; disabled?: boolean }
   | { id: string; type: 'reshape'; shape: number[]; disabled?: boolean };
 
-export interface ModelSpec { name: string; imageSize: number; layers: Layer[] }
+export interface ModelSpec { name: string; imageSize: number; layers: Layer[]; backbone?: Backbone }
 export interface TrainConfig {
   epochs: number;
   batchSize: number;
@@ -62,7 +64,7 @@ export interface Graph { edges: Array<{ source: GraphNode; target: GraphNode }>;
 
 export type Column = { name: string; kind: 'number' | 'category' };
 export type Feature = { name: string; kind: 'number'; mean: number; scale: number } | { name: string; kind: 'category'; values: string[] };
-export type Preprocess = { kind: 'image'; size: number } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number } };
+export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number } };
 
 export interface Epoch {
   epoch: number;

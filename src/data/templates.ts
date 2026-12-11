@@ -1,4 +1,5 @@
-import { createProject, makeModel, type Layer, type ModelSpec, type Project, type Task, uid } from '../domain';
+import { backboneIds, createProject, makeModel, type Layer, type ModelSpec, type Project, type Task, uid } from '../domain';
+import { backboneNames, backbones } from '../ml/backbones';
 import { zlibSync } from 'fflate';
 import { importImages, seeded, splitDataset, storeTable, type InputImage } from './dataset';
 
@@ -11,13 +12,14 @@ export const templates = [
 ] as const satisfies ReadonlyArray<{ id: string; name: string; task: Task; description: string; color: string }>;
 export type Template = typeof templates[number];
 
-type ConvProfile = 'tiny' | 'balanced' | 'depthwise' | 'dense';
+type ConvProfile = 'tiny' | 'balanced' | 'depthwise' | 'dense' | typeof backboneIds[number];
 type DenseProfile = 'compact' | 'wide' | 'regularized';
 export const imageModels: ReadonlyArray<{ id: ConvProfile; name: string; description: string }> = [
   { id: 'tiny', name: 'Tiny CNN', description: 'A quick start for small images' },
   { id: 'balanced', name: 'Balanced CNN', description: 'Three convolution blocks and normalization' },
   { id: 'depthwise', name: 'Depthwise CNN', description: 'Mobile-style separable convolutions' },
   { id: 'dense', name: 'Pixel MLP', description: 'A fully connected image baseline' },
+  ...backboneIds.map(id => ({ id, name: backboneNames[id], description: 'Frozen ImageNet feature extractor with a trainable head' })),
 ];
 export const tableModels: ReadonlyArray<{ id: DenseProfile; name: string; description: string }> = [
   { id: 'compact', name: 'Tabular MLP', description: 'A small general-purpose baseline' },
@@ -31,6 +33,10 @@ export function makePresetModel(task: Task, profile: string): ModelSpec {
   const pool = (): Layer => ({ id: uid(), type: 'maxpool', size: 2 });
   const dense = (units: number): Layer => ({ id: uid(), type: 'dense', units, activation: 'relu' });
   const drop = (rate: number): Layer => ({ id: uid(), type: 'dropout', rate });
+  const backbone = backboneIds.find(id => id === profile);
+  if (backbone && task.startsWith('image-')) {
+    return { name: backboneNames[backbone], backbone, imageSize: backbones[backbone].size, layers: [dense(96), drop(0.15)] };
+  }
   if (profile === 'balanced') return { name: 'Balanced CNN', imageSize: 48, layers: [conv(12), pool(), conv(24), { id: uid(), type: 'batchnorm' }, pool(), conv(32), { id: uid(), type: 'gap' }, dense(32), drop(0.15)] };
   if (profile === 'depthwise') return { name: 'Depthwise CNN', imageSize: 48, layers: [conv(16, 2), { id: uid(), type: 'depthwise', filters: 1, kernel: 3, stride: 2, activation: 'relu' }, conv(24), { id: uid(), type: 'depthwise', filters: 1, kernel: 3, stride: 2, activation: 'relu' }, { id: uid(), type: 'gap' }, dense(24)] };
   if (profile === 'dense') return { name: 'Pixel MLP', imageSize: 24, layers: [{ id: uid(), type: 'flatten' }, dense(48), drop(0.1), dense(24)] };

@@ -1,0 +1,18 @@
+{
+  "mobilenet-v3-small": {
+    "features": 1024,
+    "parameters": 1517856,
+    "size": 224,
+    "sha256": "cd694cdb9d30dcdeb6e7618d0f103a66c775831ad5bbbecb64f23a51d71f11cb",
+    "source": "https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k/tree/76b303ec28c466e9df37f4745dfb7aef20ab87ae",
+    "bytes": 6086049
+  },
+  "efficientnet-lite0": {
+    "features": 1280,
+    "parameters": 3371008,
+    "size": 224,
+    "sha256": "8f2030bbfef9778fee768c1680ab0b8aa0cbe1740c3e1473207b216c8f75543c",
+    "source": "https://huggingface.co/timm/tf_efficientnet_lite0.in1k/tree/e074755b39c3cd8ca77d917a7cfb62e70da6bf88",
+    "bytes": 13517497
+  }
+}

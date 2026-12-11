@@ -1,6 +1,8 @@
 import { onnx } from 'onnx-proto';
+import apache from '../../LICENSE?raw';
 import type { Checkpoint } from '../data/db';
 import { isRegression, type Activation, type Layer, type Run } from '../domain';
+import { backbones } from './backbones';
 import { headActivation, inspectModel } from './spec';
 
 type Tensor = { name: string; shape: number[]; values: Float32Array<ArrayBuffer> };
@@ -25,6 +27,7 @@ export function checkpointWeights(checkpoint: Checkpoint): Tensor[] {
 }
 
 export function runInput(run: Run) {
+  if (run.preprocess?.kind === 'image' && run.preprocess.backbone) return [backbones[run.preprocess.backbone].features];
   if (run.preprocess?.kind === 'image') return [run.preprocess.size, run.preprocess.size, 3];
   if (run.preprocess?.kind === 'table') return [run.preprocess.inputSize];
   throw new Error('This checkpoint has no input manifest.');
@@ -37,7 +40,7 @@ const int = (name: string, value: number): onnx.IAttributeProto => ({ name, type
 const float = (name: string, value: number): onnx.IAttributeProto => ({ name, type: attribute.FLOAT, f: value });
 const string = (name: string, value: string): onnx.IAttributeProto => ({ name, type: attribute.STRING, s: new TextEncoder().encode(value) });
 
-export function toOnnx(run: Run, checkpoint: Checkpoint) {
+export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer) {
   const shape = runInput(run);
   const outputs = isRegression(run.task) ? 1 : run.labels.length;
   const validated = inspectModel(run.model, shape, outputs, 1);
@@ -136,6 +139,29 @@ export function toOnnx(run: Run, checkpoint: Checkpoint) {
     graph: { name: run.model.name, node: nodes, initializer: initializers, input: [descriptor('input', shape)], output: [descriptor('prediction', [outputs])] },
     metadataProps: [{ key: 'forge.preprocess', value: JSON.stringify(run.preprocess) }, { key: 'forge.labels', value: JSON.stringify(run.labels.map(label => label.name)) }, { key: 'forge.task', value: run.task }],
   };
+  if (run.model.backbone) {
+    if (!backbone) throw new Error('The pretrained weights are required to export the complete model.');
+    const source = onnx.ModelProto.decode(new Uint8Array(backbone));
+    const graph = source.graph;
+    if (!graph || graph.input?.length !== 1 || graph.input[0].name !== 'input' || graph.output?.length !== 1 ||
+        graph.output[0].name !== 'features' || source.opsetImport.length !== 1 ||
+        Number(source.opsetImport[0].version) !== 13) throw new Error('The pretrained backbone has an incompatible ONNX graph.');
+    const name = (value: string) => value === 'input' ? 'features' : value === 'prediction' ? value : `forge_head/${value}`;
+    model.graph = {
+      name: run.model.name,
+      input: graph.input,
+      output: model.graph!.output,
+      initializer: [...graph.initializer ?? [], ...initializers.map(param => ({ ...param, name: name(param.name!) }))],
+      node: [...graph.node ?? [], ...nodes.map(layer => ({
+        ...layer, input: layer.input?.map(name), output: layer.output?.map(name),
+      }))],
+    };
+    model.metadataProps!.push(
+      { key: 'forge.backbone', value: backbones[run.model.backbone].source },
+      { key: 'forge.backbone.notice', value: 'Original weights by the timm contributors. Forge removed the classifier and converted the frozen extractor to ONNX.' },
+      { key: 'forge.backbone.license', value: apache },
+    );
+  }
   const error = onnx.ModelProto.verify(model);
   if (error) throw new Error(error);
   return new Uint8Array(onnx.ModelProto.encode(model).finish());

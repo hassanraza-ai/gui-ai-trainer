@@ -107,3 +107,46 @@ test('PyTorch archive contains weights and an inference program', async () => {
     model.dispose();
   }
 });
+
+test.each(['mobilenet-v3-small', 'efficientnet-lite0'] as const)('frozen %s embeddings match the full portable model', async id => {
+  const [{ readFile, mkdir, writeFile }, { backbones, backboneFile }, { createHash }] = await Promise.all([
+    import('node:fs/promises'), import('../src/ml/backbones'), import('node:crypto'),
+  ]);
+  const source = await readFile(`public/backbones/${backboneFile(id)}`);
+  expect(createHash('sha256').update(source).digest('hex')).toBe(backbones[id].sha256);
+  const bytes = new Uint8Array(source).buffer;
+  const project = createProject(id, 'image-classification');
+  project.labels = ['One', 'Two', 'Three'].map(makeLabel);
+  project.model = makePresetModel(project.task, id);
+  const run = runFor(project);
+  run.preprocess = { kind: 'image', size: backbones[id].size, backbone: id };
+  const { size, features } = backbones[id];
+  const shape = [1, size, size, 3];
+  const input = Float32Array.from({ length: size * size * 3 }, (_value, index) => (index % 251) / 250);
+  const tensor = new ort.Tensor('float32', input, shape);
+  const encoder = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+  const model = buildModel(run.model, [features], 3, project.task, run.config);
+  const checkpoint = await saveModel(model, run.id, 1);
+  const complete = toOnnx(run, checkpoint, bytes);
+  const fused = await ort.InferenceSession.create(complete.buffer, { executionProviders: ['wasm'] });
+  try {
+    const embedding = (await encoder.run({ input: tensor })).features.data as Float32Array;
+    expect(embedding.length).toBe(features);
+    expect(embedding.some(value => Math.abs(value) > 0.01)).toBe(true);
+    const prediction = (await fused.run({ input: tensor })).prediction.data as Float32Array;
+    const expected = tf.tidy(() => (model.predict(tf.tensor2d(embedding, [1, features])) as tf.Tensor).dataSync());
+    prediction.forEach((value, index) => expect(Math.abs(value - expected[index])).toBeLessThan(0.0002));
+    if (process.env.FORGE_EXPORT_FIXTURES) {
+      const folder = process.env.FORGE_EXPORT_FIXTURES;
+      await mkdir(folder, { recursive: true });
+      await writeFile(`${folder}/${id}.onnx`, complete);
+      await writeFile(`${folder}/${id}.zip`, zipSync(pytorchFiles(run, checkpoint, bytes), { level: 0 }));
+      await writeFile(`${folder}/${id}.json`, JSON.stringify({ shape, input: Array.from(input), expected: Array.from(expected) }));
+    }
+  } finally {
+    await fused.release();
+    await encoder.release();
+    model.optimizer.dispose();
+    model.dispose();
+  }
+}, 45_000);

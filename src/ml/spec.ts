@@ -1,5 +1,7 @@
 import { isImage, isRegression, outputSize, type Graph, type GraphNode, type Layer, type ModelSpec, type Preprocess, type Project } from '../domain';
 
+import { backbones } from './backbones';
+
 export const layerNames: Record<Layer['type'], string> = {
   conv: 'Conv2D', depthwise: 'Depthwise Conv2D', maxpool: 'Max Pool', avgpool: 'Average Pool', gap: 'Global Average Pool',
   flatten: 'Flatten', dense: 'Dense', dropout: 'Dropout', batchnorm: 'Batch Normalization', activation: 'Activation', reshape: 'Reshape',
@@ -51,7 +53,12 @@ function applyLayer(shape: number[], layer: Layer): { shape: number[]; params: n
 }
 
 export function inputShape(project: Project, preprocess?: Preprocess) {
-  if (isImage(project.task)) return [project.model.imageSize, project.model.imageSize, 3];
+  if (isImage(project.task)) {
+    const backbone = preprocess?.kind === 'image' ? preprocess.backbone : project.model.backbone;
+    if (backbone) return [backbones[backbone].features];
+    const size = preprocess?.kind === 'image' ? preprocess.size : project.model.imageSize;
+    return [size, size, 3];
+  }
   if (preprocess?.kind === 'table') return [preprocess.inputSize];
   return [Math.max(1, project.columns.filter(column => column.name !== project.target).length)];
 }
@@ -129,7 +136,12 @@ export function usesAugmentation(graph: Graph) {
 }
 
 export function projectModelInfo(project: Project, preprocess?: Preprocess) {
-  return inspectModel(project.model, inputShape(project, preprocess), outputSize(project.task, project.labels), project.config.batchSize);
+  const info = inspectModel(project.model, inputShape(project, preprocess), outputSize(project.task, project.labels), project.config.batchSize);
+  const backbone = project.model.backbone && backbones[project.model.backbone];
+  if (!backbone) return info;
+  const error = !isImage(project.task) || project.model.imageSize !== backbone.size ? 'The pretrained backbone needs 224 × 224 image input.' : info.error;
+  return { ...info, error, memory: info.memory + backbone.bytes * 2 + 64 * 1024 ** 2 };
+
 }
 
 export function headActivation(project: Pick<Project, 'task'>) {

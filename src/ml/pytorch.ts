@@ -17,6 +17,14 @@ class ForgeModel(torch.nn.Module):
         super().__init__()
         folder = Path(folder) if folder else Path(__file__).parent
         self.manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        self.backbone = None
+        if self.manifest["model"].get("backbone"):
+            import onnxruntime as ort
+
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = 1
+            options.inter_op_num_threads = 1
+            self.backbone = ort.InferenceSession(str(folder / "backbone.onnx"), sess_options=options, providers=["CPUExecutionProvider"])
         self.weights = torch.nn.ParameterDict({
             name.replace(".", "_"): torch.nn.Parameter(value, requires_grad=False)
             for name, value in load_file(str(folder / "weights.safetensors")).items()
@@ -40,6 +48,9 @@ class ForgeModel(torch.nn.Module):
         }[activation](x)
 
     def forward(self, x):
+        if self.backbone is not None:
+            features = self.backbone.run(["features"], {"input": x.detach().cpu().numpy()})[0]
+            x = torch.from_numpy(features).to(x.device)
         for spec in self.manifest["model"]["layers"]:
             if spec.get("disabled"):
                 continue
@@ -123,7 +134,7 @@ if __name__ == "__main__":
         print(json.dumps(model(x).tolist()))
 `;
 
-export function pytorchFiles(run: Run, checkpoint: Checkpoint) {
+export function pytorchFiles(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer): Record<string, Uint8Array> {
   const tensors = checkpointWeights(checkpoint);
   const metadata: Record<string, { dtype: string; shape: number[]; data_offsets: [number, number] }> = {};
   let count = 0;
@@ -147,7 +158,8 @@ export function pytorchFiles(run: Run, checkpoint: Checkpoint) {
     'model.py': strToU8(python),
     'weights.safetensors': packed,
     'manifest.json': strToU8(JSON.stringify({ task: run.task, model: run.model, activation, preprocessing: run.preprocess, labels: run.labels.map(label => label.name) }, null, 2)),
-    'requirements.txt': strToU8('torch\nsafetensors\nnumpy\nPillow\n'),
+    'requirements.txt': strToU8('torch\nsafetensors\nnumpy\nPillow\n' + (backbone ? 'onnxruntime\n' : '')),
+    ...(backbone ? { 'backbone.onnx': new Uint8Array(backbone) } : {}),
     'README.md': strToU8('# Forge PyTorch export\n\nInstall with `pip install -r requirements.txt`. Run `python model.py path/to/image.png` for image models or pass a JSON object of feature names and values for tabular models. The output order is in manifest.json.\n'),
   };
 }
