@@ -7,6 +7,7 @@ import { elements } from './spec';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 
 const scope = self as DedicatedWorkerGlobalScope;
+const graphicsFailure = /webgl|gpu|glsl|context lost|framebuffer|texture size|render target|not enough space for an image/i;
 let stopped = false;
 let paused = false;
 let pauseResolve: (() => void) | undefined;
@@ -102,8 +103,8 @@ function learningRate(run: Run, epoch: number) {
   return base;
 }
 
-async function train(project: Project, run: Run, checkpoint?: Checkpoint) {
-  const backend = await setBackend(run.config.backend);
+async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu = false) {
+  const backend = await setBackend(useCpu ? 'cpu' : run.config.backend);
   send({ type: 'state', status: 'running', message: `Preparing on TensorFlow.js ${backend === 'cpu' ? 'CPU' : 'WebGL'}`, backend });
   const aug = run.augment;
   const prepared = await prepare(project, aug, message => send({ type: 'progress', message }), () => stopped, checkpoint?.progress?.preprocess ?? run.preprocess);
@@ -165,6 +166,15 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint) {
       computed = await predictions(model, scored.slice(0, 3000), preprocess, shape, config.batchSize);
     }
     send({ type: 'finish', status: stopped ? 'stopped' : 'completed', message: stopped ? 'Training stopped.' : reason, predictions: computed, evaluatedOn });
+  } catch (error) {
+    if (backend !== 'webgl' || useCpu || stopped || !graphicsFailure.test(errorMessage(error))) throw error;
+    model?.optimizer?.dispose();
+    model?.dispose();
+    model = undefined;
+    const latest = (await db.checkpoints.where('runId').equals(run.id).sortBy('epoch')).at(-1) ?? checkpoint;
+    send({ type: 'state', status: paused ? 'paused' : 'running', message: 'WebGL failed. Continuing on CPU.', backend: 'cpu' });
+    if (latest?.progress) send({ type: 'restore', epoch: latest.epoch, metrics: latest.progress.metrics, bestEpoch: latest.progress.bestEpoch, preprocess: latest.progress.preprocess });
+    await train(project, run, latest, true);
   } finally {
     model?.optimizer?.dispose();
     model?.dispose();

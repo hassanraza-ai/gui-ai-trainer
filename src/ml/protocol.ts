@@ -10,6 +10,7 @@ export type WorkerRequest =
 export type WorkerResponse =
   | { type: 'state'; status: 'running' | 'paused'; message: string; backend?: string; preprocess?: Preprocess }
   | { type: 'progress'; message: string; fraction?: number }
+  | { type: 'restore'; epoch: number; metrics: Epoch[]; bestEpoch: number; preprocess: Preprocess }
   | { type: 'epoch'; metric: Epoch; bestEpoch: number; predictions: Prediction[] }
   | { type: 'finish'; status: 'completed' | 'stopped'; message: string; predictions: Prediction[]; evaluatedOn?: 'train' | 'val' }
   | { type: 'error'; message: string; id?: number }

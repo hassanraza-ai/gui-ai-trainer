@@ -99,3 +99,20 @@ export async function forgetProject(project: Project) {
     // The fallback has already been removed in the transaction.
   }
 }
+
+export async function clearWorkspaceData() {
+  await db.transaction('rw', db.projects, db.checkpoints, db.assets, db.preferences, async () => {
+    await db.projects.clear();
+    await db.checkpoints.clear();
+    await db.assets.clear();
+    await db.preferences.clear();
+  });
+  if (navigator.storage?.getDirectory) {
+    const root = await navigator.storage.getDirectory().catch(() => undefined);
+    if (root) {
+      await root.removeEntry('forge-assets', { recursive: true }).catch(error => {
+        if ((error as DOMException).name !== 'NotFoundError') throw error;
+      });
+    }
+  }
+}

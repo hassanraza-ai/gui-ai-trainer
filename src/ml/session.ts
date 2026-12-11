@@ -91,8 +91,10 @@ export function useTrainingSession(write: Apply, log: Log) {
         } else if (data.type === 'progress') {
           setMessage(data.message);
           if (data.fraction !== undefined) setFraction(data.fraction);
+        } else if (data.type === 'restore') {
+          patch(item => ({ ...item, checkpoint: data.epoch, metrics: data.metrics, bestEpoch: data.bestEpoch, preprocess: data.preprocess }));
         } else if (data.type === 'epoch') {
-          patch(item => ({ ...item, checkpoint: data.metric.epoch, bestEpoch: data.bestEpoch, metrics: [...item.metrics, data.metric], predictions: data.predictions }));
+          patch(item => ({ ...item, checkpoint: data.metric.epoch, bestEpoch: data.bestEpoch, metrics: [...item.metrics.filter(metric => metric.epoch < data.metric.epoch), data.metric], predictions: data.predictions }));
           log(`Epoch ${data.metric.epoch} · loss ${data.metric.loss.toFixed(4)} · ${data.metric.samplesPerSecond.toFixed(0)} examples/s`);
         } else if (data.type === 'finish') {
           patch(item => ({ ...item, status: data.status, predictions: data.predictions.length ? data.predictions : item.predictions, evaluatedOn: data.evaluatedOn }));
@@ -113,7 +115,7 @@ export function useTrainingSession(write: Apply, log: Log) {
       askWorker(activeWorker, { type: 'train', project: input, run, resume: checkpoint });
     } catch (error) {
       const message = errorMessage(error);
-      if (activeWorker) patch(item => ({ ...item, status: 'failed', error: message }));
+      if (run) patch(item => ({ ...item, status: 'failed', error: message }));
       log(message, 'error');
       dispose();
     }

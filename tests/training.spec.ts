@@ -51,7 +51,7 @@ test('model can be evaluated and played, exported as ONNX, and restored from a b
   await expect(page.getByRole('heading', { name: 'Confusion matrix' })).toBeVisible();
   await page.getByRole('button', { name: 'Evaluate test split' }).click();
   await expect(page.getByText(/Held-out test split/)).toBeVisible();
-  await page.getByRole('button', { name: 'Open Play' }).click();
+  await page.getByRole('button', { name: 'Open Play', exact: true }).click();
   await page.getByRole('button', { name: 'Try an example' }).click();
   await expect(page.getByRole('meter', { name: /confidence/ })).toHaveCount(3);
   await page.getByRole('button', { name: 'Save as test' }).click();
@@ -87,4 +87,26 @@ test('model can be evaluated and played, exported as ONNX, and restored from a b
   await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Play', exact: true }).click();
   await page.getByRole('button', { name: 'Try an example' }).click();
   await expect(page.getByRole('meter', { name: /confidence/ })).toHaveCount(3);
+});
+
+test('multi-label images expose class thresholds and tabular regression predicts a scalar', async ({ page }) => {
+  await openTemplate(page, 'Badge tagger');
+  await configureTraining(page, 1);
+  await page.getByRole('button', { name: 'Train model' }).click();
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Evaluate checkpoint' }).click();
+  await expect(page.getByText('Exact-match accuracy', { exact: true })).toBeVisible();
+  await page.getByRole('slider', { name: /Label threshold/ }).fill('0.75');
+  await expect(page.getByText('0.75', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Forge workspace' }).click();
+
+  await openTemplate(page, 'Energy estimator');
+  await configureTraining(page, 4);
+  await page.getByRole('button', { name: 'Train model' }).click();
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Evaluate checkpoint' }).click();
+  await expect(page.getByRole('heading', { name: 'Prediction errors' })).toBeVisible();
+  await page.getByRole('button', { name: 'Open Play', exact: true }).click();
+  await page.getByRole('button', { name: 'Try an example' }).click();
+  await expect(page.getByLabel('Predicted value')).toHaveText(/^-?\d+\.\d{3}$/);
 });

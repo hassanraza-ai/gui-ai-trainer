@@ -1,38 +1,43 @@
 # Forge — GUI AI Trainer
 
-A browser-based, local-first studio for training small AI models — built like a game engine.
+Forge is a local-first studio for building, training, evaluating, and exporting small machine-learning models in a browser.
 
-> **Vision:** assemble data, train a model on your own GPU, test it live, and ship it anywhere. No accounts, no uploads, no lock-in.
+**[Open Forge](https://hassanraza-ai.github.io/gui-ai-trainer/)** · **[Product and roadmap](PLAN.md)** · **[Release verification](docs/beta-verification.md)**
 
-## Start here
+## Train a first model
 
-**[Read the full product and technical plan →](PLAN.md)**
+1. Open **Shape sorter** for images or **Flower classifier** for CSV data. The templates generate examples locally.
+2. Open **Train** and select **Train model**. The model runs in a dedicated worker. Loss, validation scores, and checkpoints appear by epoch.
+3. Open **Evaluate** to inspect its predictions. Select **Evaluate test split** to evaluate the held-out examples.
+4. Open **Play** and select **Try an example**, or provide your own input.
+5. Open **Ship** to download ONNX, TensorFlow.js, or PyTorch files. Download a `.forja` backup to keep your dataset and checkpoints.
 
-The plan covers:
+Forge supports single-label and multi-label image classification, tabular classification, and tabular regression. Select **New project** to start from your own images or CSV. With a folder import, the immediate parent folder names the label. Split locks preserve membership when you apply a new split. The Play view accepts camera frames and images or individual tabular values.
 
-- The "game engine for AI" thesis and UX model
-- Competitive landscape and the gap Forge fills
-- Personas, jobs-to-be-done, and the 10-minute onboarding path
-- v1 scope and the model-support roadmap
-- Architecture: React editor, Web Workers, TFJS/WebGPU training, OPFS storage, ONNX export
-- GitHub Pages hosting constraints (1 GB site, 100 GB bandwidth, no custom headers) and workarounds
-- Feasibility matrix, performance budgets, and the honest limits of browser training
-- Security, privacy, licensing, testing, delivery plan, costs, metrics, and risks
+## Browser support
 
-## The short version
+The training worker tries TensorFlow.js WebGL and falls back to CPU. Camera access and durable storage require a secure context such as HTTPS or localhost. The production site caches the editor and worker for offline use after the first successful load. Export backups for important projects because browser storage can be cleared or evicted.
 
-| Decision | Choice |
-|---|---|
-| Hosting | GitHub Pages (static PWA) + GitHub Actions |
-| Frontend | React + TypeScript + Vite + Tailwind + React Flow |
-| v1 training | TensorFlow.js (WebGL backend) |
-| Inference / Play | ONNX Runtime Web + transformers.js |
-| Storage | OPFS + IndexedDB + Cache API |
-| v1 tasks | Image classification + tabular |
-| Export | TFJS, ONNX, PyTorch |
-| Heavy jobs | Optional Colab/Modal Compute Bridge |
-| License | Apache-2.0 |
+## Development
 
-## Status
+Use Node.js 24 and npm. From this folder:
 
-Draft v1.0 — December 2026. The next step is Phase 0: validate the training runtime and the ONNX round-trip with small technical spikes before building the editor shell.
+```bash
+npm ci
+npm run dev
+```
+
+Build, verify exported models, and run the browser tests:
+
+```bash
+npm run build
+npm test
+npx playwright install chromium
+npm run test:e2e
+```
+
+The browser tests serve the built app from `/gui-ai-trainer/`, the same prefix used by GitHub Pages. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use an existing Chromium executable. CI also checks generated ONNX files with the Python checker and compares generated PyTorch output to the TensorFlow.js reference.
+
+## License
+
+Apache-2.0 for the application. The five demos generate synthetic examples and do not fetch third-party datasets. You control the rights to your own datasets and exports.

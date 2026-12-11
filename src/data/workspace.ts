@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { db, forgetProject } from './db';
+import { clearWorkspaceData, db, forgetProject } from './db';
 import { errorMessage, uid, type Project } from '../domain';
 
 type Update = (current: Project) => Project;
@@ -118,9 +118,21 @@ export function useWorkspace() {
     if (activeId === project.id) select(null);
   }
 
+  async function reset() {
+    await pending.current;
+    await clearWorkspaceData();
+    currentProjects.current = [];
+    histories.clear();
+    versions.clear();
+    setProjects([]);
+    setActiveId(null);
+    setSaveError('');
+    setSaveState('saved');
+  }
+
   const history = active && histories.get(active.id);
   return {
-    projects, active, saveState, saveError, select, add, update, duplicate, remove, historyCounter,
+    projects, active, saveState, saveError, select, add, update, duplicate, remove, reset, historyCounter,
     canUndo: Boolean(history && history.past.length), canRedo: Boolean(history && history.future.length),
     undo: () => traverse('undo'), redo: () => traverse('redo'),
     retry: () => active && persist(active),

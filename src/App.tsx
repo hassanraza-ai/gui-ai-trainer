@@ -5,7 +5,7 @@ import {
   CircleHelp, Command, Database, FolderOpen, HardDrive, FileUp, House, Layers3, Menu, Moon, PanelLeftClose,
   Play, Plus, Redo2, Shapes, Grid2X2, Tags, Flower2, Zap, ScanLine, Settings2, Sun, Terminal, Undo2, X,
 } from 'lucide-react';
-import { createProject, errorMessage, modeLabels, taskNames, type Mode, type Project, type Task } from './domain';
+import { createProject, errorMessage, formatBytes, modeLabels, taskNames, type Mode, type Project, type Task } from './domain';
 import { useWorkspace } from './data/workspace';
 import { Guide, helpPages } from './components/Guide';
 import { useTrainingSession } from './ml/session';
@@ -74,6 +74,31 @@ function CreateDialog({ close, create }: { close: () => void; create: (project: 
   </Modal>;
 }
 
+function StorageSettings({ canClear, clear, log }: { canClear: boolean; clear: () => void; log: Log }) {
+  const [estimate, setEstimate] = useState<StorageEstimate>();
+  const [persistent, setPersistent] = useState(false);
+  useEffect(() => {
+    let ready = true;
+    void navigator.storage?.estimate().then(value => { if (ready) setEstimate(value); }).catch(() => undefined);
+    void navigator.storage?.persisted().then(value => { if (ready) setPersistent(value); }).catch(() => undefined);
+    return () => { ready = false; };
+  }, []);
+  return <section className="form-stack help-section">
+    <h3>Local storage</h3>
+    {estimate?.usage !== undefined && estimate.quota !== undefined && <p className="muted">{formatBytes(estimate.usage)} used out of an estimated {formatBytes(estimate.quota)} for this site.</p>}
+    <p className="muted">{persistent ? 'This browser has granted persistent storage.' : 'Back up important projects before clearing browser storage.'}</p>
+    <div className="row-actions storage-actions">
+      {!persistent && navigator.storage?.persist && <button className="button small" onClick={() => {
+        void navigator.storage.persist().then(value => {
+          setPersistent(value);
+          if (!value) log('This browser manages storage automatically. Download a backup for important projects.', 'info');
+        }).catch(error => log(errorMessage(error), 'error'));
+      }}>Request persistent storage</button>}
+      <button className="button small danger" disabled={!canClear} onClick={clear}>Clear workspace data</button>
+    </div>
+  </section>;
+}
+
 export function App() {
   const ws = useWorkspace();
   const project = ws.active;
@@ -90,11 +115,18 @@ export function App() {
   const [logs, setLogs] = useState<{ message: string; level: string; at: string }[]>([]);
   const [error, setError] = useState('');
   const [remove, setRemove] = useState<Project>();
+  const [clearData, setClearData] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [building, setBuilding] = useState<string>();
   const starting = useRef(false);
   const importInput = useRef<HTMLInputElement>(null);
   const [importStatus, setImportStatus] = useState('');
   const [recipe, setRecipe] = useState(() => location.hash.startsWith('#recipe=') ? location.hash.slice(8) : '');
+  useEffect(() => {
+    const changed = () => setRecipe(location.hash.startsWith('#recipe=') ? location.hash.slice(8) : '');
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
   function dismissRecipe() {
     history.replaceState(history.state, '', location.pathname + location.search);
     setRecipe('');
@@ -315,14 +347,25 @@ export function App() {
       }}>Open recipe</button>
     </div></Modal>}
     {dialog === 'create' && <CreateDialog close={close} create={async item => { await ws.add(item); show('design'); log(`Created ${item.name}`, 'success'); }} />}
-    {dialog === 'settings' && <Modal title="Workspace settings" close={close}><div className="form-stack"><label>Appearance<select value={theme} onChange={event => setTheme(event.target.value as Theme)}><option value="dark">Dark</option><option value="light">Light</option><option value="contrast">High contrast</option></select></label><p className="muted">Projects, datasets, and trained models are stored in this browser profile.</p></div></Modal>}
+    {dialog === 'settings' && <Modal title="Workspace settings" close={close}><div className="form-stack"><label>Appearance<select value={theme} onChange={event => setTheme(event.target.value as Theme)}><option value="dark">Dark</option><option value="light">Light</option><option value="contrast">High contrast</option></select></label><p className="muted">Projects, datasets, and trained models are stored in this browser profile.</p>
+      <StorageSettings canClear={!training.context && !building && !importStatus} clear={() => { close(); setClearData(true); }} log={log} />
+    </div></Modal>}
+    {clearData && <Modal title="Clear local workspace?" close={() => { if (!resetting) setClearData(false); }}>
+      <p className="muted">This deletes all Forge projects, examples, saved tests, and checkpoints in this browser profile. Download backups before continuing.</p>
+      <div className="modal-actions"><button className="button" disabled={resetting} onClick={() => setClearData(false)}>Keep workspace</button>
+        <button className="button danger" disabled={resetting || Boolean(training.context)} onClick={() => {
+          setResetting(true);
+          void ws.reset().then(() => { setClearData(false); log('Local workspace cleared.', 'success'); })
+            .catch(error => log(errorMessage(error), 'error')).finally(() => setResetting(false));
+        }}>{resetting ? 'Clearing…' : 'Clear local workspace'}</button></div>
+    </Modal>}
     {dialog === 'help' && <Modal title="Keyboard shortcuts" close={close}><dl className="shortcuts"><div><dt>Search commands</dt><dd><kbd>Ctrl / ⌘ K</kbd></dd></div><div><dt>Undo or redo edits</dt><dd><kbd>Ctrl / ⌘ Z</kbd> <kbd>Shift</kbd></dd></div><div><dt>Switch editor modes</dt><dd><kbd>1 – 6</kbd></dd></div><div><dt>Start training</dt><dd><kbd>R</kbd></dd></div><div><dt>Pause or resume training</dt><dd><kbd>Space</kbd></dd></div><div><dt>Show shortcuts</dt><dd><kbd>?</kbd></dd></div></dl></Modal>}
     {(dialog === 'guide' || dialog === 'privacy' || dialog === 'terms') && <Modal title={helpPages[dialog].title} close={close}>
       <p className="muted">{helpPages[dialog].description}</p>
       <div className="flow-stack top-gap">{helpPages[dialog].sections.map(([heading, body]) => <section className="help-section" key={heading}><h3>{heading}</h3><p>{body}</p></section>)}</div>
     </Modal>}
     {dialog === 'palette' && <Modal title="Search commands" close={close}><form className="form-stack" onSubmit={event => { event.preventDefault(); commands[0]?.action(); }}><input autoFocus placeholder="Find an action…" aria-label="Find an action" value={query} onChange={event => setQuery(event.target.value)} /><div className="commands">{commands.map(item => { const Icon = item.icon; return <button key={item.name} type="button" onClick={item.action}><Icon size={17} />{item.name}<ChevronRight size={15} /></button>; })}{!commands.length && <p className="muted">No matching actions.</p>}</div></form></Modal>}
-    {remove && <Modal title="Delete project?" close={() => setRemove(undefined)}><p className="muted">{remove.name} and its model checkpoints will be deleted from this browser.</p><div className="modal-actions"><button className="button" onClick={() => setRemove(undefined)}><ArrowLeft size={15} /> Keep project</button><button className="button danger" onClick={() => { const item = remove; setRemove(undefined); void ws.remove(item).catch(cause => log(errorMessage(cause), 'error')); }}>Delete project</button></div></Modal>}
+    {remove && <Modal title="Delete project?" close={() => setRemove(undefined)}><p className="muted">{remove.name} and its model checkpoints will be deleted from this browser.</p><div className="modal-actions"><button className="button" onClick={() => setRemove(undefined)}><ArrowLeft size={15} /> Keep project</button><button className="button danger" onClick={() => { const item = remove; setRemove(undefined); if (training.context?.projectId === item.id) { log('Stop the active run before deleting its project.', 'error'); return; } void ws.remove(item).catch(cause => log(errorMessage(cause), 'error')); }}>Delete project</button></div></Modal>}
     <div className="sr-only" role="status">{logs.at(-1)?.message}</div>
   </div>;
 }

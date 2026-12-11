@@ -211,7 +211,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
         const next = { ...value, columns, target, labels: outcome.labels, samples: [...value.samples, ...outcome.samples] };
         return { ...next, samples: project.samples.length ? next.samples : splitDataset(next, 0.7, 0.15) };
       });
-      const message = `${outcome.samples.length} rows imported · ${outcome.duplicates} duplicates · ${outcome.missing} missing or invalid targets`;
+      const message = `${outcome.samples.length} rows imported · ${outcome.duplicates} duplicate${outcome.duplicates === 1 ? '' : 's'} · ${outcome.missing} missing or invalid targets`;
       setResult(message);
       log(message);
     });

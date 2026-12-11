@@ -31,7 +31,61 @@ test('CSV import applies in-browser preprocessing and rejects duplicate rows', a
   await page.getByRole('button', { name: 'Choose CSV', exact: true }).click();
   await (await chooser).setFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from('x,color,label\n1,red,A\n2,orange,A\n3,orange,A\n4,blue,B\n5,blue,B\n6,green,B\n1,red,A\n') });
   await page.getByRole('button', { name: 'Import rows', exact: true }).click();
-  await expect(page.getByText(/6 rows imported · 1 duplicates/)).toBeVisible();
+  await expect(page.getByRole('main').getByText(/6 rows imported · 1 duplicate/)).toBeVisible();
   await page.getByRole('button', { name: 'Model design' }).click();
   await expect(page.getByRole('heading', { name: 'Inspector' })).toBeVisible();
+});
+
+test('imports and labels 500 images from class folders in one ZIP', async ({ page }) => {
+  const { zipSync } = await import('fflate');
+  const entries = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 28;
+    const ctx = canvas.getContext('2d')!;
+    return Array.from({ length: 500 }, (_item, index) => {
+      const channel = index % 2 ? 'Square' : 'Circle';
+      ctx.fillStyle = `rgb(${index % 256}, ${Math.floor(index / 256)}, 50)`;
+      ctx.fillRect(0, 0, 28, 28);
+      ctx.fillStyle = 'white';
+      if (channel === 'Square') ctx.fillRect(4, 4, 20, 20);
+      else {
+        ctx.beginPath();
+        ctx.arc(14, 14, 10, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+      return [`${channel}/img-${index}.png`, canvas.toDataURL().split(',')[1]];
+    });
+  });
+  const archive = zipSync(Object.fromEntries(entries.map(([name, data]) => [name, Buffer.from(data, 'base64')])), { level: 0 });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Project name' }).fill('ZIP import');
+  await page.getByRole('button', { name: 'Create project' }).click();
+  await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose files' }).click();
+  await (await chooser).setFiles({ name: 'examples.zip', mimeType: 'application/zip', buffer: Buffer.from(archive) });
+  await expect(page.getByRole('main').getByText('500 imported · 0 duplicates skipped · 0 unreadable')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('meter', { name: 'Circle' })).toHaveAttribute('aria-valuenow', '250');
+  await expect(page.getByRole('meter', { name: 'Square' })).toHaveAttribute('aria-valuenow', '250');
+  await page.getByRole('button', { name: 'Apply splits', exact: true }).click();
+  const splits = page.getByRole('heading', { name: 'Dataset splits' }).locator('..').locator('..');
+  await expect(splits.getByText('350', { exact: true })).toBeVisible();
+});
+
+test('recipe links restore settings without restoring rows or model weights', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: /Flower classifier/ }).click();
+  const tabs = page.getByRole('navigation', { name: 'Editor modes' });
+  await tabs.getByRole('button', { name: 'Ship', exact: true }).click();
+  await page.getByRole('button', { name: 'Share recipe' }).click();
+  const link = await page.getByRole('textbox', { name: 'Recipe link' }).inputValue();
+  await page.goto(link);
+  await page.getByRole('button', { name: 'Open recipe', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();
+  await tabs.getByRole('button', { name: 'Data', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'This dataset is empty' })).toBeVisible();
+  await expect(page.getByRole('meter', { name: 'Alpine' })).toHaveAttribute('aria-valuenow', '0');
+  await tabs.getByRole('button', { name: 'Ship', exact: true }).click();
+  await expect(page.getByText('No checkpoint is available yet.')).toBeVisible();
 });
