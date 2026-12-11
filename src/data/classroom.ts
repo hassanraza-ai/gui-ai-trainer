@@ -1,6 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { z } from 'zod';
 import { datasetHash } from './dataset';
+import { db, digest } from './db';
 import { projectFromTemplate, templates, type Template } from './templates';
 
 export const classroomTemplates = templates.filter(item => ['flowers', 'energy', 'shapes'].includes(item.id));
@@ -39,11 +40,16 @@ const summary = z.object({
   metrics: z.array(z.object({ epoch: z.int().positive(), valLoss: z.number().nullable(), valScore: z.number().nullable() })).min(1).max(200),
   project: z.string().max(80), run: z.string().max(100),
 });
-export type Submission = z.infer<typeof summary> & { filename: string };
+const record = summary.extend({
+  filename: z.string().max(255), id: z.string().regex(/^[a-f0-9]{64}$/), grade: z.number().min(0).max(100).optional(),
+});
+export type Submission = z.infer<typeof record>;
+const classroomPrefix = 'classroom-result:';
 
 export async function readSubmission(file: File): Promise<Submission> {
   if (file.size > 2 * 1024 ** 2) throw new Error('Choose a Forge result bundle under 2 MB.');
-  const archive = unzipSync(new Uint8Array(await file.arrayBuffer()), {
+  const bytes = await file.arrayBuffer();
+  const archive = unzipSync(new Uint8Array(bytes), {
     filter: item => item.name === 'run.json' && item.originalSize <= 256 * 1024,
   });
   if (!archive['run.json']) throw new Error('This ZIP does not contain a Forge run.');
@@ -54,5 +60,47 @@ export async function readSubmission(file: File): Promise<Submission> {
   if (assigned.seed !== value.settings.seed || assigned.seed !== value.assignment.seed || value.assignment.datasetHash !== value.datasetHash) {
     throw new Error('The reported seed or dataset differs from the assignment.');
   }
-  return { ...value, filename: file.name };
+  return record.parse({ ...value, filename: file.name, id: await digest(bytes) });
+}
+
+export function bestValidationLoss(submission: Submission) {
+  const values = submission.metrics.flatMap(point => point.valLoss === null ? [] : [point.valLoss]);
+  return values.length ? Math.min(...values) : undefined;
+}
+
+export async function classroomSubmissions() {
+  const rows = await db.preferences.where('key').startsWith(classroomPrefix).toArray();
+  return rows.flatMap(row => {
+    try { return [record.parse(JSON.parse(row.value))]; }
+    catch { return []; }
+  }).sort((left, right) => left.filename.localeCompare(right.filename));
+}
+
+export async function saveClassroomSubmissions(submissions: Submission[]) {
+  await db.transaction('rw', db.preferences, async () => {
+    const saved = await db.preferences.where('key').startsWith(classroomPrefix).primaryKeys();
+    const existing = new Set(saved);
+    const fresh = submissions.filter(item => {
+      const key = classroomPrefix + item.id;
+      if (existing.has(key)) return false;
+      existing.add(key);
+      return true;
+    });
+    if (existing.size > 200) throw new Error('Keep up to 200 classroom submissions. Remove reviewed entries to add more.');
+    await db.preferences.bulkAdd(fresh.map(item => ({ key: classroomPrefix + item.id, value: JSON.stringify(item) })));
+  });
+}
+
+export async function gradeSubmission(id: string, grade?: number) {
+  await db.transaction('rw', db.preferences, async () => {
+    const key = classroomPrefix + id;
+    const previous = await db.preferences.get(key);
+    if (!previous) throw new Error('This submission is no longer in the gradebook.');
+    const item = record.parse({ ...JSON.parse(previous.value), grade });
+    await db.preferences.put({ key, value: JSON.stringify(item) });
+  });
+}
+
+export function removeSubmission(id: string) {
+  return db.preferences.delete(classroomPrefix + id);
 }

@@ -1,6 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import Papa from 'papaparse';
 import { Modal } from '../App';
-import { assignmentLink, classroomTemplates, readSubmission, type Submission } from '../data/classroom';
+import {
+  assignmentLink, bestValidationLoss, classroomSubmissions, classroomTemplates, gradeSubmission, readSubmission,
+  removeSubmission, saveClassroomSubmissions, type Submission,
+} from '../data/classroom';
+import { download } from '../data/download';
 import type { Template } from '../data/templates';
 import { errorMessage } from '../domain';
 import { NumberField } from './ModelBuilder';
@@ -9,9 +14,27 @@ export default function Classroom({ close }: { close: () => void }) {
   const [dataset, setDataset] = useState<Template['id']>('flowers');
   const [seed, setSeed] = useState(42);
   const [results, setResults] = useState<Submission[]>([]);
+  const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [problem, setProblem] = useState('');
   const link = assignmentLink(dataset, seed);
+
+  useEffect(() => {
+    let active = true;
+    void classroomSubmissions().then(rows => { if (active) setResults(rows); })
+      .catch(error => { if (active) setProblem(errorMessage(error)); });
+    return () => { active = false; };
+  }, []);
+
+  async function load(action: () => Promise<void>) {
+    setBusy(true);
+    setProblem('');
+    try {
+      await action();
+      setResults(await classroomSubmissions());
+    } catch (error) { setProblem(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
 
   async function collect(files: File[]) {
     setProblem('');
@@ -21,8 +44,17 @@ export default function Classroom({ close }: { close: () => void }) {
       try { accepted.push(await readSubmission(file)); }
       catch (error) { problems.push(`${file.name} · ${errorMessage(error)}`); }
     }
-    setResults(items => [...items, ...accepted].slice(0, 200));
+    await saveClassroomSubmissions(accepted);
     setProblem(problems.join('\n'));
+  }
+
+  function gradebook() {
+    const rows = results.map(item => ({
+      File: item.filename, Assignment: item.assignment.code, Project: item.project, Run: item.run,
+      'Best validation loss': bestValidationLoss(item) ?? '', 'Latest epoch': item.metrics.at(-1)?.epoch ?? '',
+      'Grade out of 100': item.grade ?? '',
+    }));
+    download(Papa.unparse(rows, { escapeFormulae: true }), 'forge-classroom-gradebook.csv', 'text/csv');
   }
 
   return <Modal title="Classroom" close={close}><div className="form-stack">
@@ -38,19 +70,31 @@ export default function Classroom({ close }: { close: () => void }) {
     </section>
     <section className="form-stack" aria-label="Review submissions">
       <h3>Review submissions</h3>
-      <label>Result bundles<input type="file" accept=".zip,application/zip" multiple onChange={event => {
+      <label>Result bundles<input type="file" accept=".zip,application/zip" multiple disabled={busy} onChange={event => {
         const files = Array.from(event.currentTarget.files ?? []);
         event.currentTarget.value = '';
-        void collect(files);
+        if (files.length) void load(() => collect(files));
       }} /></label>
-      {results.length > 0 && <div className="table-wrap"><table aria-label="Classroom submissions">
-        <thead><tr><th>File</th><th>Assignment</th><th>Best validation loss</th><th>Last epoch</th></tr></thead>
-        <tbody>{results.map((item, index) => {
-          const scores = item.metrics.flatMap(point => point.valLoss === null ? [] : [point.valLoss]);
-          return <tr key={index}><th scope="row">{item.filename}</th><td>{item.assignment.code}</td>
-            <td>{scores.length ? Math.min(...scores).toFixed(3) : '—'}</td><td>{item.metrics.at(-1)?.epoch}</td></tr>;
-        })}</tbody>
-      </table></div>}
+      {results.length > 0 && <>
+        <div className="table-wrap"><table aria-label="Classroom submissions">
+          <thead><tr><th scope="col">File</th><th scope="col">Assignment</th><th scope="col">Best validation loss</th><th scope="col">Last epoch</th><th scope="col">Grade / 100</th><th scope="col">Manage</th></tr></thead>
+          <tbody>{results.map(item => <tr key={item.id}>
+            <th scope="row">{item.filename}</th><td>{item.assignment.code}</td>
+            <td>{bestValidationLoss(item)?.toFixed(3) ?? '—'}</td><td>{item.metrics.at(-1)?.epoch ?? '—'}</td>
+            <td><input type="number" min={0} max={100} step="any" key={item.grade ?? 'empty'} defaultValue={item.grade ?? ''}
+              aria-label={`Grade for ${item.filename}`} disabled={busy} onBlur={event => {
+                const input = event.currentTarget;
+                if (!input.reportValidity()) return;
+                const grade = input.value === '' ? undefined : input.valueAsNumber;
+                if (grade !== item.grade) void load(() => gradeSubmission(item.id, grade));
+              }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} /></td>
+            <td><button className="button small" disabled={busy} aria-label={`Remove ${item.filename}`} onClick={() => {
+              void load(() => removeSubmission(item.id));
+            }}>Remove</button></td>
+          </tr>)}</tbody>
+        </table></div>
+        <div><button className="button" disabled={busy} onClick={gradebook}>Download gradebook CSV</button></div>
+      </>}
     </section>
     {problem && <p className="negative" role="alert">{problem}</p>}
   </div></Modal>;

@@ -136,7 +136,7 @@ The optional hosted marketplace publishes reviewed template packs. It uses Strip
 
 Open **Guided lessons** from the workspace or command palette for interactive exercises on classification, overfitting, data leakage, and convolutions. Each lesson links to a sample project for practice.
 
-Open **Classroom** from the workspace. Choose a sample dataset and seed, then share the assignment link. Students open the link to create their own local project, train it, and download a classroom result from Ship. Teachers can load multiple result ZIPs in Classroom and compare validation loss. The result includes run settings and measurements.
+Open **Classroom** from the workspace. Choose a sample dataset and seed, then share the assignment link. Students open the link to create their own local project, train it, and download a classroom result from Ship. Teachers can load multiple result ZIPs in Classroom, compare validation loss, record grades locally, and download the gradebook as CSV. The result includes run settings and measurements.
 
 ## Command-line training
 
