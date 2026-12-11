@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import Papa from 'papaparse';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { ArrowRight, Camera, Database, Flag, FolderOpen, ImagePlus, Images, Link2, Mic, Plus, Search, Split as SplitIcon, Tags, Text, Trash2, Upload } from 'lucide-react';
 import { Empty, Modal, type Log, type UpdateProject } from '../App';
 import { errorMessage, isAudio, isDetection, isImage, isRegression, isSegmentation, isPose, isText, makeLabel, splitNames, type Augment, type BoxAnnotation, type Column, type Project, type Sample, type Split } from '../domain';
@@ -24,6 +25,7 @@ import { textLimit } from '../text/format';
 type StudioProps = { project: Project; update: UpdateProject; log: Log; next: () => void };
 type PendingTable = { columns: Column[]; rows: string[][]; name: string };
 const pageSize = 36;
+const HubDataset = lazy(() => import('./HubDataset'));
 
 function LabelPill({ name, color }: { name: string; color: string }) {
   return <span className="tag"><span style={{ backgroundColor: color }} />{name}</span>;
@@ -145,6 +147,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   const [recording, setRecording] = useState(false);
   const [camera, setCamera] = useState(false);
   const [urlDialog, setUrlDialog] = useState(false);
+  const [hubDataset, setHubDataset] = useState(false);
   const [url, setUrl] = useState('');
   const [table, setTable] = useState<PendingTable>();
   const [target, setTarget] = useState('');
@@ -314,7 +317,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   }
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (!selected.size || event.ctrlKey || event.metaKey || event.altKey || sample || camera || recording || urlDialog || table) return;
+      if (!selected.size || event.ctrlKey || event.metaKey || event.altKey || sample || camera || recording || urlDialog || hubDataset || table) return;
       if (event.target instanceof HTMLElement && !event.target.matches('body, main, [type=checkbox]')) return;
       const label = project.labels[Number(event.key) - 1];
       if (label && /^[1-9]$/.test(event.key)) { event.stopImmediatePropagation(); labelSamples(label.id); }
@@ -359,6 +362,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
           {image && <><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button>
             <button className="button" disabled={!!busy} onClick={() => setCamera(true)}><Camera size={16} /> Camera</button><button className="button" disabled={!!busy} onClick={() => setUrlDialog(true)}><Link2 size={16} /> URL</button></>}
           {audio && <><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button><button className="button" disabled={!!busy} onClick={() => setRecording(true)}><Mic size={16} /> Microphone</button></>}
+          {!image && !audio && <button className="button" disabled={!!busy} onClick={() => setHubDataset(true)}><Link2 size={16} /> Hugging Face dataset</button>}
           {!spatial && !project.samples.length && <button className="button ghost" disabled={!!busy} onClick={sampleData}>Use sample data</button>}
         </div>
         {!spatial && (image || audio || text) && project.labels.length > 0 && <label className="field top-gap">{text ? 'Label new TXT files' : audio ? 'Label new clips' : 'Label new images'}<select value={defaultLabel} onChange={event => setDefaultLabel(event.target.value)}><option value="">Infer from folder or leave unlabeled</option>{project.labels.map(label => <option key={label.id} value={label.name}>{label.name}</option>)}</select></label>}
@@ -462,6 +466,22 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       <label>Label<input required maxLength={180} value={textLabel} onChange={event => setTextLabel(event.target.value)} /></label>
       <button className="button primary" disabled={!textDraft.trim() || !textLabel.trim()}>Save example</button>
     </form></Modal>}
+    {hubDataset && <Suspense fallback={<p role="status">Opening dataset import…</p>}>
+      <HubDataset text={text} close={() => setHubDataset(false)} accept={(columns, rows, name) => {
+        setHubDataset(false);
+        void runImport(async () => {
+          if (text) await importText(rows.map(([text, label]) => ({ text, label, group: name })));
+          else {
+            const parsed = parseTable(Papa.unparse([columns, ...rows]));
+            if (project.samples.length && project.columns.map(column => column.name).join('\0') !== parsed.columns.map(column => column.name).join('\0')) {
+              throw new Error('This dataset has different columns. Start a new project to import it.');
+            }
+            setTable({ ...parsed, name });
+            setTarget(project.target || parsed.columns.at(-1)?.name || '');
+          }
+        });
+      }} />
+    </Suspense>}
     {table && <Modal title="Configure CSV import" close={() => setTable(undefined)}><div className="form-stack">
       <p className="muted">{table.rows.length} rows across {table.columns.length} columns. Choose the value the model should predict.</p>
       <label>Target column<select value={target} disabled={!!project.samples.length} onChange={event => setTarget(event.target.value)}>{table.columns.map(column => <option key={column.name} value={column.name} disabled={isRegression(project.task) && column.kind !== 'number'}>{column.name} ({column.kind})</option>)}</select></label>
