@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Download, FileUp, Plus, Trash2 } from 'lucide-react';
 import { Modal } from '../App';
-import { curatedExtensions, installExtension, registry, uninstallExtension, projectFromInstalledExtension, type Extension } from '../data/extensions';
+import { curatedExtensions, installExtension, previewExtension, registry, uninstallExtension, projectFromInstalledExtension, type Extension } from '../data/extensions';
 import { errorMessage, type Project } from '../domain';
 
 export function ExtensionCatalog({ close, create }: { close: () => void; create: (project: Project) => Promise<void> }) {
   const [entries, setEntries] = useState<Extension[]>();
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState('');
+  const [review, setReview] = useState<{ source: File | string; manifest: Extension }>();
   const file = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
   useEffect(() => {
@@ -26,10 +27,18 @@ export function ExtensionCatalog({ close, create }: { close: () => void; create:
     finally { lock.current = false; setWorking(false); }
   }
 
+  function prepare(source: File | string) {
+    void change(async () => {
+      const manifest = await previewExtension(source);
+      if (manifest.importer) setReview({ source, manifest });
+      else await installExtension(source);
+    });
+  }
+
   function importFile(event: ChangeEvent<HTMLInputElement>) {
     const chosen = event.target.files?.[0];
     event.target.value = '';
-    if (chosen) void change(() => installExtension(chosen));
+    if (chosen) prepare(chosen);
   }
 
   return <Modal title="Forge extensions" close={close}>
@@ -41,7 +50,7 @@ export function ExtensionCatalog({ close, create }: { close: () => void; create:
       <section aria-label="Curated catalog" className="form-stack"><h3>Curated catalog</h3>
         {curatedExtensions.map(item => <div className="panel padding form-stack" key={item.id}>
           <strong>{item.name}</strong><p className="muted">{item.description}</p>
-          <button className="button small" disabled={working || entries?.some(entry => entry.id === item.id)} onClick={() => { void change(() => installExtension(item.id)); }}>
+          <button className="button small" disabled={working || entries?.some(entry => entry.id === item.id)} onClick={() => prepare(item.id)}>
             <Download size={14} /> {entries?.some(entry => entry.id === item.id) ? 'Installed' : 'Install'} {item.name}
           </button>
         </div>)}
@@ -52,9 +61,21 @@ export function ExtensionCatalog({ close, create }: { close: () => void; create:
           <div className="row-actions">{item.templates.map(template => <button className="button small" key={template.name} disabled={working} onClick={() => {
             void change(async () => create(await projectFromInstalledExtension(item.id, template.name)));
           }}><Plus size={14} /> {template.name}</button>)}</div>
+          {item.importer && <p className="muted">{item.importer.name} is available under Import with an extension in tabular projects.</p>}
           <button className="button small" disabled={working} onClick={() => { void change(() => uninstallExtension(item.id)); }}><Trash2 size={14} /> Uninstall {item.name}</button>
         </div>)}
       </section>
+      {review && <section className="panel padding form-stack" aria-label="Confirm extension permissions">
+        <h3>Install {review.manifest.name}</h3>
+        <p>{review.manifest.author} · {review.manifest.version}</p>
+        <p>This importer can read the file you choose and return rows for review. It runs without network or workspace access.</p>
+        <div className="row-actions">
+          <button className="button primary" disabled={working} onClick={() => {
+            void change(async () => { await installExtension(review.source); setReview(undefined); });
+          }}>Allow importer and install</button>
+          <button className="button" disabled={working} onClick={() => setReview(undefined)}>Cancel install</button>
+        </div>
+      </section>}
       {failure && <p className="negative" role="alert">{failure}</p>}
     </div>
   </Modal>;

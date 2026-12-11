@@ -30,7 +30,7 @@ export async function verifyExtensionEnvelope(input: unknown, trust: unknown) {
 export async function verifyExtensionRelease(input: unknown, trust: unknown, revoked: string[] = []) {
   const statement = await verifyExtensionEnvelope(input, trust);
   if (statement.type !== 'forge-extension') throw new Error('Choose a signed extension package.');
-  const extension = parseExtension(statement.manifest);
+  const extension = parseExtension(statement.manifest, true);
   if (revoked.includes(`${extension.id}@${extension.version}`)) throw new Error('The publisher has withdrawn this extension version.');
   return extension;
 }

@@ -1,3 +1,4 @@
+import jsonRows from '../extensions/json-rows.mjs?raw';
 import { createProject, type Project } from '../domain';
 import { db } from './db';
 import { manifestLimit, parseExtension, type Extension } from './extension-manifest';
@@ -13,12 +14,25 @@ async function signedExtension(input: unknown) {
   if (!trustKey) throw new Error('This Forge build has no configured extension publisher key.');
   const trust = JSON.parse(trustKey);
   const revoked = revocationPath ? await extensionRevocations(trust, revocationPath) : [];
-  return verifyExtensionRelease(input, trust, revoked);
+  const extension = await verifyExtensionRelease(input, trust, revoked);
+  if (extension.importer && !revocationPath) throw new Error('This Forge build requires publisher revocations for executable extensions.');
+  return extension;
 }
 
 function signed(input: unknown): boolean {
   return Boolean(input && typeof input === 'object' && 'payload' in input && 'signature' in input);
 }
+
+const builtInImporter = {
+  apiVersion: 1,
+  id: 'forge.json-rows',
+  version: '1.0.0',
+  name: 'JSON rows importer',
+  description: 'Import arrays of JSON records with scalar fields into tabular projects.',
+  author: 'Forge',
+  templates: [],
+  importer: { name: 'JSON rows', extensions: ['.json'], permission: 'register:importer', module: jsonRows },
+};
 
 const catalog = [
   { id: 'forge.classroom', name: 'Classroom training', description: 'Small, CPU-friendly image and table presets for slower laptops.', templates: [
@@ -31,11 +45,13 @@ const catalog = [
   ] },
 ] as const;
 
-export const curatedExtensions = catalog.map(item => ({
+export const curatedExtensions = [...catalog.map(item => ({
   apiVersion: 1 as const, id: item.id, version: '1.0.0', name: item.name, description: item.description, author: 'Forge',
-}));
+})), { apiVersion: 1, id: builtInImporter.id, version: builtInImporter.version, name: builtInImporter.name,
+  description: builtInImporter.description, author: builtInImporter.author }];
 
 function curatedManifest(id: string) {
+  if (id === builtInImporter.id) return parseExtension(builtInImporter, true);
   const choice = catalog.find(item => item.id === id);
   const metadata = curatedExtensions.find(item => item.id === id);
   if (!choice || !metadata) throw new Error('This extension is missing from the catalog.');
@@ -53,36 +69,42 @@ export async function registry() {
   for (const item of await db.preferences.where('key').startsWith(prefix).toArray()) {
     try {
       const data: unknown = JSON.parse(item.value);
-      if (!signed(data)) result.push(parseExtension(data));
+      if (data === builtInImporter.id && item.key === prefix + builtInImporter.id) result.push(curatedManifest(builtInImporter.id));
+      else if (!signed(data)) result.push(parseExtension(data));
       else if (trustKey) {
         const trust = JSON.parse(trustKey);
         revocations ??= revocationPath ? extensionRevocations(trust, revocationPath) : Promise.resolve([]);
-        result.push(await verifyExtensionRelease(data, trust, await revocations));
+        const extension = await verifyExtensionRelease(data, trust, await revocations);
+        if (!extension.importer || revocationPath) result.push(extension);
       }
     } catch { /* An invalid, expired or withdrawn manifest is unavailable. */ }
   }
   return result.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function installExtension(input: File | string) {
-  let extension: Extension;
-  let envelope: unknown;
-  if (typeof input === 'string') extension = curatedManifest(input);
-  else {
-    if (input.size > 96 * 1024) throw new Error('Choose an extension package below 96 KB.');
-    try {
-      const data: unknown = JSON.parse(await input.text());
-      if (signed(data)) {
-        extension = await signedExtension(data);
-        envelope = data;
-      } else {
-        if (input.size > manifestLimit) throw new Error('Choose an unsigned manifest below 64 KB.');
-        extension = parseExtension(data);
-      }
-    }
-    catch (error) { throw new Error(error instanceof SyntaxError ? 'The extension manifest is not valid JSON.' : (error as Error).message); }
+async function readExtension(input: File | string): Promise<{ extension: Extension; envelope?: unknown }> {
+  if (typeof input === 'string') return { extension: curatedManifest(input) };
+  if (input.size > 96 * 1024) throw new Error('Choose an extension package below 96 KB.');
+  let data: unknown;
+  try { data = JSON.parse(await input.text()); }
+  catch { throw new Error('The extension manifest is not valid JSON.'); }
+  if (signed(data)) {
+    const extension = await signedExtension(data);
     if (curatedExtensions.some(item => item.id === extension.id)) throw new Error('Use the catalog to install this curated extension.');
+    return { extension, envelope: data };
   }
+  if (input.size > manifestLimit) throw new Error('Choose an unsigned manifest below 64 KB.');
+  const extension = parseExtension(data);
+  if (curatedExtensions.some(item => item.id === extension.id)) throw new Error('Use the catalog to install this curated extension.');
+  return { extension };
+}
+
+export async function previewExtension(input: File | string) {
+  return (await readExtension(input)).extension;
+}
+
+export async function installExtension(input: File | string) {
+  const { extension, envelope } = await readExtension(input);
   const key = prefix + extension.id;
   const installed = await db.preferences.get(key);
   if (installed) {
@@ -97,7 +119,7 @@ export async function installExtension(input: File | string) {
   return db.transaction('rw', db.preferences, async () => {
     const latest = await db.preferences.get(key);
     if (installed?.value !== latest?.value) throw new Error('This extension changed in another tab. Try installing it again.');
-    await db.preferences.put({ key, value: JSON.stringify(envelope ?? extension) });
+    await db.preferences.put({ key, value: JSON.stringify(extension.id === builtInImporter.id ? builtInImporter.id : envelope ?? extension) });
   });
 }
 
@@ -119,4 +141,22 @@ export async function projectFromInstalledExtension(id: string, name: string) {
   const template = extension.templates.find(item => item.name === name);
   if (!template) throw new Error('This template is no longer available.');
   return useExtensionTemplate(template);
+}
+
+export async function installedImporters() {
+  return (await registry()).flatMap(extension => extension.importer ? [{
+    id: extension.id, name: extension.importer.name, extensions: extension.importer.extensions,
+  }] : []);
+}
+
+export async function importWithExtension(id: string, file: File) {
+  const { extensionInputLimit, runImporter } = await import('../extensions/importer');
+  if (!file.size || file.size > extensionInputLimit) throw new Error('Choose a text file up to 1 MB.');
+  const entry = await db.preferences.get(prefix + id);
+  if (!entry) throw new Error('This importer is no longer installed.');
+  const raw: unknown = JSON.parse(entry.value);
+  const extension = id === builtInImporter.id && raw === id ? curatedManifest(id) : await signedExtension(raw);
+  const importer = extension.importer;
+  if (!importer || !importer.extensions.some(ext => file.name.toLowerCase().endsWith(ext))) throw new Error('Choose a supported file for this importer.');
+  return runImporter(importer.module, await file.text());
 }

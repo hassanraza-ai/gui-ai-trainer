@@ -6,11 +6,13 @@ The browser baseline uses small trainable CNNs and MLPs. Seven locally generated
 | --- | --- |
 | Image training | Chromium trains Shape sorter and restores the project and checkpoint after reload. Chrome also completed the 12-epoch default template in 26 seconds with software-rendered WebGL, reaching 83.3% validation accuracy on the synthetic dataset. |
 | Tabular training | Chromium pauses an MLP run, reloads the editor, and resumes from a checkpoint with optimizer state. |
+| Forge CLI | Node tests train from a CSV and labeled image folders, verify backed-up assets, and export a trained checkpoint to ONNX. |
+| Extensions | Chromium installs the curated JSON importer, runs it in a bounded Web Worker, and reviews parsed rows. Runtime tests exercise network isolation and execution limits. |
 | Portable exports | Six original layer configurations and both transfer learning presets are compared to ONNX Runtime Web. CI checks the ONNX schema and executes the exported PyTorch packages. |
 | Pretrained transfer learning | Pinned timm sources match the ONNX extractors in the backbone build. Chromium trains a MobileNetV3-Small head, exports an ONNX model, and predicts offline with the cached backbone. On an Intel Core i5-4570, the synthetic 72-image test took 5.9 seconds for MobileNetV3-Small and 11.5 seconds for EfficientNet-Lite0, including local asset loading and three training epochs. |
 | Core workflow | Browser coverage includes image evaluation, model inference, test cases, a runnable static playground export, backup and restore, and offline inference. |
 | Audio | Chromium captures a labeled clip from a simulated microphone, trains a sound classifier, runs live predictions, and restores an audio project backup. Browser and Python log-mel tensors match on the WAV fixture. |
-| Compute Bridge | CI executes Colab and Kaggle notebook cells with simulated file controls and mounts. Real CPU jobs return checkpoints to Forge. A browser fixture checks Hugging Face Jobs consent, private uploads, revision pinning, and reconnect. |
+| Compute Bridge | CI executes Colab and Kaggle notebook cells with simulated file controls and mounts. Real CPU jobs return checkpoints to Forge for classification, regression, detection, segmentation, and pose. A browser fixture checks Hugging Face Jobs consent, private uploads, revision pinning, and reconnect. |
 | Language models | CI trains a PEFT adapter on the pinned SmolLM2 base and converts the merged result to Q8_0 GGUF. |
 | Spatial vision | Chromium trains and exports detection, segmentation, and single-subject pose checkpoints. The segmentation test also runs the exported static playground. |
 | Hosted options | The optional team and marketplace build covers roles, quotas, shared settings, catalog access, and installation. Service tests verify Stripe signature handling and the configured revenue split without making a payment. |
@@ -20,7 +22,7 @@ The browser baseline uses small trainable CNNs and MLPs. Seven locally generated
 
 The public application includes the local editor, training and evaluation, exports, notebook Compute Bridge, Hugging Face integrations, the grid-world lab, and classroom assignments. The optional hosted build adds team workspaces and paid template listings. Its code and deployment files are in this repository. [Team deployment](team-workspaces.md) · [Marketplace deployment](marketplace.md)
 
-Production SSO, Stripe Connect payments, and paid cloud GPU jobs need configured provider accounts and acceptance runs. The WebGPU prototype has not met the plan's real-hardware evidence gate. Browser-native language model LoRA, signed executable plugins, and full multiplayer editing across the model and the dataset remain open. The current plugin registry accepts declarative extensions, and the hosted editor synchronizes selected recipe settings. [Runtime comparison](webgpu-spike.md) · [Plugin API](extensions.md) · [Collaboration spike](collaboration-spike.md)
+Production SSO, Stripe Connect payments, and paid cloud GPU jobs need configured provider accounts and acceptance runs. The WebGPU prototype has not met the plan's real-hardware evidence gate. Browser-native language model LoRA, custom plugin nodes and exporters, and full multiplayer editing across the model and the dataset remain open. The plugin registry supports declarative templates and signed tabular importers. The hosted editor synchronizes selected recipe settings. [Runtime comparison](webgpu-spike.md) · [Plugin API](extensions.md) · [Collaboration spike](collaboration-spike.md)
 
 ## Release follow-up
 

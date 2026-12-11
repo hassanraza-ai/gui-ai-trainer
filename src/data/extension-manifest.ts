@@ -9,13 +9,21 @@ const manifest = z.strictObject({
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().min(1).max(500),
   author: z.string().trim().min(1).max(80),
-  templates: z.array(z.unknown()).min(1).max(8),
+  templates: z.array(z.unknown()).max(8),
+  importer: z.strictObject({
+    name: z.string().trim().min(1).max(80),
+    extensions: z.array(z.string().regex(/^\.[a-z0-9]{1,12}$/)).min(1).max(8),
+    permission: z.literal('register:importer'),
+    module: z.string().min(1).max(32 * 1024),
+  }).optional(),
 });
 export type Extension = ReturnType<typeof parseExtension>;
 
-export function parseExtension(payload: unknown) {
+export function parseExtension(payload: unknown, allowCode = false) {
   const parsed = manifest.safeParse(payload);
   if (!parsed.success) throw new Error(`Invalid extension manifest at ${parsed.error.issues[0]?.path.join('.') || 'root'}.`);
+  if (parsed.data.importer && !allowCode) throw new Error('Executable importers need a trusted signed release.');
+  if (!parsed.data.templates.length && !parsed.data.importer) throw new Error('This extension has no templates or importers.');
   const templates = parsed.data.templates.map(recipe => {
     const { name, task, model, config, augment, graph, labels } = parseRecipe(recipe);
     return { version: 1 as const, name, task, model, config, augment, graph, labels };

@@ -25,6 +25,7 @@ import { textLimit } from '../text/format';
 type StudioProps = { project: Project; update: UpdateProject; log: Log; next: () => void };
 type PendingTable = { columns: Column[]; rows: string[][]; name: string };
 const pageSize = 36;
+const ExtensionImport = lazy(() => import('./ExtensionImport'));
 const HubDataset = lazy(() => import('./HubDataset'));
 
 function LabelPill({ name, color }: { name: string; color: string }) {
@@ -147,6 +148,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   const [recording, setRecording] = useState(false);
   const [camera, setCamera] = useState(false);
   const [urlDialog, setUrlDialog] = useState(false);
+  const [extensionImport, setExtensionImport] = useState(false);
   const [hubDataset, setHubDataset] = useState(false);
   const [url, setUrl] = useState('');
   const [table, setTable] = useState<PendingTable>();
@@ -229,6 +231,15 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     await importText(entries);
   }
 
+  function reviewCsv(csv: string, name: string) {
+    const parsed = parseTable(csv);
+    if (project.samples.length && project.columns.map(column => column.name).join('\0') !== parsed.columns.map(column => column.name).join('\0')) {
+      throw new Error('This file has different columns. Start a new project to import it.');
+    }
+    setTable({ ...parsed, name });
+    setTarget(project.target || parsed.columns.at(-1)?.name || '');
+  }
+
   function onFiles(event: ChangeEvent<HTMLInputElement>) {
     const chosen = Array.from(event.target.files ?? []);
     event.target.value = '';
@@ -240,10 +251,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       else {
         const file = chosen[0];
         if (file.size > 14 * 1024 ** 2) throw new Error('Choose a CSV or TSV under 14 MB.');
-        const parsed = parseTable(await file.text());
-        if (project.samples.length && project.columns.map(column => column.name).join('\0') !== parsed.columns.map(column => column.name).join('\0')) throw new Error('This file has different columns. Start a new project to import it.');
-        setTable({ ...parsed, name: file.name });
-        setTarget(project.target || parsed.columns.at(-1)?.name || '');
+        reviewCsv(await file.text(), file.name);
       }
     });
   }
@@ -265,10 +273,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       if (!file) return;
       void runImport(async () => {
         if (file.size > 14 * 1024 ** 2) throw new Error('Choose a CSV or TSV under 14 MB.');
-        const parsed = parseTable(await file.text());
-        if (project.samples.length && project.columns.map(column => column.name).join('\0') !== parsed.columns.map(column => column.name).join('\0')) throw new Error('This file has different columns. Start a new project to import it.');
-        setTable({ ...parsed, name: file.name });
-        setTarget(project.target || parsed.columns.at(-1)?.name || '');
+        reviewCsv(await file.text(), file.name);
       });
       return;
     }
@@ -362,6 +367,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
           {image && <><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button>
             <button className="button" disabled={!!busy} onClick={() => setCamera(true)}><Camera size={16} /> Camera</button><button className="button" disabled={!!busy} onClick={() => setUrlDialog(true)}><Link2 size={16} /> URL</button></>}
           {audio && <><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button><button className="button" disabled={!!busy} onClick={() => setRecording(true)}><Mic size={16} /> Microphone</button></>}
+          {!image && !audio && !text && <button className="button" disabled={!!busy} onClick={() => setExtensionImport(true)}>Import with an extension</button>}
           {!image && !audio && <button className="button" disabled={!!busy} onClick={() => setHubDataset(true)}><Link2 size={16} /> Hugging Face dataset</button>}
           {!spatial && !project.samples.length && <button className="button ghost" disabled={!!busy} onClick={sampleData}>Use sample data</button>}
         </div>
@@ -479,6 +485,15 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
             setTable({ ...parsed, name });
             setTarget(project.target || parsed.columns.at(-1)?.name || '');
           }
+        });
+      }} />
+    </Suspense>}
+    {extensionImport && <Suspense fallback={<p role="status">Opening extension import…</p>}>
+      <ExtensionImport close={() => setExtensionImport(false)} pick={(id, file) => {
+        setExtensionImport(false);
+        void runImport(async () => {
+          const { importWithExtension } = await import('../data/extensions');
+          reviewCsv(await importWithExtension(id, file), file.name);
         });
       }} />
     </Suspense>}
