@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Forge AI Training Studio",
+  "short_name": "Forge",
+  "description": "Train, evaluate and export small models privately in your browser.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#141311",
+  "background_color": "#141311",
+  "icons": [
+    {"src": "forge.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+    {"src": "forge-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "forge-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}
