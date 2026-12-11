@@ -1,13 +1,21 @@
 export const SCHEMA_VERSION = '1.0.0';
 export const APP_VERSION = '0.1.0';
 
-export type Task = 'image-classification' | 'image-multilabel' | 'tabular-classification' | 'tabular-regression' | 'audio-classification' | 'keyword-spotting' | 'text-classification';
+export type Task = 'image-classification' | 'image-multilabel' | 'tabular-classification' | 'tabular-regression' | 'audio-classification' | 'keyword-spotting' | 'text-classification' | 'object-detection';
 export const backboneIds = ['mobilenet-v3-small', 'efficientnet-lite0'] as const;
 export type Backbone = typeof backboneIds[number];
 export type Mode = 'design' | 'data' | 'train' | 'evaluate' | 'play' | 'ship';
 export type Split = 'train' | 'val' | 'test';
 export type Activation = 'linear' | 'relu' | 'sigmoid' | 'tanh' | 'softmax';
 export interface Label { id: string; name: string; color: string }
+export interface BoxAnnotation {
+  id: string;
+  labelId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 export interface Sample {
   id: string;
   hash: string;
@@ -20,6 +28,7 @@ export interface Sample {
   width?: number;
   height?: number;
   fingerprint?: string;
+  boxes?: BoxAnnotation[];
   group?: string;
   addedAt: string;
 }
@@ -156,6 +165,7 @@ export const taskNames: Record<Task, string> = {
   'audio-classification': 'Audio classification',
   'keyword-spotting': 'Keyword spotting',
   'text-classification': 'Text classification',
+  'object-detection': 'Object detection',
 };
 
 export const modeLabels: Record<Mode, string> = {
@@ -163,7 +173,8 @@ export const modeLabels: Record<Mode, string> = {
 };
 export const splitNames: Record<Split, string> = { train: 'Train', val: 'Validation', test: 'Test' };
 const labelColors = ['#ffb66d', '#74d7a7', '#b3a2ff', '#7ec7ec', '#efa6c8', '#ead176', '#ffa29a', '#a7c981'];
-export const isImage = (task: Task) => task.startsWith('image-');
+export const isDetection = (task: Task) => task === 'object-detection';
+export const isImage = (task: Task) => task.startsWith('image-') || isDetection(task);
 export const isAudio = (task: Task) => task === 'audio-classification' || task === 'keyword-spotting';
 export const isText = (task: Task) => task === 'text-classification';
 export const isRegression = (task: Task) => task === 'tabular-regression';

@@ -26,6 +26,12 @@ In an image project, select **MobileNetV3-Small** or **EfficientNet-Lite0** in *
 
 Forge downloads the selected weights and ONNX Runtime Web on first use and caches them for offline use. The ONNX export combines the backbone and head. The TensorFlow.js and PyTorch archives include both stages and their licenses. See the [backbone sources and license](public/backbones/NOTICE.txt).
 
+## Detection datasets
+
+Create an **Object detection** project. Add classes in Data, open an image, and drag to draw bounding boxes. Select a box to resize it or edit its coordinates. Use the number keys to switch classes and **Mark as background** to review an image without objects.
+
+The **Detection dataset formats** panel imports and exports ZIP archives with images, boxes, and dataset splits. It supports COCO bounding-box JSON, YOLO detection labels, and Pascal VOC XML. COCO crowd regions are omitted. Pascal VOC exports round coordinates to whole pixels. [COCO format](https://cocodataset.org/#format-data) · [YOLO format](https://docs.ultralytics.com/datasets/detect/) · [Pascal VOC](http://host.robots.ox.ac.uk/pascal/VOC/)
+
 ## Audio classification and keyword spotting
 
 Open the **Sound classifier** template to train on synthetic tones. For speech or other sounds, create an **Audio classification** or **Keyword spotting** project, then upload labeled files or record examples. Keyword datasets should include a background class and examples from multiple speakers or recording environments.

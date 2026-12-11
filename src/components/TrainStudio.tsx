@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react';
 import { Activity, ArrowRight, Cloud, Cpu, Gauge, Pause, Play, Square, Timer } from 'lucide-react';
 import { Empty, type Log, type UpdateProject } from '../App';
 import { datasetHealth } from '../data/dataset';
-import { formatBytes, isRegression, type Epoch, type Project, type Run, type TrainConfig } from '../domain';
+import { formatBytes, isDetection, isRegression, type Epoch, type Project, type Run, type TrainConfig } from '../domain';
 import type { TrainingSession } from '../ml/session';
 import { graphError, memoryLimit, projectModelInfo } from '../ml/spec';
 import { MetricsChart } from './MetricsChart';
@@ -97,6 +97,7 @@ export default function TrainStudio({ project, update, log, training, next, data
     if (run) update(value => ({ ...value, runs: value.runs.map(item => item.id === run.id ? { ...item, ...changes } : item) }), false);
   }
 
+  if (isDetection(project.task)) return <Empty icon={<Activity size={24} />} title="Annotate your detection dataset" description="Draw boxes and export a detection dataset from Data. Detector training is in development." action={<button className="button primary" onClick={data}>Open Data <ArrowRight size={15} /></button>} />;
   return <div className="studio-grid">
     <div className="flow-stack">
       <section className="panel padding">

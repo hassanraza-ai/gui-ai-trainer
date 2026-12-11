@@ -7,7 +7,7 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const finite = z.number().finite();
 const whole = (min: number, max: number) => z.number().int().min(min).max(max);
 const decimal = (min: number, max: number) => finite.min(min).max(max);
-const task = z.enum(['image-classification', 'image-multilabel', 'tabular-classification', 'tabular-regression', 'audio-classification', 'keyword-spotting', 'text-classification']);
+const task = z.enum(['image-classification', 'image-multilabel', 'tabular-classification', 'tabular-regression', 'audio-classification', 'keyword-spotting', 'text-classification', 'object-detection']);
 const split = z.enum(['train', 'val', 'test']);
 const label = z.looseObject({ id: key, name: z.string().min(1).max(180), color: z.string().regex(/^#[0-9a-f]{6}$/i) });
 const labels = z.array(label).max(128).refine(values => new Set(values.map(value => value.id)).size === values.length, 'Label IDs must be unique.');
@@ -52,7 +52,12 @@ const preprocess = z.discriminatedUnion('kind', [
   z.looseObject({ kind: z.literal('table'), features: z.array(feature).min(1).max(48), inputSize: whole(1, 1024),
     target: z.looseObject({ mean: finite, scale: finite.positive() }).optional() }),
 ]);
+const box = z.looseObject({
+  id: key, labelId: key, x: decimal(0, 1), y: decimal(0, 1),
+  width: decimal(0, 1).positive(), height: decimal(0, 1).positive(),
+}).refine(value => value.x + value.width <= 1 + 1e-9 && value.y + value.height <= 1 + 1e-9, 'Boxes must fit inside the image.');
 const sample = z.looseObject({
+  boxes: z.array(box).max(300).optional(),
   id: key, hash, name: z.string().min(1).max(1000), mime: z.string().max(100), bytes: whole(0, 18 * 1024 ** 2),
   labels: z.array(key).max(128), split, excluded: z.boolean().optional(), addedAt: z.string().datetime(),
   width: whole(1, 36_000_000).optional(), height: whole(1, 36_000_000).optional(),
@@ -88,6 +93,10 @@ export function parseProject(raw: unknown): Project {
   const project = parsed.data;
   const unique = (items: { id: string }[]) => new Set(items.map(item => item.id)).size === items.length;
   if (!unique(project.runs) || !unique(project.samples) || !unique(project.tests) || !unique(project.model.layers)) throw new Error('The project contains conflicting IDs.');
+  const labelIds = new Set(project.labels.map(label => label.id));
+  if (project.samples.some(item => item.boxes && (!unique(item.boxes) || item.boxes.some(value => !labelIds.has(value.labelId))))) {
+    throw new Error('An image contains conflicting box IDs or references a missing class.');
+  }
   return project;
 }
 
