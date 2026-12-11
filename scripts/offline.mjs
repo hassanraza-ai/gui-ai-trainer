@@ -48,6 +48,7 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET' || !request.url.startsWith(SCOPE)) return;
   const url = new URL(request.url);
+  if (['oauth2/', 'api/team/'].some(path => url.pathname.startsWith(new URL(path, SCOPE).pathname))) return;
   const navigation = request.mode === 'navigate';
   const onDemand = LAZY.has(url.href);
   if (!navigation && !onDemand && !SHELL.has(url.href)) return;

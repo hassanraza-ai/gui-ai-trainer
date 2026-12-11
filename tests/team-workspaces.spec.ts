@@ -1,0 +1,60 @@
+import { DatabaseSync } from 'node:sqlite';
+import { expect, test } from '@playwright/test';
+import { createTeamService } from '../services/team/service';
+
+test('shares a recipe with a team and restores a local copy', async ({ page }) => {
+  test.skip(process.env.FORGE_TEST_TEAMS !== '1', 'The hosted team editor is enabled in its own build.');
+  const database = new DatabaseSync(':memory:');
+  const proxyKey = 'test-proxy-secret-not-used-for-deployment';
+  const origin = 'http://127.0.0.1:4173';
+  const service = createTeamService({ database, origin, proxyKey, recipeLimit: 1 });
+  let subject = '';
+  await page.route('**/api/team/**', async route => {
+    const incoming = route.request();
+    const headers = new Headers(incoming.headers());
+    headers.set('X-Forge-Proxy-Key', proxyKey);
+    headers.set('X-Forge-Subject', subject);
+    if (incoming.method() !== 'GET') headers.set('Origin', origin);
+    const result = await service(new Request(incoming.url(), {
+      method: incoming.method(), headers, body: incoming.postData() ?? undefined,
+    }));
+    await route.fulfill({ status: result.status, headers: Object.fromEntries(result.headers), body: Buffer.from(await result.arrayBuffer()) });
+  });
+
+  try {
+    await page.goto('./?team=1');
+    const modal = page.getByRole('dialog', { name: 'Team workspaces' });
+    await expect(modal.getByRole('link', { name: 'Sign in with SSO' })).toHaveAttribute('href', '/oauth2/start?rd=%2F%3Fteam%3D1');
+    subject = 'owner';
+    await modal.getByRole('button', { name: 'Close dialog' }).click();
+    await page.getByRole('button', { name: 'Team workspaces' }).click();
+    await modal.getByLabel('Workspace name').fill('Education Lab');
+    await modal.getByRole('button', { name: 'Create workspace' }).click();
+    await expect(modal.getByRole('combobox', { name: 'Workspace' })).toContainText('Education Lab');
+    await modal.getByRole('button', { name: 'Close dialog' }).click();
+    await page.getByRole('button', { name: /Flower classifier/ }).click();
+    await expect(page.getByRole('navigation', { name: 'Editor modes' })).toBeVisible();
+    await page.getByRole('button', { name: 'Search commands' }).click();
+    await page.getByRole('dialog', { name: 'Search commands' }).getByRole('button', { name: 'Team workspaces' }).click();
+    await modal.getByRole('button', { name: 'Share current project recipe' }).click();
+    const recipes = modal.getByRole('region', { name: 'Shared recipes' });
+    await expect(recipes).toContainText('Flower classifier');
+    await expect(modal.getByRole('button', { name: 'Share current project recipe' })).toBeDisabled();
+    await modal.getByRole('button', { name: 'Create one-time invite' }).click();
+    const code = await modal.getByLabel('Invite code expires in 24 hours').inputValue();
+    expect(code).toMatch(/^[a-f0-9]{48}$/);
+    await modal.getByRole('button', { name: 'Close dialog' }).click();
+
+    subject = 'viewer';
+    await page.getByRole('button', { name: 'Forge workspace' }).click();
+    await page.getByRole('button', { name: 'Team workspaces' }).click();
+    await modal.getByLabel('Invite code', { exact: true }).fill(code);
+    await modal.getByRole('button', { name: 'Join workspace' }).click();
+    await expect(modal.getByRole('combobox', { name: 'Workspace' })).toContainText('Education Lab · viewer');
+    await expect(modal.getByRole('button', { name: 'Create one-time invite' })).toHaveCount(0);
+    await modal.getByRole('button', { name: 'Open copy' }).click();
+    await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();
+    await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'This dataset is empty' })).toBeVisible();
+  } finally { database.close(); }
+});

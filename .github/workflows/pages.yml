@@ -38,6 +38,26 @@ jobs:
         with:
           path: dist
 
+  team-workspaces:
+    name: Verify team workspaces
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:teams
+      - run: npm run build
+        env:
+          VITE_FORGE_TEAMS: "1"
+          RAYON_NUM_THREADS: 1
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- tests/team-workspaces.spec.ts
+        env:
+          FORGE_TEST_TEAMS: "1"
+
   browser-smoke:
     name: Smoke test on ${{ matrix.browser }}
     runs-on: ubuntu-latest
@@ -183,7 +203,7 @@ jobs:
       - run: python tests/check_edge_exports.py "$FORGE_EDGE_FIXTURES" "$FORGE_EDGE_TARGET"
 
   deploy:
-    needs: [verify, portable-models, compute-bridge, edge-conversion, gradio]
+    needs: [verify, portable-models, compute-bridge, edge-conversion, gradio, team-workspaces]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

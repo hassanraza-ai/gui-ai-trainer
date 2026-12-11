@@ -1,0 +1,216 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { z } from 'zod';
+import { parseRecipe } from '../../src/data/schema';
+
+export type TeamOptions = { database: DatabaseSync; origin: string; proxyKey: string; recipeLimit: number };
+const maxBody = 96 * 1024;
+const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
+const memberRole = z.enum(['editor', 'viewer']);
+const id = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/;
+const inviteCode = /^[a-f0-9]{48}$/;
+
+class TeamError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+async function body(request: Request) {
+  if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') throw new TeamError(415, 'Use application/json.');
+  if (!request.body) throw new TeamError(400, 'A JSON request body is required.');
+  const stream = request.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await stream.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBody) {
+        await stream.cancel();
+        throw new TeamError(413, 'The request exceeds 96 KB.');
+      }
+      parts.push(value);
+    }
+  } finally { stream.releaseLock(); }
+  try { return JSON.parse(Buffer.concat(parts, size).toString('utf8')) as unknown; }
+  catch { throw new TeamError(400, 'The request body is invalid JSON.'); }
+}
+
+const hashInvite = (code: string) => createHash('sha256').update(code).digest('hex');
+
+export function createTeamService({ database, origin, proxyKey, recipeLimit }: TeamOptions) {
+  if (Buffer.byteLength(proxyKey) < 32) throw new Error('Forge team service requires a proxy key of at least 32 bytes.');
+  const site = new URL(origin);
+  if (site.origin !== origin || (site.protocol !== 'https:' && site.hostname !== '127.0.0.1')) throw new Error('Set FORGE_TEAM_ORIGIN to the public HTTPS origin.');
+  if (!Number.isInteger(recipeLimit) || recipeLimit < 1 || recipeLimit > 500) throw new Error('Recipe quota must be between 1 and 500.');
+  const expectedKey = Buffer.from(proxyKey);
+  database.exec(`
+    PRAGMA busy_timeout = 3000;
+    PRAGMA foreign_keys = ON;
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS workspace_owners ON workspaces(owner);
+    CREATE TABLE IF NOT EXISTS members (
+      workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      subject TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'viewer')),
+      PRIMARY KEY (workspace, subject)
+    );
+    CREATE INDEX IF NOT EXISTS workspaces_by_member ON members(subject);
+    CREATE TABLE IF NOT EXISTS recipes (
+      id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, data TEXT NOT NULL, created TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS recipes_by_workspace ON recipes(workspace, created);
+    CREATE TABLE IF NOT EXISTS invites (
+      hash TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      role TEXT NOT NULL CHECK (role IN ('editor', 'viewer')), expires INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS invites_by_workspace ON invites(workspace);
+  `);
+
+  function transaction<T>(operation: () => T): T {
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      const result = operation();
+      database.exec('COMMIT');
+      return result;
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  function requireRole(workspace: string, subject: string, required: 'owner' | 'editor' | 'viewer' = 'viewer') {
+    const row = database.prepare('SELECT role FROM members WHERE workspace = ? AND subject = ?').get(workspace, subject);
+    if (!row) throw new TeamError(404, 'Workspace not found.');
+    if (required === 'owner' && row.role !== 'owner' || required === 'editor' && row.role === 'viewer') {
+      throw new TeamError(403, 'Your workspace role does not allow this change.');
+    }
+    return row.role;
+  }
+
+  function recipeData(input: unknown) {
+    try {
+      const { name, task, labels, model, config, augment, graph } = parseRecipe(input);
+      return { version: 1, name, task, labels, model, config, augment, graph };
+    } catch { throw new TeamError(400, 'The recipe settings are invalid.'); }
+  }
+
+  return async function handle(request: Request) {
+    const supplied = Buffer.from(request.headers.get('X-Forge-Proxy-Key') ?? '');
+    const subject = request.headers.get('X-Forge-Subject') ?? '';
+    if (supplied.length !== expectedKey.length || !timingSafeEqual(expectedKey, supplied) || !subject || subject.length > 200 ||
+        /[\x00-\x1f\x7f,]/.test(subject)) return json({ error: 'Sign in to your team account.' }, 401);
+    const method = request.method;
+    if (method !== 'GET' && request.headers.get('origin') !== origin) return json({ error: 'The request origin did not match Forge.' }, 403);
+    const path = new URL(request.url).pathname;
+    try {
+      if (path === '/api/team/workspaces' && method === 'GET') {
+        const list = database.prepare(`SELECT w.id, w.name, m.role,
+          (SELECT COUNT(*) FROM recipes r WHERE r.workspace = w.id) AS recipeCount
+          FROM members m JOIN workspaces w ON m.workspace = w.id WHERE m.subject = ? ORDER BY w.name`).all(subject);
+        return json({ workspaces: list, recipeLimit });
+      }
+      if (path === '/api/team/workspaces' && method === 'POST') {
+        const { name } = z.object({ name: z.string().trim().min(1).max(80) }).parse(await body(request));
+        const workspace = randomUUID();
+        return transaction(() => {
+          const count = Number(database.prepare('SELECT COUNT(*) AS total FROM workspaces WHERE owner = ?').get(subject)!.total);
+          if (count >= 10) throw new TeamError(409, 'This account owns the maximum of 10 workspaces.');
+          database.prepare('INSERT INTO workspaces VALUES (?, ?, ?)').run(workspace, name, subject);
+          database.prepare("INSERT INTO members VALUES (?, ?, 'owner')").run(workspace, subject);
+          return json({ id: workspace, name, role: 'owner', recipeCount: 0 }, 201);
+        });
+      }
+      if (path === '/api/team/join' && method === 'POST') {
+        const { code } = z.object({ code: z.string().trim().regex(inviteCode) }).parse(await body(request));
+        return transaction(() => {
+          const hash = hashInvite(code);
+          const invite = database.prepare('SELECT workspace, role FROM invites WHERE hash = ? AND expires > ?').get(hash, Date.now());
+          if (!invite) throw new TeamError(404, 'This invite has expired or has already been used.');
+          const workspace = String(invite.workspace);
+          const members = Number(database.prepare('SELECT COUNT(*) AS total FROM members WHERE workspace = ?').get(workspace)!.total);
+          if (members >= 50) throw new TeamError(409, 'This workspace has reached its member limit.');
+          database.prepare('INSERT OR IGNORE INTO members VALUES (?, ?, ?)').run(workspace, subject, invite.role!);
+          database.prepare('DELETE FROM invites WHERE hash = ?').run(hash);
+          return json({ id: workspace });
+        });
+      }
+      const [, api, team, collection, workspace, resource, item, ...extra] = path.split('/');
+      if (api !== 'api' || team !== 'team' || collection !== 'workspaces' || !id.test(workspace) || extra.length) throw new TeamError(404, 'Resource not found.');
+      if (resource === 'recipes' && !item && method === 'GET') {
+        requireRole(workspace, subject);
+        return json(database.prepare('SELECT id, name, created FROM recipes WHERE workspace = ? ORDER BY created DESC, id DESC').all(workspace));
+      }
+      if (resource === 'recipes' && !item && method === 'POST') {
+        requireRole(workspace, subject, 'editor');
+        const recipe = recipeData(await body(request));
+        const created = new Date().toISOString();
+        const recipeId = randomUUID();
+        return transaction(() => {
+          requireRole(workspace, subject, 'editor');
+          const count = Number(database.prepare('SELECT COUNT(*) AS total FROM recipes WHERE workspace = ?').get(workspace)!.total);
+          if (count >= recipeLimit) throw new TeamError(409, 'This workspace has reached its recipe quota.');
+          database.prepare('INSERT INTO recipes VALUES (?, ?, ?, ?, ?)').run(recipeId, workspace, recipe.name, JSON.stringify(recipe), created);
+          return json({ id: recipeId, name: recipe.name, created }, 201);
+        });
+      }
+      if (resource === 'recipes' && id.test(item ?? '') && (method === 'GET' || method === 'DELETE')) {
+        if (method === 'GET') {
+          requireRole(workspace, subject);
+          const recipe = database.prepare('SELECT data FROM recipes WHERE workspace = ? AND id = ?').get(workspace, item);
+          if (!recipe) throw new TeamError(404, 'Recipe not found.');
+          return json(JSON.parse(String(recipe.data)));
+        }
+        return transaction(() => {
+          requireRole(workspace, subject, 'owner');
+          const result = database.prepare('DELETE FROM recipes WHERE workspace = ? AND id = ?').run(workspace, item);
+          if (!result.changes) throw new TeamError(404, 'Recipe not found.');
+          return new Response(null, { status: 204, headers });
+        });
+      }
+      if (resource === 'invites' && !item && method === 'POST') {
+        requireRole(workspace, subject, 'owner');
+        const { role } = z.object({ role: memberRole }).parse(await body(request));
+        return transaction(() => {
+          requireRole(workspace, subject, 'owner');
+          database.prepare('DELETE FROM invites WHERE expires <= ?').run(Date.now());
+          const count = Number(database.prepare('SELECT COUNT(*) AS total FROM invites WHERE workspace = ?').get(workspace)!.total);
+          if (count >= 10) throw new TeamError(409, 'This workspace has ten outstanding invites.');
+          const code = randomBytes(24).toString('hex');
+          const expires = Date.now() + 24 * 60 * 60 * 1000;
+          database.prepare('INSERT INTO invites VALUES (?, ?, ?, ?)').run(hashInvite(code), workspace, role, expires);
+          return json({ code, expires }, 201);
+        });
+      }
+      if (resource === 'members' && !item && method === 'GET') {
+        requireRole(workspace, subject, 'owner');
+        return json(database.prepare('SELECT subject, role FROM members WHERE workspace = ? ORDER BY role, subject').all(workspace));
+      }
+      if (resource === 'members' && !item && method === 'DELETE') {
+        requireRole(workspace, subject, 'owner');
+        const { subject: member } = z.object({ subject: z.string().min(1).max(200) }).parse(await body(request));
+        return transaction(() => {
+          requireRole(workspace, subject, 'owner');
+          const result = database.prepare("DELETE FROM members WHERE workspace = ? AND subject = ? AND role <> 'owner'").run(workspace, member);
+          if (!result.changes) throw new TeamError(404, 'Removable member not found.');
+          return new Response(null, { status: 204, headers });
+        });
+      }
+      if (!resource && method === 'DELETE') {
+        return transaction(() => {
+          requireRole(workspace, subject, 'owner');
+          database.prepare('DELETE FROM workspaces WHERE id = ?').run(workspace);
+          return new Response(null, { status: 204, headers });
+        });
+      }
+      throw new TeamError(404, 'Resource not found.');
+    } catch (cause) {
+      if (cause instanceof TeamError) return json({ error: cause.message }, cause.status);
+      if (cause instanceof z.ZodError || cause instanceof URIError) return json({ error: 'The submitted workspace data is invalid.' }, 400);
+      console.error('Forge team request failed at', method, path, cause instanceof Error ? cause.name : typeof cause);
+      return json({ error: 'The team service could not complete the request.' }, 500);
+    }
+  };
+}

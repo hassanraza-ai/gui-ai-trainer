@@ -112,6 +112,10 @@ python train_forge.py my-project.forge-job --device auto --output my-model.forge
 
 The Python runner uses PyTorch for training and CPU ONNX Runtime for frozen feature extraction. The result contains the best weights and recorded metrics. [Colab file controls](https://colab.research.google.com/notebooks/io.ipynb)
 
+## Team workspaces
+
+The optional hosted build supports team recipes, SSO via an OIDC proxy, owner/editor/viewer roles, and recipe quotas. See the [team deployment instructions](docs/team-workspaces.md).
+
 ## Mobile authoring
 
 On a narrow screen, the editor keeps mode and undo controls in view while you scroll. Capture an image from **Data → Camera** to open it immediately for annotation. In the image library, **Previous example** and **Next example** keep you in the current search or filter while you label a set of images.

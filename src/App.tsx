@@ -22,6 +22,8 @@ const GitHubDialog = lazy(() => import('./components/GitHubDialog').then(module 
 const HubDialog = lazy(() => import('./components/HubDialog').then(module => ({ default: module.HubDialog })));
 const ReinforcementLab = lazy(() => import('./components/ReinforcementLab').then(module => ({ default: module.ReinforcementLab })));
 const LoraLab = lazy(() => import('./components/LoraLab').then(module => ({ default: module.LoraLab })));
+const TeamWorkspaces = lazy(() => import('./components/TeamWorkspaces'));
+const teamsEnabled = import.meta.env.VITE_FORGE_TEAMS === '1';
 const templateIcons = { shapes: Shapes, textures: Grid2X2, badges: Tags, flowers: Flower2, energy: Zap, tones: AudioLines, topics: Text };
 
 export const modeIcons = {
@@ -115,7 +117,7 @@ export function App() {
     const saved = localStorage.getItem('forge-theme');
     return saved === 'light' || saved === 'contrast' ? saved : 'dark';
   });
-  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | keyof typeof helpPages | null>(null);
+  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | 'team' | keyof typeof helpPages | null>(null);
   const [query, setQuery] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -134,6 +136,14 @@ export function App() {
     const changed = () => setRecipe(location.hash.startsWith('#recipe=') ? location.hash.slice(8) : '');
     window.addEventListener('hashchange', changed);
     return () => window.removeEventListener('hashchange', changed);
+  }, []);
+  useEffect(() => {
+    if (!teamsEnabled) return;
+    const url = new URL(location.href);
+    if (!url.searchParams.has('team')) return;
+    url.searchParams.delete('team');
+    history.replaceState(history.state, '', url);
+    setDialog('team');
   }, []);
   function dismissRecipe() {
     history.replaceState(history.state, '', location.pathname + location.search);
@@ -225,6 +235,7 @@ export function App() {
     { name: 'Import project backup', icon: FileUp, action: () => { close(); importInput.current?.click(); } },
     { name: 'Import from Hugging Face', icon: FileUp, action: () => setDialog('hub') },
     { name: 'Import a GitHub experiment', icon: FileUp, action: () => setDialog('github-import') },
+    ...(teamsEnabled ? [{ name: 'Team workspaces', icon: FolderOpen, action: () => setDialog('team') }] : []),
     { name: 'LoRA fine-tuning', icon: Text, action: () => setDialog('lora') },
     { name: 'Grid-world lab', icon: Grid2X2, action: () => setDialog('reinforcement') },
     { name: 'Forge extensions', icon: Box, action: () => setDialog('extensions') },
@@ -338,6 +349,7 @@ export function App() {
         </div> : <Empty icon={<FolderOpen size={25} />} title={showArchive ? 'No archived projects' : 'No projects yet'} description={showArchive ? 'Projects you archive will appear here.' : 'Create a project to start building your first model.'} />}
       </section>
       <nav className="home-links" aria-label="Forge tools and resources">
+        {teamsEnabled && <button className="text-button" onClick={() => setDialog('team')}>Team workspaces</button>}
         <button className="text-button" onClick={() => setDialog('lora')}>LoRA fine-tuning</button>
         <button className="text-button" onClick={() => setDialog('guide')}>Guide</button>
         <button className="text-button" onClick={() => setDialog('privacy')}>Privacy</button>
@@ -384,6 +396,13 @@ export function App() {
       <p className="muted">{helpPages[dialog].description}</p>
       <div className="flow-stack top-gap">{helpPages[dialog].sections.map(([heading, body]) => <section className="help-section" key={heading}><h3>{heading}</h3><p>{body}</p></section>)}</div>
     </Modal>}
+    {dialog === 'team' && <Suspense fallback={<p role="status">Opening team workspaces…</p>}>
+      <TeamWorkspaces project={project} close={close} open={async imported => {
+        await ws.add(imported);
+        close();
+        show('design');
+      }} />
+    </Suspense>}
     {dialog === 'lora' && <Suspense fallback={<p role="status">Opening LoRA fine-tuning…</p>}>
       <LoraLab close={close} />
     </Suspense>}
