@@ -1,10 +1,11 @@
 import { strToU8, zipSync } from 'fflate';
 import { db, getAsset } from '../data/db';
 import { datasetHash, datasetHealth, readRow } from '../data/dataset';
-import { defaultAugment, isImage, isRegression, uid, type Preprocess, type Project } from '../domain';
+import { defaultAugment, isAudio, isImage, isRegression, uid, type Preprocess, type Project } from '../domain';
 import { backboneBytes, backbones } from '../ml/backbones';
 import { fitTable } from '../ml/preprocess';
 import { graphError, projectModelInfo, usesAugmentation } from '../ml/spec';
+import audioRuntime from '../audio/forge_spectrum.py?raw';
 import { bridgeRequirements, bridgeRunner } from './notebook';
 import type { BridgeJobRecord } from './types';
 
@@ -41,7 +42,8 @@ export async function createJob(project: Project, progress: (message: string) =>
 
   progress('Preparing training settings…');
   let preprocess: Preprocess;
-  if (isImage(project.task)) preprocess = { kind: 'image', size: project.model.imageSize, backbone };
+  if (isAudio(project.task)) preprocess = { kind: 'audio', version: 1 };
+  else if (isImage(project.task)) preprocess = { kind: 'image', size: project.model.imageSize, backbone };
   else {
     const rows = [];
     for (const sample of train) rows.push(await readRow(sample.hash));
@@ -64,8 +66,9 @@ export async function createJob(project: Project, progress: (message: string) =>
     backboneHash: backbone ? backbones[backbone].sha256 : undefined,
   }));
   entries['train_forge.py'] = strToU8(bridgeRunner);
+  if (isAudio(project.task)) entries['forge_spectrum.py'] = strToU8(audioRuntime);
   entries['requirements.txt'] = strToU8(bridgeRequirements);
-  entries['README.md'] = strToU8('Keep this package intact for Google Colab. For local training, extract train_forge.py and requirements.txt, install the dependencies, and run python train_forge.py <path to this package>. Import the .forge-result file from the Train tab of the original Forge project.\n');
+  entries['README.md'] = strToU8('Keep this package intact for Google Colab. For local training, extract the Python files and requirements.txt, install the dependencies, and run python train_forge.py <path to this package>. Import the .forge-result file from the Train tab of the original Forge project.\n');
 
   let index = 0;
   let packed = 0;

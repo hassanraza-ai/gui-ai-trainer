@@ -1,3 +1,5 @@
+import { readClip } from '../audio/clips';
+import { logMel } from '../audio/spectrum.mjs';
 import { db, type Checkpoint } from '../data/db';
 import { imageVector, seeded } from '../data/dataset';
 import { errorMessage, outputSize, type Augment, type Backbone, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
@@ -227,7 +229,10 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
   }
   const model = cachedModel.model;
   let values: Float32Array;
-  if (preprocess.kind === 'image') {
+  if (preprocess.kind === 'audio') {
+    if (!(input instanceof Blob)) throw new Error('Choose an audio clip first.');
+    values = logMel(await readClip(input));
+  } else if (preprocess.kind === 'image') {
     if (!(input instanceof Blob)) throw new Error('Choose an image first.');
     const pixels = await imageVector(input, preprocess.size);
     values = cachedModel.extractor ? await cachedModel.extractor.encode(pixels) : pixels;

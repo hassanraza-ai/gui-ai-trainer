@@ -4,10 +4,11 @@ import Papa from 'papaparse';
 import { Empty, type Log, type UpdateProject } from '../App';
 import { datasetHash } from '../data/dataset';
 import { download, safeFilename } from '../data/download';
-import { errorMessage, isImage, isRegression, type Prediction, type Project, type Run } from '../domain';
+import { errorMessage, isAudio, isImage, isRegression, type Prediction, type Project, type Run } from '../domain';
 import { classification, regression } from '../ml/metrics';
 import { askWorker, getRunCheckpoint, newModelWorker } from '../ml/session';
 import type { WorkerResponse } from '../ml/protocol';
+import { AudioClip } from './AudioClip';
 import { AssetImage } from './media';
 import { MetricsChart } from './MetricsChart';
 
@@ -139,6 +140,7 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
           {!errors?.length ? <p className="muted">There are no examples in this view.</p> : <div className="sample-grid">{errors.slice(0, 48).map(item => {
             const sample = project.samples.find(candidate => candidate.id === item.sampleId);
             return <article className="sample-card" key={item.sampleId}>
+              {isAudio(run.task) && sample && <AudioClip hash={sample.hash} />}
               {isImage(run.task) && sample && <div className="sample-media"><AssetImage hash={sample.hash} alt={item.name} /></div>}
               <div className="sample-copy"><strong title={item.name}>{item.name}</strong><small>Actual: {labelName(item.expected)}</small><small>Predicted: {labelName(item.result)}</small><small>{percent(item.confidence)} confidence</small></div>
             </article>;

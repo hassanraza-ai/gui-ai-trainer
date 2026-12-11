@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, Boxes, Code2, Copy, Cpu, Database, Network, Plus, TrainFront, Trash2 } from 'lucide-react';
 import { type UpdateProject } from '../App';
-import { formatBytes, isImage, isRegression, outputSize, uid, type Activation, type Layer, type Preprocess, type Project } from '../domain';
+import { formatBytes, isAudio, isImage, isRegression, outputSize, uid, type Activation, type Layer, type Preprocess, type Project } from '../domain';
 import { imageModels, makePresetModel, tableModels } from '../data/templates';
 import { backbones, backboneNames } from '../ml/backbones';
 import { readRow } from '../data/dataset';
@@ -63,7 +63,7 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
   const tableUses = useMemo(() => project.samples.filter(item => !item.excluded && item.split === 'train'), [project.samples]);
   const { columns, target } = project;
   useEffect(() => {
-    if (image || !columns.length) return;
+    if (image || isAudio(project.task) || !columns.length) return;
     let alive = true;
     async function fit() {
       const rows = [];
@@ -83,7 +83,7 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
   const info = projectModelInfo(project, prep?.projectId === project.id ? prep.value : undefined);
   const backbone = project.model.backbone && backbones[project.model.backbone];
   const outputs = outputSize(project.task, project.labels);
-  const profiles = image ? imageModels : tableModels;
+  const profiles = image ? imageModels : isAudio(project.task) ? [{ id: 'audio', name: 'Spectrogram CNN', description: 'A 32 × 64 log-mel spectrogram from a 1-second mono clip' }] : tableModels;
   const activeLayer = project.model.layers.find(layer => layer.id === active);
   const estimated = Math.min(100, 100 * info.memory / memoryLimit);
   const pipelineProblem = graphError(project.graph);

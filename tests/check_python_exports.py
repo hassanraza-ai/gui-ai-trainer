@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -20,7 +22,7 @@ def validate(root):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             with ZipFile(root / f"{name}.zip") as archive:
-                for asset in ("model.py", "weights.safetensors", "manifest.json", "backbone.onnx"):
+                for asset in ("model.py", "weights.safetensors", "manifest.json", "backbone.onnx", "forge_spectrum.py"):
                     if asset in archive.namelist():
                         (folder / asset).write_bytes(archive.read(asset))
             spec = importlib.util.spec_from_file_location("model", folder / "model.py")
@@ -30,6 +32,9 @@ def validate(root):
             with torch.inference_mode():
                 values = model(torch.tensor(record["input"]).reshape(record["shape"])).flatten()
             torch.testing.assert_close(values, torch.tensor(record["expected"]), rtol=1e-4, atol=1.5e-4)
+            if name == "audio":
+                raw = subprocess.check_output([sys.executable, str(folder / "model.py"), str(root / "tone.wav")], text=True, env={**os.environ, "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1"})
+                torch.testing.assert_close(torch.tensor(json.loads(raw)).flatten(), torch.tensor(record["expected"]), rtol=1e-4, atol=1.5e-4)
         print(f"{name}: ONNX checker and PyTorch prediction passed")
 
 

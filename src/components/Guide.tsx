@@ -47,7 +47,7 @@ export const helpPages = {
     sections: [
       ['Local workspace', 'Projects, images, table rows, and checkpoints are stored in the current browser profile. Forge does not send those files to a training or analytics server. Backups are generated and downloaded on this device.'],
       ['Network access', 'The site host receives normal requests for application files. If you choose to import an image by URL, your browser contacts the image host. A shared recipe reveals its settings and label names to recipients.'],
-      ['Permissions and retention', 'Camera access starts only when you open a capture or live prediction tool. Deleting a project removes its local record and checkpoints. Clearing site data removes the remaining local workspace and cached application files.'],
+      ['Permissions and retention', 'Camera and microphone access starts when you use the corresponding capture or live prediction tool. Deleting a project removes its local record and checkpoints. Clearing site data removes the remaining local workspace and cached application files.'],
     ],
   },
   terms: {

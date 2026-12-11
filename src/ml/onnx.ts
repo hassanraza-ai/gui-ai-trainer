@@ -155,6 +155,9 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
       { key: 'forge.backbone.license', value: apache },
     );
   }
+  if (run.preprocess?.kind === 'audio') model.metadataProps!.push({
+    key: 'forge.audio.input', value: 'Use the first second at 16 kHz mono. Input is the Forge version 1 log-mel spectrogram with shape [batch, 32, 64, 1].',
+  });
   const error = onnx.ModelProto.verify(model);
   if (error) throw new Error(error);
   return new Uint8Array(onnx.ModelProto.encode(model).finish());

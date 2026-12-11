@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { ArrowRight, Camera, Database, Flag, FolderOpen, ImagePlus, Images, Link2, Plus, Search, Split as SplitIcon, Tags, Trash2, Upload } from 'lucide-react';
+import { ArrowRight, Camera, Database, Flag, FolderOpen, ImagePlus, Images, Link2, Mic, Plus, Search, Split as SplitIcon, Tags, Trash2, Upload } from 'lucide-react';
 import { Empty, Modal, type Log, type UpdateProject } from '../App';
-import { errorMessage, isImage, isRegression, makeLabel, splitNames, type Augment, type Column, type Project, type Sample, type Split } from '../domain';
+import { errorMessage, isAudio, isImage, isRegression, makeLabel, splitNames, type Augment, type Column, type Project, type Sample, type Split } from '../domain';
 import {
   canvasBlob, datasetHealth, droppedFiles, expandImages, imageCanvas, importImages, parseTable, readRow, seeded,
   similarImages, splitDataset, splitOptions, storeTable, type InputImage,
 } from '../data/dataset';
 import { templateDataset } from '../data/templates';
 import { getAsset } from '../data/db';
+import { audioAccept, importClips } from '../audio/clips';
+import { AudioClip, Microphone } from './AudioClip';
 import { AssetImage, CameraCapture, useObjectUrl } from './media';
 
 type StudioProps = { project: Project; update: UpdateProject; log: Log; next: () => void };
@@ -51,7 +53,7 @@ function DataSample({ sample, selectSample, selected, inspect, project }: {
 }) {
   return <article className={selected ? 'sample-card selected' : 'sample-card'}>
     <button className="sample-media" onClick={inspect} aria-label={`Inspect ${sample.name}`}>
-      {isImage(project.task) ? <AssetImage hash={sample.hash} alt={sample.name} /> : <Database size={26} />}
+      {isImage(project.task) ? <AssetImage hash={sample.hash} alt={sample.name} /> : isAudio(project.task) ? <Mic size={26} /> : <Database size={26} />}
     </button>
     <label className="sample-select"><input type="checkbox" checked={selected} onChange={selectSample} aria-label={`Select ${sample.name}`} /></label>
     <div className="sample-copy"><strong title={sample.name}>{sample.name}</strong><small>{sample.excluded ? 'Excluded' : splitNames[sample.split]}</small>
@@ -64,17 +66,18 @@ function InspectSample({ project, sample, close, update }: { project: Project; s
   const [row, setRow] = useState<string[]>();
   const [readError, setReadError] = useState('');
   const image = isImage(project.task);
+  const audio = isAudio(project.task);
   useEffect(() => {
-    if (image) return;
+    if (image || audio) return;
     let alive = true;
     void readRow(sample.hash).then(values => { if (alive) setRow(values); }).catch(error => { if (alive) setReadError(errorMessage(error)); });
     return () => { alive = false; };
-  }, [image, sample.hash]);
+  }, [image, audio, sample.hash]);
   function apply(changes: Partial<Sample>) {
     update(value => ({ ...value, samples: value.samples.map(item => item.id === sample.id ? { ...item, ...changes } : item) }));
   }
   return <Modal title={sample.name} close={close}><div className="form-stack">
-    {image ? <AssetImage className="inspect-image" alt={sample.name} hash={sample.hash} /> : row && <dl className="shortcuts">{project.columns.map((column, index) => <div key={column.name}><dt>{column.name}</dt><dd>{row[index]}</dd></div>)}</dl>}
+    {image ? <AssetImage className="inspect-image" alt={sample.name} hash={sample.hash} /> : audio ? <AudioClip hash={sample.hash} visuals /> : row && <dl className="shortcuts">{project.columns.map((column, index) => <div key={column.name}><dt>{column.name}</dt><dd>{row[index]}</dd></div>)}</dl>}
     {readError && <p className="negative" role="alert">{readError}</p>}
     {sample.width && <p className="mono muted">{sample.width} × {sample.height} px</p>}
     {!isRegression(project.task) && <fieldset className="field"><legend>Labels</legend>
@@ -93,6 +96,7 @@ function InspectSample({ project, sample, close, update }: { project: Project; s
 
 export default function DataStudio({ project, update, log, next }: StudioProps) {
   const image = isImage(project.task);
+  const audio = isAudio(project.task);
   const files = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
@@ -102,6 +106,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   const [defaultLabel, setDefaultLabel] = useState('');
   const [labelName, setLabelName] = useState('');
   const [notice, setNotice] = useState('');
+  const [recording, setRecording] = useState(false);
   const [camera, setCamera] = useState(false);
   const [urlDialog, setUrlDialog] = useState(false);
   const [url, setUrl] = useState('');
@@ -137,8 +142,9 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     finally { busyRef.current = false; setBusy(''); }
   }
 
-  async function images(entries: InputImage[]) {
-    const data = await importImages(project, entries, defaultLabel, index => setBusy(`Importing ${index} / ${entries.length} images…`));
+  async function media(entries: InputImage[]) {
+    const progress = (index: number) => setBusy(`Importing ${index} / ${entries.length} examples…`);
+    const data = audio ? await importClips(project, entries, defaultLabel, progress) : await importImages(project, entries, defaultLabel, progress);
     if (data.items.length) update(value => ({
       ...value,
       labels: [...value.labels, ...data.labels.filter(label => !value.labels.some(existing => existing.id === label.id))],
@@ -155,7 +161,8 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     event.target.value = '';
     if (!chosen.length) return;
     void runImport(async () => {
-      if (image) await images(await expandImages(chosen));
+      if (image) await media(await expandImages(chosen));
+      else if (audio) await media(chosen.map(blob => ({ blob, name: blob.name, path: blob.webkitRelativePath })));
       else {
         const file = chosen[0];
         if (file.size > 14 * 1024 ** 2) throw new Error('Choose a CSV or TSV under 14 MB.');
@@ -169,6 +176,11 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
 
   function onDrop(event: DragEvent) {
     event.preventDefault();
+    if (audio) {
+      const files = Array.from(event.dataTransfer.files);
+      void runImport(() => media(files.map(blob => ({ blob, name: blob.name }))));
+      return;
+    }
     if (!image) {
       const file = event.dataTransfer.files[0];
       if (!file) return;
@@ -182,7 +194,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       return;
     }
     const entries = droppedFiles(event.dataTransfer);
-    void runImport(async () => images(await entries));
+    void runImport(async () => media(await entries));
   }
 
   useEffect(() => {
@@ -192,7 +204,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       const list = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'));
       if (!list.length) return;
       event.preventDefault();
-      void runImport(async () => images(list.map(file => ({ blob: file, name: file.name || 'Clipboard image' }))));
+      void runImport(async () => media(list.map(file => ({ blob: file, name: file.name || 'Clipboard image' }))));
     };
     window.addEventListener('paste', paste);
     return () => window.removeEventListener('paste', paste);
@@ -226,7 +238,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   }
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (!selected.size || event.ctrlKey || event.metaKey || event.altKey || sample || camera || urlDialog || table) return;
+      if (!selected.size || event.ctrlKey || event.metaKey || event.altKey || sample || camera || recording || urlDialog || table) return;
       if (event.target instanceof HTMLElement && !event.target.matches('body, main, [type=checkbox]')) return;
       const label = project.labels[Number(event.key) - 1];
       if (label && /^[1-9]$/.test(event.key)) { event.stopImmediatePropagation(); labelSamples(label.id); }
@@ -250,7 +262,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
 
   function sampleData() {
     void runImport(async () => {
-      const id = image ? project.task === 'image-multilabel' ? 'badges' : 'shapes' : isRegression(project.task) ? 'energy' : 'flowers';
+      const id = audio ? 'tones' : image ? project.task === 'image-multilabel' ? 'badges' : 'shapes' : isRegression(project.task) ? 'energy' : 'flowers';
       const next = await templateDataset(project, id);
       update(value => ({ ...value, labels: next.labels, samples: next.samples, columns: next.columns, target: next.target }));
       setResult(`Added ${next.samples.length - project.samples.length} examples from the sample dataset.`);
@@ -261,23 +273,24 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   return <div className="studio-grid">
     <div className="flow-stack">
       <section className="panel padding" onDragOver={event => event.preventDefault()} onDrop={onDrop}>
-        <div className="section-title"><div><h2>Import examples</h2><p>{image ? 'Drop images or folders here. Folder names become labels.' : 'Drop a CSV or TSV and choose the column to predict.'}</p></div><span className="tile-icon"><Upload size={19} /></span></div>
-        <input type="file" ref={files} hidden multiple={image} accept={image ? 'image/png,image/jpeg,image/webp,image/bmp,image/gif,.zip' : '.csv,.tsv,text/csv'} onChange={onFiles} />
+        <div className="section-title"><div><h2>Import examples</h2><p>{image ? 'Drop images or folders here. Folder names become labels.' : audio ? 'Drop audio clips or import folders with one label per folder. Forge uses the first second of each clip.' : 'Drop a CSV or TSV and choose the column to predict.'}</p></div><span className="tile-icon"><Upload size={19} /></span></div>
+        <input type="file" ref={files} hidden multiple={image || audio} accept={audio ? audioAccept : image ? 'image/png,image/jpeg,image/webp,image/bmp,image/gif,.zip' : '.csv,.tsv,text/csv'} onChange={onFiles} />
         <input type="file" ref={folder} hidden multiple {...{ webkitdirectory: '' }} onChange={onFiles} />
         <div className="row-actions">
-          <button className="button primary" disabled={!!busy} onClick={() => files.current?.click()}><ImagePlus size={16} /> {image ? 'Choose files' : 'Choose CSV'}</button>
+          <button className="button primary" disabled={!!busy} onClick={() => files.current?.click()}><ImagePlus size={16} /> {audio ? 'Choose audio files' : image ? 'Choose files' : 'Choose CSV'}</button>
           {image && <><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button>
             <button className="button" disabled={!!busy} onClick={() => setCamera(true)}><Camera size={16} /> Camera</button><button className="button" disabled={!!busy} onClick={() => setUrlDialog(true)}><Link2 size={16} /> URL</button></>}
+          {audio && <><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button><button className="button" disabled={!!busy} onClick={() => setRecording(true)}><Mic size={16} /> Microphone</button></>}
           {!project.samples.length && <button className="button ghost" disabled={!!busy} onClick={sampleData}>Use sample data</button>}
         </div>
-        {image && project.labels.length > 0 && <label className="field top-gap">Label new images<select value={defaultLabel} onChange={event => setDefaultLabel(event.target.value)}><option value="">Infer from folder or leave unlabeled</option>{project.labels.map(label => <option key={label.id} value={label.name}>{label.name}</option>)}</select></label>}
+        {(image || audio) && project.labels.length > 0 && <label className="field top-gap">{audio ? 'Label new clips' : 'Label new images'}<select value={defaultLabel} onChange={event => setDefaultLabel(event.target.value)}><option value="">Infer from folder or leave unlabeled</option>{project.labels.map(label => <option key={label.id} value={label.name}>{label.name}</option>)}</select></label>}
         {(busy || result) && <p className="muted top-gap" role="status">{busy || result}</p>}
         {issues.length > 0 && <details className="top-gap"><summary>Review unreadable files</summary><ul className="issues">{issues.slice(0, 100).map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
       </section>
 
       <section className="panel padding">
-        <div className="section-title"><div><h2>{image ? 'Image library' : 'Dataset rows'}</h2><p>{project.samples.length} examples{project.target && ` · Target: ${project.target}`}</p></div><button className="button small" onClick={next}>Model design <ArrowRight size={15} /></button></div>
-        {!project.samples.length ? <Empty icon={<Images size={25} />} title="This dataset is empty" description={image ? 'Import labeled folders or use the sample images to get started.' : 'Import a table with features and a target you want to predict.'} /> : <>
+        <div className="section-title"><div><h2>{image ? 'Image library' : audio ? 'Audio library' : 'Dataset rows'}</h2><p>{project.samples.length} examples{project.target && ` · Target: ${project.target}`}</p></div><button className="button small" onClick={next}>Model design <ArrowRight size={15} /></button></div>
+        {!project.samples.length ? <Empty icon={<Images size={25} />} title="This dataset is empty" description={image ? 'Import labeled folders or use the sample images to get started.' : audio ? 'Record or import labeled clips, or use the sample tones.' : 'Import a table with features and a target you want to predict.'} /> : <>
           <div className="filters"><label className="search-field"><Search size={16} /><input aria-label="Search examples" placeholder="Search examples…" value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} /></label>
             <select aria-label="Filter examples" value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }}><option value="all">All examples</option>{splitOptions.map(split => <option key={split} value={split}>{splitNames[split]}</option>)}{!isRegression(project.task) && <option value="unlabeled">Unlabeled</option>}</select>
             <button className="button small" onClick={() => setSelected(selected.size ? new Set() : new Set(displayed.map(item => item.id)))}>{selected.size ? 'Clear selection' : 'Select page'}</button>
@@ -361,7 +374,11 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       <label>Target column<select value={target} disabled={!!project.samples.length} onChange={event => setTarget(event.target.value)}>{table.columns.map(column => <option key={column.name} value={column.name} disabled={isRegression(project.task) && column.kind !== 'number'}>{column.name} ({column.kind})</option>)}</select></label>
       <button className="button primary" disabled={!target || (isRegression(project.task) && table.columns.find(column => column.name === target)?.kind !== 'number')} onClick={commitTable}>Import rows</button>
     </div></Modal>}
-    {camera && <Modal title="Capture examples" close={() => setCamera(false)}><CameraCapture capture={blob => { setCamera(false); void runImport(() => images([{ name: `camera-${Date.now()}.png`, blob }])); }} /></Modal>}
+    {recording && <Modal title="Record an audio example" close={() => setRecording(false)}><Microphone capture={blob => {
+      setRecording(false);
+      void runImport(() => media([{ blob, name: `microphone-${Date.now()}.wav` }]));
+    }} /></Modal>}
+    {camera && <Modal title="Capture examples" close={() => setCamera(false)}><CameraCapture capture={blob => { setCamera(false); void runImport(() => media([{ name: `camera-${Date.now()}.png`, blob }])); }} /></Modal>}
     {urlDialog && <Modal title="Import image URL" close={() => setUrlDialog(false)}><form className="form-stack" onSubmit={event => {
       event.preventDefault();
       setUrlDialog(false);
@@ -371,7 +388,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
         const response = await fetch(requested, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12_000) });
         if (!response.ok) throw new Error('The image server refused this request. Download the image and import it from disk.');
         if (Number(response.headers.get('content-length')) > 18 * 1024 ** 2) throw new Error('The image exceeds the 18 MB import limit.');
-        await images([{ name: requested.pathname.split('/').at(-1) || 'Remote image', blob: await response.blob() }]);
+        await media([{ name: requested.pathname.split('/').at(-1) || 'Remote image', blob: await response.blob() }]);
       });
     }}><label>Image URL<input type="url" required autoFocus value={url} placeholder="https://…" onChange={event => setUrl(event.target.value)} /></label><p className="muted">Forge downloads the image directly from its host.</p><button type="submit" className="button primary">Import image</button></form></Modal>}
     {nearOpen && <Modal title="Possible near-duplicates" close={() => setNearOpen(false)}><div className="flow-stack">

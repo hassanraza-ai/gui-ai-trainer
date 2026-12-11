@@ -1,7 +1,7 @@
 export const SCHEMA_VERSION = '1.0.0';
 export const APP_VERSION = '0.1.0';
 
-export type Task = 'image-classification' | 'image-multilabel' | 'tabular-classification' | 'tabular-regression';
+export type Task = 'image-classification' | 'image-multilabel' | 'tabular-classification' | 'tabular-regression' | 'audio-classification' | 'keyword-spotting';
 export const backboneIds = ['mobilenet-v3-small', 'efficientnet-lite0'] as const;
 export type Backbone = typeof backboneIds[number];
 export type Mode = 'design' | 'data' | 'train' | 'evaluate' | 'play' | 'ship';
@@ -64,7 +64,7 @@ export interface Graph { edges: Array<{ source: GraphNode; target: GraphNode }>;
 
 export type Column = { name: string; kind: 'number' | 'category' };
 export type Feature = { name: string; kind: 'number'; mean: number; scale: number } | { name: string; kind: 'category'; values: string[] };
-export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number } };
+export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'audio'; version: 1 } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number } };
 
 export interface Epoch {
   epoch: number;
@@ -144,6 +144,8 @@ export const taskNames: Record<Task, string> = {
   'image-multilabel': 'Multi-label images',
   'tabular-classification': 'Tabular classification',
   'tabular-regression': 'Tabular regression',
+  'audio-classification': 'Audio classification',
+  'keyword-spotting': 'Keyword spotting',
 };
 
 export const modeLabels: Record<Mode, string> = {
@@ -152,6 +154,7 @@ export const modeLabels: Record<Mode, string> = {
 export const splitNames: Record<Split, string> = { train: 'Train', val: 'Validation', test: 'Test' };
 const labelColors = ['#ffb66d', '#74d7a7', '#b3a2ff', '#7ec7ec', '#efa6c8', '#ead176', '#ffa29a', '#a7c981'];
 export const isImage = (task: Task) => task.startsWith('image-');
+export const isAudio = (task: Task) => task === 'audio-classification' || task === 'keyword-spotting';
 export const isRegression = (task: Task) => task === 'tabular-regression';
 export const uid = () => crypto.randomUUID();
 export const makeLabel = (name: string, index: number): Label => ({ id: uid(), name, color: labelColors[index % labelColors.length] });
@@ -178,7 +181,7 @@ export const defaultGraph: Graph = {
 };
 
 export function makeModel(task: Task): ModelSpec {
-  const layers: Layer[] = isImage(task) ? [
+  const layers: Layer[] = isImage(task) || isAudio(task) ? [
     { id: uid(), type: 'conv', filters: 8, kernel: 3, stride: 1, activation: 'relu' },
     { id: uid(), type: 'maxpool', size: 2 },
     { id: uid(), type: 'conv', filters: 16, kernel: 3, stride: 1, activation: 'relu' },
@@ -189,7 +192,7 @@ export function makeModel(task: Task): ModelSpec {
     { id: uid(), type: 'dense', units: 24, activation: 'relu' },
     { id: uid(), type: 'dense', units: 12, activation: 'relu' },
   ];
-  return { name: isImage(task) ? 'Tiny CNN' : 'Tabular MLP', imageSize: 32, layers };
+  return { name: isAudio(task) ? 'Spectrogram CNN' : isImage(task) ? 'Tiny CNN' : 'Tabular MLP', imageSize: 32, layers };
 }
 
 export function createProject(name: string, task: Task, description = ''): Project {

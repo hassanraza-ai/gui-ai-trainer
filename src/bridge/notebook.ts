@@ -1,3 +1,4 @@
+import audioRuntime from '../audio/forge_spectrum.py?raw';
 import runner from './train.py?raw';
 
 const destination = 'forge-run.forge-result';
@@ -29,6 +30,7 @@ export function colabNotebook() {
       ].join('\n')),
       code([
         'import subprocess', 'import sys',
+        `Path("forge_spectrum.py").write_text(${JSON.stringify(audioRuntime)}, encoding="utf-8")`,
         `Path("train_forge.py").write_text(${JSON.stringify(runner)}, encoding="utf-8")`,
         `subprocess.run([sys.executable, "train_forge.py", str(job_path), "--output", "${destination}"], check=True)`,
       ].join('\n')),

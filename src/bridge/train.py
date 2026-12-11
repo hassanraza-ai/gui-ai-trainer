@@ -98,6 +98,10 @@ class ForgeDataset(torch.utils.data.Dataset):
         row = None
         if self.embeddings is not None:
             x = self.embeddings[index]
+        elif self.prep["kind"] == "audio":
+            from forge_spectrum import spectrum
+
+            x = spectrum(self.asset(sample))
         elif self.prep["kind"] == "image":
             x = self.image(sample, index)
         else:

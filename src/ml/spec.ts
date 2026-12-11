@@ -1,5 +1,6 @@
-import { isImage, isRegression, outputSize, type Graph, type GraphNode, type Layer, type ModelSpec, type Preprocess, type Project, type Run } from '../domain';
+import { isAudio, isImage, isRegression, outputSize, type Graph, type GraphNode, type Layer, type ModelSpec, type Preprocess, type Project, type Run } from '../domain';
 
+import { bands, frames } from '../audio/spectrum.mjs';
 import { backbones } from './backbones';
 
 export const layerNames: Record<Layer['type'], string> = {
@@ -53,6 +54,7 @@ function applyLayer(shape: number[], layer: Layer): { shape: number[]; params: n
 }
 
 export function inputShape(project: Project, preprocess?: Preprocess) {
+  if (isAudio(project.task)) return [bands, frames, 1];
   if (isImage(project.task)) {
     const backbone = preprocess?.kind === 'image' ? preprocess.backbone : project.model.backbone;
     if (backbone) return [backbones[backbone].features];
@@ -64,6 +66,7 @@ export function inputShape(project: Project, preprocess?: Preprocess) {
 }
 
 export function runInput(run: Run) {
+  if (run.preprocess?.kind === 'audio') return [bands, frames, 1];
   if (run.preprocess?.kind === 'image' && run.preprocess.backbone) return [backbones[run.preprocess.backbone].features];
   if (run.preprocess?.kind === 'image') return [run.preprocess.size, run.preprocess.size, 3];
   if (run.preprocess?.kind === 'table') return [run.preprocess.inputSize];

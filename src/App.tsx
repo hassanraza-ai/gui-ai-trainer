@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import {
   Activity, ArrowDownToLine, ArrowLeft, ArrowRight, Box, ChartNoAxesCombined, Check, ChevronDown, ChevronRight,
   CircleHelp, Command, Database, FolderOpen, HardDrive, FileUp, House, Layers3, Menu, Moon, PanelLeftClose,
-  Play, Plus, Redo2, Shapes, Grid2X2, Tags, Flower2, Zap, ScanLine, Settings2, Sun, Terminal, Undo2, X,
+  Play, Plus, Redo2, Shapes, Grid2X2, Tags, Flower2, Zap, AudioLines, ScanLine, Settings2, Sun, Terminal, Undo2, X,
 } from 'lucide-react';
 import { createProject, errorMessage, formatBytes, modeLabels, taskNames, type Mode, type Project, type Task } from './domain';
 import { useWorkspace } from './data/workspace';
@@ -17,7 +17,7 @@ const TrainStudio = lazy(() => import('./components/TrainStudio'));
 const EvaluateStudio = lazy(() => import('./components/EvaluateStudio'));
 const PlayStudio = lazy(() => import('./components/PlayStudio'));
 const ShipStudio = lazy(() => import('./components/ShipStudio'));
-const templateIcons = { shapes: Shapes, textures: Grid2X2, badges: Tags, flowers: Flower2, energy: Zap };
+const templateIcons = { shapes: Shapes, textures: Grid2X2, badges: Tags, flowers: Flower2, energy: Zap, tones: AudioLines };
 
 export const modeIcons = {
   design: Layers3, data: Database, train: Activity, evaluate: ChartNoAxesCombined, play: ScanLine, ship: ArrowDownToLine,

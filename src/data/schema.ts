@@ -7,7 +7,7 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const finite = z.number().finite();
 const whole = (min: number, max: number) => z.number().int().min(min).max(max);
 const decimal = (min: number, max: number) => finite.min(min).max(max);
-const task = z.enum(['image-classification', 'image-multilabel', 'tabular-classification', 'tabular-regression']);
+const task = z.enum(['image-classification', 'image-multilabel', 'tabular-classification', 'tabular-regression', 'audio-classification', 'keyword-spotting']);
 const split = z.enum(['train', 'val', 'test']);
 const label = z.looseObject({ id: key, name: z.string().min(1).max(180), color: z.string().regex(/^#[0-9a-f]{6}$/i) });
 const labels = z.array(label).max(128).refine(values => new Set(values.map(value => value.id)).size === values.length, 'Label IDs must be unique.');
@@ -45,6 +45,7 @@ const feature = z.discriminatedUnion('kind', [
   z.looseObject({ name: z.string().max(100), kind: z.literal('category'), values: z.array(z.string().max(8192)).max(64) }),
 ]);
 const preprocess = z.discriminatedUnion('kind', [
+  z.looseObject({ kind: z.literal('audio'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('image'), size: whole(16, 224), backbone: z.enum(backboneIds).optional() }),
   z.looseObject({ kind: z.literal('table'), features: z.array(feature).min(1).max(48), inputSize: whole(1, 1024),
     target: z.looseObject({ mean: finite, scale: finite.positive() }).optional() }),

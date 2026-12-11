@@ -20,13 +20,19 @@ In an image project, select **MobileNetV3-Small** or **EfficientNet-Lite0** in *
 
 Forge downloads the selected weights and ONNX Runtime Web on first use and caches them for offline use. The ONNX export combines the backbone and head. The TensorFlow.js and PyTorch archives include both stages and their licenses. See the [backbone sources and license](public/backbones/NOTICE.txt).
 
+## Audio classification and keyword spotting
+
+Open the **Sound classifier** template to train on synthetic tones. For speech or other sounds, create an **Audio classification** or **Keyword spotting** project, then upload labeled files or record examples. Keyword datasets should include a background class and examples from multiple speakers or recording environments.
+
+Forge keeps the first second of each clip, mixes it to mono at 16 kHz, and pads shorter clips with silence. Inspect the waveform and log-mel spectrogram in Data, then train and listen in Play. The keyword view scores one-second microphone windows and shows an adjustable confidence threshold. File formats such as WAV and MP3 are decoded by the browser. The exported PyTorch CLI accepts mono 16 kHz PCM WAV, and the ONNX model expects a `[batch, 32, 64, 1]` log-mel tensor.
+
 ## Compute Bridge
 
 Open **Train → Compute Bridge** to download a Colab notebook and a training package. Upload the notebook to Colab, select a GPU runtime if one is available, and run its cells. The file chooser in the notebook uploads the `.forge-job` package to that runtime. The package contains the training and validation examples, training settings, class names, and any selected frozen backbone. Keep the held-out test set in Forge.
 
 Download the resulting `.forge-result` file and import it through **Train → Compute Bridge** in the original project. The run appears alongside local runs and works in Evaluate, Play, and Ship. Keep the original dataset and split assignments until the result has been imported.
 
-For local Python training, extract `train_forge.py` and `requirements.txt` from the job package, install the requirements in your Python environment, and run:
+For local Python training, extract the Python files and `requirements.txt` from the job package, install the requirements in your Python environment, and run:
 
 ```bash
 python train_forge.py my-project.forge-job --device auto --output my-model.forge-result

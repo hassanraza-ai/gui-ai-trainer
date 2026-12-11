@@ -1,4 +1,5 @@
 import { backboneIds, createProject, makeModel, type Layer, type ModelSpec, type Project, type Task, uid } from '../domain';
+import { sampleClips } from '../audio/clips';
 import { backboneNames, backbones } from '../ml/backbones';
 import { zlibSync } from 'fflate';
 import { importImages, seeded, splitDataset, storeTable, type InputImage } from './dataset';
@@ -7,6 +8,7 @@ export const templates = [
   { id: 'shapes', name: 'Shape sorter', task: 'image-classification', description: 'Teach a camera to tell circles from squares and triangles.', color: 'orange' },
   { id: 'textures', name: 'Surface inspector', task: 'image-classification', description: 'Sort woven, striped and speckled surfaces.', color: 'green' },
   { id: 'badges', name: 'Badge tagger', task: 'image-multilabel', description: 'Apply several tags to a single image.', color: 'purple' },
+  { id: 'tones', name: 'Sound classifier', task: 'audio-classification', description: 'Classify two kinds of beep and background audio.', color: 'blue' },
   { id: 'flowers', name: 'Flower classifier', task: 'tabular-classification', description: 'Identify a flower from measurements in a CSV.', color: 'blue' },
   { id: 'energy', name: 'Energy estimator', task: 'tabular-regression', description: 'Predict a number from a mix of numeric and categorical features.', color: 'gold' },
 ] as const satisfies ReadonlyArray<{ id: string; name: string; task: Task; description: string; color: string }>;
@@ -135,6 +137,12 @@ function makeImageData(id: Template['id']): InputImage[] {
 }
 
 export async function templateDataset(project: Project, id: Template['id']) {
+  if (id === 'tones') {
+    const data = await sampleClips(project);
+    if (!data.items.length) throw new Error(data.errors[0] ?? 'Sample clips are already in this project.');
+    const next = { ...project, labels: data.labels, samples: [...project.samples, ...data.items] };
+    return { ...next, samples: splitDataset(next, 0.7, 0.15) };
+  }
   if (id === 'flowers' || id === 'energy') {
     const random = seeded(916);
     const columns = id === 'flowers'

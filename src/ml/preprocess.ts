@@ -1,8 +1,10 @@
 import { getAsset } from '../data/db';
 import { datasetHealth, imageVector, numberValue, readRow, seeded, shuffle } from '../data/dataset';
-import { isImage, isRegression, type Augment, type Feature, type Preprocess, type Project, type Sample } from '../domain';
+import { isAudio, isImage, isRegression, type Augment, type Feature, type Preprocess, type Project, type Sample } from '../domain';
 import { elements, inputShape, memoryLimit, projectModelInfo } from './spec';
 
+import { readClip } from '../audio/clips';
+import { logMel } from '../audio/spectrum.mjs';
 import type { Extractor } from './backbone-runtime';
 
 export type TablePrep = Extract<Preprocess, { kind: 'table' }>;
@@ -79,6 +81,7 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
   if (health.split.train < 2) throw new Error('Add at least two labeled training examples.');
   if (health.exactLeaks) throw new Error('The same sample is in multiple splits. Resolve the reported split leak in Data.');
   const image = isImage(project.task);
+  const audio = isAudio(project.task);
   if (health.labeled.length > (image ? 5000 : 10000)) throw new Error(`Limit training to ${image ? '5,000 images' : '10,000 rows'} per run.`);
   if (!isRegression(project.task)) {
     const noTrain = project.labels.filter(label => !health.labeled.some(sample => sample.split === 'train' && sample.labels.includes(label.id)));
@@ -86,14 +89,14 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
     if (project.task !== 'image-multilabel' && project.labels.length < 2) throw new Error('Add at least two classes for classification.');
   }
   const rows = new Map<string, string[]>();
-  if (!image) {
+  if (!image && !audio) {
     for (const [index, sample] of health.labeled.entries()) {
       if (stopped()) throw new Error('Training stopped during preparation.');
       rows.set(sample.id, await readRow(sample.hash));
       if (index % 20 === 0) progress(`Reading row ${index + 1} of ${health.labeled.length}`);
     }
   }
-  const preprocess: Preprocess = existing ?? (image ? { kind: 'image', size: project.model.imageSize, backbone: project.model.backbone } :
+  const preprocess: Preprocess = existing ?? (audio ? { kind: 'audio', version: 1 } : image ? { kind: 'image', size: project.model.imageSize, backbone: project.model.backbone } :
     fitTable(project, health.labeled.filter(sample => sample.split === 'train').map(sample => rows.get(sample.id)!)));
   if (preprocess.kind === 'image' && preprocess.backbone !== extractor?.id) throw new Error('The checkpoint and pretrained backbone do not match.');
   const shape = inputShape(project, preprocess);
@@ -113,7 +116,10 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
     if (stopped()) throw new Error('Training stopped during preparation.');
     const row = rows.get(sample.id);
     const item: Example = { sample, row, y: labelVector(project, sample, row, preprocess) };
-    if (preprocess.kind === 'image' && extractor) {
+    if (preprocess.kind === 'audio' && usedBytes < maxCache) {
+      item.x = logMel(await readClip(await getAsset(sample.hash)));
+      usedBytes += item.x.byteLength;
+    } else if (preprocess.kind === 'image' && extractor) {
       const pixels = await imageVector(await getAsset(sample.hash), preprocess.size, sample.split === 'train' ? augment : undefined, random);
       item.x = await extractor.encode(pixels);
     } else if (preprocess.kind === 'image' && usedBytes < maxCache && !(sample.split === 'train' && useAugment)) {
@@ -128,6 +134,7 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
 
 export async function exampleVector(example: Example, preprocess: Preprocess, aug?: Augment, random?: () => number) {
   if (example.x) return example.x;
+  if (preprocess.kind === 'audio') return logMel(await readClip(await getAsset(example.sample.hash)));
   if (preprocess.kind === 'image') return imageVector(example.blob ?? await getAsset(example.sample.hash), preprocess.size, aug, random);
   throw new Error('This row has no prepared input.');
 }

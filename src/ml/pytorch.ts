@@ -1,6 +1,7 @@
 import { strToU8 } from 'fflate';
 import type { Checkpoint } from '../data/db';
-import { isRegression, type Run } from '../domain';
+import spectrum from '../audio/forge_spectrum.py?raw';
+import { isAudio, isRegression, type Run } from '../domain';
 import { checkpointWeights } from './onnx';
 
 const python = `"""Forge model using channels-last inputs and original checkpoint weights."""
@@ -129,7 +130,14 @@ if __name__ == "__main__":
     args = parser.parse_args()
     model = ForgeModel().eval()
     prep = model.manifest["preprocessing"]
-    x = encode_image(args.input, prep["size"]) if prep["kind"] == "image" else encode_row(json.loads(args.input), prep)
+    if prep["kind"] == "audio":
+        from forge_spectrum import spectrum
+
+        x = torch.from_numpy(spectrum(Path(args.input).read_bytes())[None])
+    elif prep["kind"] == "image":
+        x = encode_image(args.input, prep["size"])
+    else:
+        x = encode_row(json.loads(args.input), prep)
     with torch.inference_mode():
         print(json.dumps(model(x).tolist()))
 `;
@@ -156,10 +164,11 @@ export function pytorchFiles(run: Run, checkpoint: Checkpoint, backbone?: ArrayB
   const activation = isRegression(run.task) ? 'linear' : run.task === 'image-multilabel' ? 'sigmoid' : 'softmax';
   return {
     'model.py': strToU8(python),
+    ...(isAudio(run.task) ? { 'forge_spectrum.py': strToU8(spectrum) } : {}),
     'weights.safetensors': packed,
     'manifest.json': strToU8(JSON.stringify({ task: run.task, model: run.model, activation, preprocessing: run.preprocess, labels: run.labels.map(label => label.name) }, null, 2)),
     'requirements.txt': strToU8('torch\nsafetensors\nnumpy\nPillow\n' + (backbone ? 'onnxruntime\n' : '')),
     ...(backbone ? { 'backbone.onnx': new Uint8Array(backbone) } : {}),
-    'README.md': strToU8('# Forge PyTorch export\n\nInstall with `pip install -r requirements.txt`. Run `python model.py path/to/image.png` for image models or pass a JSON object of feature names and values for tabular models. The output order is in manifest.json.\n'),
+    'README.md': strToU8('# Forge PyTorch export\n\nInstall with `pip install -r requirements.txt`. Run `python model.py path/to/image.png` for image models, a mono 16 kHz 16-bit PCM WAV clip for audio models, or pass a JSON object of feature names and values for tabular models. The output order is in manifest.json.\n'),
   };
 }

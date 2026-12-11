@@ -29,7 +29,11 @@ const setup = Promise.all(['settings.json','preprocess.json'].map(async path => 
     form.insertBefore(label, button);
     return node;
   }
-  if (prep.kind === 'image') {
+  if (prep.kind === 'audio') {
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = 'audio/*'; input.required = true;
+    controls.set('clip', field('Input audio clip', input));
+  } else if (prep.kind === 'image') {
     const input = document.createElement('input');
     input.type = 'file'; input.accept = 'image/*'; input.required = true;
     controls.set('image', field('Input image', input));
@@ -82,6 +86,13 @@ form.addEventListener('submit', async event => {
       preview.src = canvas.toDataURL(); preview.hidden = false;
     }
     async function run() {
+      if (prep.kind === 'audio') {
+        const {decodeMono, logMel, bands, frames} = await import('./forge-spectrum.mjs');
+        const pcm = await decodeMono(controls.get('clip').files[0]);
+        const prediction = tf.tidy(() => model.predict(tf.tensor(logMel(pcm), [1, bands, frames, 1])));
+        try { return Array.from(await prediction.data()); }
+        finally { prediction.dispose(); }
+      }
       if (session) {
         const rgb = tf.tidy(() => tf.browser.fromPixels(canvas).toFloat().div(255));
         try {

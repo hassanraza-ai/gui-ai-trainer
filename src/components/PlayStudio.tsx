@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Camera, Check, FileImage, FlaskConical, Maximize, Minimize, Play, Plus, ScanLine, Trash2, Upload } from 'lucide-react';
+import { ArrowRight, Camera, Check, FileImage, FlaskConical, Maximize, Mic, Minimize, Play, Plus, ScanLine, Trash2, Upload } from 'lucide-react';
 import { Empty, Modal, type Log, type UpdateProject } from '../App';
 import { getAsset, type Checkpoint } from '../data/db';
+import { audioAccept, canonicalClip, importClips } from '../audio/clips';
+import { AudioClip, Microphone } from './AudioClip';
 import { encodedImage, importImages, readRow } from '../data/dataset';
 import { errorMessage, isRegression, type Project, type Run, type TestCase, uid } from '../domain';
 import { argmax, pickedLabels, rank } from '../ml/metrics';
@@ -24,11 +26,16 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   const [runId, setRunId] = useState('');
   const run = runs.find(item => item.id === runId) ?? runs[0];
   const image = run?.preprocess?.kind === 'image';
+  const audio = run?.preprocess?.kind === 'audio';
+  const keyword = run?.task === 'keyword-spotting';
   const prep = run?.preprocess?.kind === 'table' ? run.preprocess : undefined;
   const [input, setInput] = useState<Input>();
   const [row, setRow] = useState<Record<string, string>>({});
   const [name, setName] = useState('');
   const [result, setResult] = useState<Result>();
+  const [microphone, setMicrophone] = useState(false);
+  const [threshold, setThreshold] = useState(0.75);
+  const [timeline, setTimeline] = useState<string[]>([]);
   const [camera, setCamera] = useState(false);
   const [demo, setDemo] = useState(false);
   const [working, setWorking] = useState(false);
@@ -111,11 +118,15 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
     if (!frame) setWorking(true);
     setLocalError('');
     try {
-      const normalized = values instanceof Blob ? await encodedImage(values) : values;
+      const normalized = values instanceof Blob ? (audio ? await canonicalClip(values) : await encodedImage(values)) : values;
       setInput(normalized);
       setName(title);
       const outcome = await predict(normalized, run);
       setResult(outcome);
+      if (audio) {
+        const confidence = Math.max(...outcome.values);
+        setTimeline(previous => [...previous.slice(-5), keyword && confidence < threshold ? 'No keyword' : asLabel(run, outcome.values)]);
+      }
       if (project.guided && !project.played) update(value => ({ ...value, played: true }), false);
       if (frame) {
         const now = performance.now();
@@ -135,8 +146,9 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
     const sample = project.samples.find(item => item.split === 'test' && !item.excluded) ?? project.samples.find(item => !item.excluded);
     if (!sample) return;
     setCamera(false);
+    setMicrophone(false);
     try {
-      if (image) await useInput(await getAsset(sample.hash), sample.name);
+      if (image || audio) await useInput(await getAsset(sample.hash), sample.name);
       else {
         const values = rowValues(project, await readRow(sample.hash));
         setRow(values);
@@ -151,10 +163,12 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
     try {
       const chosen = asLabel(run, result.values).split(', ').filter(Boolean);
       if (!chosen.length) throw new Error('The model found no labels to prefill. Use the Data tab to label this image.');
-      const outcome = await importImages(project, [{ name: name || 'Play capture.png', blob: input, labels: chosen }], '');
-      if (!outcome.items.length) throw new Error(outcome.duplicates ? 'This image is already in the dataset.' : outcome.errors[0]);
+      const outcome = audio
+        ? await importClips(project, [{ name: name || 'Play clip.wav', blob: input, label: chosen[0] }], '')
+        : await importImages(project, [{ name: name || 'Play capture.png', blob: input, labels: chosen }], '');
+      if (!outcome.items.length) throw new Error(outcome.duplicates ? 'This example is already in the dataset.' : outcome.errors[0]);
       update(value => ({ ...value, labels: outcome.labels, samples: [...value.samples, ...outcome.items] }));
-      log('Added the labeled image to the training split.', 'success');
+      log('Added the labeled example to the training split.', 'success');
     } catch (error) { setLocalError(errorMessage(error)); }
     finally { setAdding(false); }
   }
@@ -179,6 +193,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
     liveBusy.current = true;
     setTesting(true);
     setCamera(false);
+    setMicrophone(false);
     setLocalError('');
     const outcomes: typeof testResults = {};
     try {
@@ -201,7 +216,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   return <div className={demo ? 'studio-grid play-studio demo-play' : 'studio-grid play-studio'}>
     <div className="flow-stack">
       <section className="panel padding">
-        <div className="section-title"><div><h2>{demo ? project.name : 'Model input'}</h2><p>{image ? 'Upload an image, try an example or use your camera.' : 'Enter feature values and see what the model predicts.'}</p></div>
+        <div className="section-title"><div><h2>{demo ? project.name : 'Model input'}</h2><p>{image ? 'Upload an image, try an example or use your camera.' : audio ? 'Upload a clip, try an example, or listen through your microphone.' : 'Enter feature values and see what the model predicts.'}</p></div>
           <button className="button small" onClick={() => setDemo(value => !value)}>{demo ? <Minimize size={15} /> : <Maximize size={15} />}{demo ? 'Exit demo' : 'Demo mode'}</button></div>
         {image ? <>
           <input type="file" hidden ref={file} accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" onChange={event => {
@@ -222,7 +237,29 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
             {camera ? <CameraCapture continuous capture={blob => { void useInput(blob, 'Camera frame', true); }} /> :
               imageUrl ? <img src={imageUrl} alt={name} /> : <Empty icon={<FileImage size={25} />} title="Drop your image here" description="JPEG, PNG, WebP, GIF and BMP are supported." />}
           </div>
-        </> : <form className="form-stack" onSubmit={event => { event.preventDefault(); void useInput(row, 'Manual input'); }}>
+        </> : audio ? <div className="flow-stack" onDragOver={event => event.preventDefault()} onDrop={event => {
+          event.preventDefault();
+          const chosen = event.dataTransfer.files[0];
+          if (chosen) { setMicrophone(false); void useInput(chosen, chosen.name); }
+        }}>
+          <input type="file" hidden ref={file} accept={audioAccept} onChange={event => {
+            const chosen = event.target.files?.[0];
+            event.target.value = '';
+            if (chosen) { setMicrophone(false); void useInput(chosen, chosen.name); }
+          }} />
+          <div className="row-actions">
+            <button className="button primary" disabled={working || testing} onClick={() => file.current?.click()}><Upload size={16} /> Upload audio</button>
+            <button className="button" disabled={working || testing} onClick={() => setMicrophone(value => !value)}><Mic size={16} /> {microphone ? 'Close microphone' : 'Open microphone'}</button>
+            <button className="button" disabled={working || testing || !project.samples.length} onClick={() => { void tryExample(); }}>Try an example</button>
+          </div>
+          {microphone && <Microphone live capture={(blob, level) => {
+            if (keyword && level < 0.008) { setResult(undefined); setTimeline(previous => [...previous.slice(-5), 'Quiet']); return; }
+            void useInput(blob, 'Live audio.wav', true);
+          }} />}
+          {keyword && <label className="field">Keyword threshold · {(threshold * 100).toFixed(0)}% <input type="range" min="0.3" max="0.95" step="0.05" value={threshold} onChange={event => setThreshold(Number(event.target.value))} /></label>}
+          {input instanceof Blob && (!microphone || !fps) && <AudioClip blob={input} visuals />}
+          {!!timeline.length && <div className="row-actions" aria-label="Recent audio predictions">{timeline.map((value, index) => <span className="tag" key={index}>{value}</span>)}</div>}
+        </div> : <form className="form-stack" onSubmit={event => { event.preventDefault(); void useInput(row, 'Manual input'); }}>
           <div className="feature-form">{prep?.features.map(feature => <label className="field" key={feature.name}>{feature.name}
             {feature.kind === 'number' ? <input type="number" step="any" placeholder={String(feature.mean.toFixed(2))} value={row[feature.name] ?? ''} onChange={event => setRow(value => ({ ...value, [feature.name]: event.target.value }))} /> :
               <select value={row[feature.name] ?? ''} onChange={event => setRow(value => ({ ...value, [feature.name]: event.target.value }))}>
@@ -252,15 +289,15 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
               <div className="balance-row"><strong>{run.labels[index]?.name}</strong><code>{(100 * value).toFixed(1)}%</code></div>
               <div className="meter" role="meter" aria-label={`${run.labels[index]?.name} confidence`} aria-valuenow={Math.round(100 * value)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${100 * value}%`, background: run.labels[index]?.color }} /></div>
             </div>)}
-          <p className="muted mono">{result.milliseconds.toFixed(0)} ms · {result.backend.toUpperCase()}{fps !== undefined ? ` · ${fps.toFixed(1)} FPS` : ''}</p>
+          <p className="muted mono">{result.milliseconds.toFixed(0)} ms · {result.backend.toUpperCase()}{fps !== undefined ? ` · ${fps.toFixed(1)} ${audio ? 'clips/s' : 'FPS'}` : ''}</p>
         </div> : <p className="muted">Choose an input to see the model’s prediction.</p>}
         {!demo && <div className="row-actions">
           <button className="button small" disabled={!result || working || testing} onClick={() => { setExpected(result ? asLabel(run, result.values) : ''); setSave(true); }}><Check size={15} /> Save as test</button>
-          {image && <button className="button small" disabled={!result || working || testing || adding} onClick={() => { void addExample(); }}><Plus size={15} /> Add to dataset</button>}
+          {(image || audio) && <button className="button small" disabled={!result || working || testing || adding} onClick={() => { void addExample(); }}><Plus size={15} /> Add to dataset</button>}
         </div>}
       </section>
       {!demo && <section className="panel padding form-stack"><h2>Checkpoint</h2>
-        <label>Trained run<select disabled={working || testing || camera} value={run.id} onChange={event => { setRunId(event.target.value); setResult(undefined); setTestResults({}); setInput(undefined); }}>
+        <label>Trained run<select disabled={working || testing || camera || microphone} value={run.id} onChange={event => { setRunId(event.target.value); setResult(undefined); setTestResults({}); setInput(undefined); setTimeline([]); }}>
           {runs.map(item => <option value={item.id} key={item.id}>{item.name} · Epoch {item.bestEpoch ?? item.checkpoint}</option>)}
         </select></label>
         <button className="button" onClick={next}>Export model <ArrowRight size={15} /></button>

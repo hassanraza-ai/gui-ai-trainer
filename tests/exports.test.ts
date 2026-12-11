@@ -150,3 +150,39 @@ test.each(['mobilenet-v3-small', 'efficientnet-lite0'] as const)('frozen %s embe
     model.dispose();
   }
 }, 45_000);
+
+test('audio log-mel preprocessing and the portable model preserve the tensor layout', async () => {
+  const { logMel, bands, frames, sampleRate } = await import('../src/audio/spectrum.mjs');
+  const { readClip, wavClip } = await import('../src/audio/clips');
+  const clip = wavClip(Float32Array.from({ length: sampleRate }, (_, index) => 0.6 * Math.sin(2 * Math.PI * 400 * index / sampleRate)));
+  const input = logMel(await readClip(clip));
+  expect(input).toHaveLength(2048);
+  expect(Math.max(...input)).toBeGreaterThan(0.1);
+  expect(Math.max(...logMel(new Float32Array(sampleRate)))).toBe(0);
+  const project = createProject('Tone', 'audio-classification');
+  project.labels = ['Low', 'High'].map(makeLabel);
+  const run: Run = { ...runFor(project), preprocess: { kind: 'audio', version: 1 } };
+  const model = buildModel(run.model, [bands, frames, 1], 2, project.task, run.config);
+  const shape = [1, bands, frames, 1];
+  const reference = tf.tidy(() => (model.predict(tf.tensor(input, shape)) as tf.Tensor).dataSync());
+  const checkpoint = await saveModel(model, run.id, 1);
+  const portable = toOnnx(run, checkpoint);
+  const session = await ort.InferenceSession.create(portable.buffer, { executionProviders: ['wasm'] });
+  try {
+    const output = (await session.run({ input: new ort.Tensor('float32', input, shape) })).prediction.data as Float32Array;
+    output.forEach((value, index) => expect(value).toBeCloseTo(reference[index], 5));
+    if (process.env.FORGE_EXPORT_FIXTURES) {
+      const { mkdir, writeFile } = await import('node:fs/promises');
+      const folder = process.env.FORGE_EXPORT_FIXTURES;
+      await mkdir(folder, { recursive: true });
+      await writeFile(`${folder}/audio.onnx`, portable);
+      await writeFile(`${folder}/audio.zip`, zipSync(pytorchFiles(run, checkpoint)));
+      await writeFile(`${folder}/tone.wav`, new Uint8Array(await clip.arrayBuffer()));
+      await writeFile(`${folder}/audio.json`, JSON.stringify({ shape, input: Array.from(input), expected: Array.from(reference) }));
+    }
+  } finally {
+    await session.release();
+    model.optimizer.dispose();
+    model.dispose();
+  }
+});

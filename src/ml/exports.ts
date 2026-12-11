@@ -2,6 +2,7 @@ import { strToU8, zipSync } from 'fflate';
 import type { Checkpoint } from '../data/db';
 import { reproducibility } from '../data/bundle';
 import { APP_VERSION, isRegression, taskNames, type Project, type Run } from '../domain';
+import spectrumSource from '../audio/spectrum.mjs?raw';
 import { classification, regression } from './metrics';
 import { checkpointWeights, toOnnx } from './onnx';
 import license from '../../LICENSE?raw';
@@ -24,12 +25,13 @@ export function tfFiles(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer
   return {
     ...(backbone ? { 'backbone.onnx': new Uint8Array(backbone) } : {}),
     'weights.bin': bytes,
+    ...(run.preprocess?.kind === 'audio' ? { 'forge-spectrum.mjs': strToU8(spectrumSource) } : {}),
     'model.json': text({
       format: 'layers-model', generatedBy: `Forge ${APP_VERSION}`, convertedBy: null, modelTopology: checkpoint.topology,
       weightsManifest: [{ paths: ['weights.bin'], weights: tensors.map(({ name, shape }) => ({ name, shape, dtype: 'float32' })) }],
     }),
     'preprocess.json': text({ task: run.task, labels: run.labels.map(label => label.name), ...run.preprocess }),
-    'README.md': strToU8((backbone ? '# Forge TensorFlow.js transfer learning export\n\nUse ONNX Runtime to run backbone.onnx. Its input is named input and has shape [batch, 224, 224, 3]. Pass RGB values in [0, 1] after center cropping and resizing. Feed the features output to the TensorFlow.js model.\n\n' : '# Forge TensorFlow.js export\n\n') + 'Serve these files over HTTP and load model.json with tf.loadLayersModel(). Image inputs are channels-last RGB, center-cropped and scaled to [0, 1]. Use preprocess.json for input dimensions, tabular normalization and target scaling.\n'),
+    'README.md': strToU8((backbone ? '# Forge TensorFlow.js transfer learning export\n\nUse ONNX Runtime to run backbone.onnx. Its input is named input and has shape [batch, 224, 224, 3]. Pass RGB values in [0, 1] after center cropping and resizing. Feed the features output to the TensorFlow.js model.\n\n' : '# Forge TensorFlow.js export\n\n') + 'Serve these files over HTTP and load model.json with tf.loadLayersModel(). Image inputs are channels-last RGB, center-cropped and scaled to [0, 1]. Use preprocess.json for input dimensions, tabular normalization and target scaling. Audio models include forge-spectrum.mjs for decoding and log-mel preprocessing.\n'),
   };
 }
 
