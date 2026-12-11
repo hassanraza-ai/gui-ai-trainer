@@ -28,7 +28,7 @@ async function playExportedDemo(page: Page, context: BrowserContext, testInfo: T
   const demo = await context.newPage();
   await demo.route(`${origin}/export-test/**`, async route => {
     const name = new URL(route.request().url()).pathname.split('/').at(-1) ?? '';
-    const content = files[name];
+    const content = name === 'host.html' ? Buffer.from('<!doctype html><script type="module" src="./embed.mjs"></script><forja-playground src="./model.json" theme="light" input="webcam"></forja-playground>') : files[name];
     const types: Record<string, string> = { js: 'text/javascript', mjs: 'text/javascript', json: 'application/json',
       html: 'text/html', css: 'text/css', wasm: 'application/wasm' };
     const contentType = types[name.split('.').at(-1) ?? ''] ?? 'application/octet-stream';
@@ -48,6 +48,11 @@ async function playExportedDemo(page: Page, context: BrowserContext, testInfo: T
   await demo.getByLabel('Input image').setInputFiles({ name: 'square.png', mimeType: 'image/png', buffer: Buffer.from(pixels, 'base64') });
   await demo.getByRole('button', { name: 'Predict', exact: true }).click();
   await expect(demo.locator('output')).toContainText(/%/);
+  await demo.goto(`${origin}/export-test/host.html`);
+  await expect(demo.getByTitle('Forge model playground')).toHaveAttribute('allow', 'camera');
+  const embedded = demo.frameLocator('iframe');
+  await expect(embedded.getByRole('button', { name: 'Use camera' })).toBeVisible();
+  await expect(embedded.locator('html')).toHaveAttribute('data-theme', 'light');
   await demo.close();
 }
 

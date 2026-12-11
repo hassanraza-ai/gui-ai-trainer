@@ -4,6 +4,7 @@ import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 import ortModuleUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
 import tfjsUrl from '@tensorflow/tfjs/dist/tf.fesm.min.js?url';
 import ortLicense from '../../public/backbones/onnxruntime-LICENSE.txt?raw';
+import embed from './embed.mjs?raw';
 import decode from '../detection/decode.mjs?raw';
 import { maskGrid } from '../segmentation/masks';
 import { detectorImageSize } from '../detection/encoding';
@@ -11,12 +12,17 @@ import { safeFilename } from '../data/download';
 import type { Project } from '../domain';
 
 const css = `body{color:#f5efe4;background:#151412;font:16px system-ui,sans-serif;margin:0;padding:22px}main{max-width:680px;margin:40px auto;background:#201e1a;border:1px solid #54483a;border-radius:12px;padding:22px}h1{margin:0;color:#ffbc72}form{display:grid;gap:12px;margin-top:18px}label{display:grid;gap:4px}input,select,textarea,button{font:inherit;padding:8px;border-radius:6px;border:1px solid #685848;background:#28251f;color:inherit}button{width:max-content;background:#ffbc72;color:#22160c;cursor:pointer}output{display:block;white-space:pre-wrap;margin-top:15px}img{display:block;max-width:100%;max-height:320px;margin-top:12px}`;
+const palette = `html[data-theme=light] body{color:#2b2723;background:#f5efe4}html[data-theme=light] main{background:#fff;border-color:#796955}html[data-theme=light] h1{color:#814914}html[data-theme=light] :is(input,select,textarea){background:#fff;color:#2b2723}@media(prefers-color-scheme:light){html[data-theme=auto] body{color:#2b2723;background:#f5efe4}html[data-theme=auto] main{background:#fff;border-color:#796955}html[data-theme=auto] h1{color:#814914}html[data-theme=auto] :is(input,select,textarea){background:#fff;color:#2b2723}}`;
 const js = `/* Forge static playground */
 import * as tf from './tf-runtime.js';
 const form = document.querySelector('form');
 const feedback = document.querySelector('output');
 const preview = document.querySelector('img');
 const button = document.querySelector('button');
+const query = new URLSearchParams(location.search);
+const theme = query.get('theme');
+if (['light', 'dark', 'auto'].includes(theme)) document.documentElement.dataset.theme = theme;
+let captured;
 const setup = Promise.all(['settings.json','preprocess.json'].map(async path => {
   const response = await fetch(path);
   if (!response.ok) throw new Error('Could not load demo settings.');
@@ -45,6 +51,48 @@ const setup = Promise.all(['settings.json','preprocess.json'].map(async path => 
     const input = document.createElement('input');
     input.type = 'file'; input.accept = 'image/*'; input.required = true;
     controls.set('image', field('Input image', input));
+    input.addEventListener('change', () => { captured = undefined; input.required = true; });
+    if (query.get('input') === 'webcam') {
+      const camera = document.createElement('button');
+      camera.type = 'button';
+      camera.textContent = 'Use camera';
+      form.insertBefore(camera, button);
+      const video = document.createElement('video');
+      video.hidden = true;
+      video.autoplay = true; video.muted = true; video.playsInline = true;
+      video.setAttribute('aria-label', 'Camera preview');
+      form.insertBefore(video, camera);
+      let stream;
+      function closeCamera() {
+        stream?.getTracks().forEach(track => track.stop());
+        stream = undefined; video.srcObject = null; video.hidden = true;
+        camera.textContent = 'Use camera';
+      }
+      addEventListener('pagehide', closeCamera);
+      camera.addEventListener('click', async () => {
+        camera.disabled = true;
+        try {
+          if (!stream) {
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+            video.srcObject = stream;
+            video.hidden = false;
+            camera.textContent = 'Capture frame';
+          } else if (video.videoWidth) {
+            const frame = document.createElement('canvas');
+            frame.width = video.videoWidth; frame.height = video.videoHeight;
+            frame.getContext('2d').drawImage(video, 0, 0);
+            captured = await new Promise(resolve => frame.toBlob(resolve, 'image/png'));
+            closeCamera();
+            if (!captured) throw new Error('Could not capture a camera frame.');
+            input.required = false;
+            feedback.textContent = 'Camera frame ready.';
+          }
+        } catch (error) {
+          closeCamera();
+          feedback.textContent = error.message || 'Camera access failed.';
+        } finally { camera.disabled = false; }
+      });
+    }
   } else {
     for (const feature of prep.features) {
       const node = document.createElement(feature.kind === 'number' ? 'input' : 'select');
@@ -89,7 +137,7 @@ form.addEventListener('submit', async event => {
     const sideLength = spatial ? ${detectorImageSize} : prep.size;
     let canvas;
     if (prep.kind === 'image' || spatial) {
-      const input = controls.get('image').files[0];
+      const input = captured ?? controls.get('image').files[0];
       bitmap = await createImageBitmap(input);
       canvas = document.createElement('canvas');
       canvas.width = canvas.height = sideLength;
@@ -216,9 +264,10 @@ export async function staticDemo(project: Project, files: Record<string, Uint8Ar
     ...(onnx ? { 'forge-detections.mjs': strToU8(decode) } : {}),
     'index.html': strToU8(html),
     'demo.js': strToU8(js),
-    'demo.css': strToU8(css),
+    'demo.css': strToU8(css + palette + 'video{max-width:100%;max-height:320px}'),
+    'embed.mjs': strToU8(embed),
     'settings.json': strToU8(JSON.stringify({ name: project.name, description: project.description, colors: project.labels.map(label => label.color) })),
     'tf-runtime.js': tf,
-    'README.md': strToU8(`# Forge playground\n\nServe this folder from a static host or start \`python -m http.server\` and open its local URL. To embed it, use an iframe pointing to the hosted index.html. The demo runs locally and contains no training examples.\n\nProject: ${safeFilename(project.name)}\n`),
+    'README.md': strToU8(`# Forge playground\n\nServe this folder from a static host or start \`python -m http.server\` and open its local URL. The demo runs locally and contains no training examples. To embed it on a page, point the script and custom element to your hosted export. Add \`input="webcam"\` to offer camera access in supported browsers.\n\n\`\`\`html\n<script type="module" src="/demo/embed.mjs"></script>\n<forja-playground src="/demo/index.html" theme="auto"></forja-playground>\n\`\`\`\n\nProject: ${safeFilename(project.name)}\n`),
   }, { level: 0 }));
 }

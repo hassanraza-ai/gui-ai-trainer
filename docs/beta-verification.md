@@ -1,6 +1,6 @@
 # Forge beta verification
 
-The browser baseline uses small trainable CNNs and MLPs. Six locally generated datasets exercise single-label images, multi-label images, audio classification, tabular classification, and tabular regression. The image editor also offers MobileNetV3-Small and EfficientNet-Lite0 as frozen ImageNet-1k feature extractors. The starter templates still use small CNNs and MLPs for quick, self-contained trials.
+The browser baseline uses small trainable CNNs and MLPs. Seven locally generated datasets cover single-label images, multi-label images, audio, text, and tabular classification or regression. The image editor also offers MobileNetV3-Small and EfficientNet-Lite0 as frozen ImageNet-1k feature extractors. The starter templates still use small CNNs and MLPs for quick, self-contained trials.
 
 | Area | Verification |
 | --- | --- |
@@ -10,8 +10,17 @@ The browser baseline uses small trainable CNNs and MLPs. Six locally generated d
 | Pretrained transfer learning | Pinned timm sources match the ONNX extractors in the backbone build. Chromium trains a MobileNetV3-Small head, exports an ONNX model, and predicts offline with the cached backbone. On an Intel Core i5-4570, the synthetic 72-image test took 5.9 seconds for MobileNetV3-Small and 11.5 seconds for EfficientNet-Lite0, including local asset loading and three training epochs. |
 | Core workflow | Browser coverage includes image evaluation, model inference, test cases, a runnable static playground export, backup and restore, and offline inference. |
 | Audio | Chromium captures a labeled clip from a simulated microphone, trains a sound classifier, runs live predictions, and restores an audio project backup. Browser and Python log-mel tensors match on the WAV fixture. |
-| Compute Bridge | CI executes generated notebook cells using simulated Colab file controls, trains real PyTorch image and tabular jobs, and imports returned checkpoints into the browser. |
+| Compute Bridge | CI executes Colab and Kaggle notebook cells with simulated file controls and mounts. Real CPU jobs return checkpoints to Forge. A browser fixture checks Hugging Face Jobs consent, private uploads, revision pinning, and reconnect. |
+| Language models | CI trains a PEFT adapter on the pinned SmolLM2 base and converts the merged result to Q8_0 GGUF. |
+| Spatial vision | Chromium trains and exports detection, segmentation, and single-subject pose checkpoints. The segmentation test also runs the exported static playground. |
+| Hosted options | The optional team and marketplace build covers roles, quotas, shared settings, catalog access, and installation. Service tests verify Stripe signature handling and the configured revenue split without making a payment. |
 | Workspace | Browser coverage includes the command palette, CSV import, a ZIP with 500 labeled images, the landing page accessibility scan, and a small-screen layout. |
+
+## Roadmap status
+
+The public application includes the local editor, training and evaluation, exports, notebook Compute Bridge, Hugging Face integrations, the grid-world lab, and classroom assignments. The optional hosted build adds team workspaces and paid template listings. Its code and deployment files are in this repository. [Team deployment](team-workspaces.md) · [Marketplace deployment](marketplace.md)
+
+Production SSO, Stripe Connect payments, and paid cloud GPU jobs need configured provider accounts and acceptance runs. The WebGPU prototype has not met the plan's real-hardware evidence gate. Browser-native language model LoRA, signed executable plugins, and full multiplayer editing across the model and the dataset remain open. The current plugin registry accepts declarative extensions, and the hosted editor synchronizes selected recipe settings. [Runtime comparison](webgpu-spike.md) · [Plugin API](extensions.md) · [Collaboration spike](collaboration-spike.md)
 
 ## Release follow-up
 

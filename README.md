@@ -100,6 +100,10 @@ Publish the selected checkpoint from **Ship → Publish to Hugging Face** using 
 
 From the workspace, use **Import from Hugging Face** to open the published checkpoint as a local project. Add a read token for private repositories. [Hugging Face access tokens](https://huggingface.co/docs/hub/security-tokens)
 
+### Static playground
+
+Download the static playground from Ship and serve its files from an HTTPS host. The ZIP includes an `embed.mjs` script and a `<forja-playground>` example in its README. Use the component to run the model in an embedded browser view with optional camera input for images.
+
 ### Gradio demo
 
 Use **Ship → Download Gradio demo** to package a selected checkpoint as a runnable app. The archive includes `app.py`, the ONNX model, preprocessing files, and requirements. Run it locally or upload the files to a Gradio Space. Hosted apps send user inputs to the hosting server for inference. [Hugging Face Spaces configuration](https://huggingface.co/docs/hub/spaces-config-reference)
