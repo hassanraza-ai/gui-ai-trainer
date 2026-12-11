@@ -56,6 +56,12 @@ Open **Train → Compute Bridge** to download a Colab notebook and a training pa
 
 Download the resulting `.forge-result` file and import it through **Train → Compute Bridge** in the original project. The run appears alongside local runs and works in Evaluate, Play, and Ship. Keep the original dataset and split assignments until the result has been imported.
 
+### GitHub experiments
+
+Use **Ship → Publish a GitHub experiment** to record an architecture, settings, and run measurements in `forge/project.json` on a new branch. An optional draft pull request makes experiments reviewable in GitHub. Use a fine-grained token with Contents write permission and Pull requests write permission when opening a draft. Branch creation follows the selected repository's rules. [GitHub REST API permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens)
+
+Use **Import a GitHub experiment** from the workspace to open the saved settings as a new local project. Dataset rows and model weights stay local during experiment publishing.
+
 ### Hugging Face model repositories
 
 Publish the selected checkpoint from **Ship → Publish to Hugging Face** using an existing model repository and a write token. Forge adds the ONNX model, model card, and restorable checkpoint to the repository's `forge/` folder. Training examples, saved test cases, and individual predictions stay in the local project. Tokens are used for the current request and cleared afterwards.

@@ -7,6 +7,7 @@ import { getRunCheckpoint } from '../ml/session';
 import type { ExportType } from '../ml/exports';
 import { EdgeConversion } from './EdgeConversion';
 
+const GitHubDialog = lazy(() => import('./GitHubDialog').then(module => ({ default: module.GitHubDialog })));
 const HubDialog = lazy(() => import('./HubDialog').then(module => ({ default: module.HubDialog })));
 
 const formats = [
@@ -21,6 +22,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
   const [selected, setSelected] = useState('');
   const [edge, setEdge] = useState(false);
   const [hub, setHub] = useState(false);
+  const [github, setGitHub] = useState(false);
   const [busy, setBusy] = useState('');
   const [link, setLink] = useState('');
   const [copied, setCopied] = useState(false);
@@ -94,6 +96,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
           });
         }}><Package size={16} /> Download Gradio demo</button>}
         {run && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => setHub(true)}><Link2 size={16} /> Publish to Hugging Face</button>}
+        <button className="button top-gap" disabled={Boolean(busy)} onClick={() => setGitHub(true)}><Workflow size={16} /> Publish a GitHub experiment</button>
         {busy && <p className="muted top-gap" role="status">{busy}</p>}
       </section>
     </div>
@@ -106,6 +109,9 @@ export default function ShipStudio({ project, update, log, train }: { project: P
         <div><dt>Model export</dt><dd>Learned weights</dd></div><div><dt>Project backup</dt><dd>Data and runs</dd></div><div><dt>Recipe link</dt><dd>Settings and label names</dd></div>
       </dl></section>
     </aside>
+    {github && <Suspense fallback={<p role="status">Opening GitHub publishing…</p>}>
+      <GitHubDialog project={project} close={() => setGitHub(false)} />
+    </Suspense>}
     {hub && run && <Suspense fallback={<p role="status">Opening Hugging Face publishing…</p>}>
       <HubDialog mode="publish" project={project} run={run} close={() => setHub(false)} />
     </Suspense>}

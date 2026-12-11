@@ -17,6 +17,7 @@ const TrainStudio = lazy(() => import('./components/TrainStudio'));
 const EvaluateStudio = lazy(() => import('./components/EvaluateStudio'));
 const PlayStudio = lazy(() => import('./components/PlayStudio'));
 const ShipStudio = lazy(() => import('./components/ShipStudio'));
+const GitHubDialog = lazy(() => import('./components/GitHubDialog').then(module => ({ default: module.GitHubDialog })));
 const HubDialog = lazy(() => import('./components/HubDialog').then(module => ({ default: module.HubDialog })));
 const templateIcons = { shapes: Shapes, textures: Grid2X2, badges: Tags, flowers: Flower2, energy: Zap, tones: AudioLines, topics: Text };
 
@@ -108,7 +109,7 @@ export function App() {
     const saved = localStorage.getItem('forge-theme');
     return saved === 'light' || saved === 'contrast' ? saved : 'dark';
   });
-  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | keyof typeof helpPages | null>(null);
+  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | keyof typeof helpPages | null>(null);
   const [query, setQuery] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -213,6 +214,7 @@ export function App() {
     { name: 'New project', icon: Plus, action: () => setDialog('create') },
     { name: 'Import project backup', icon: FileUp, action: () => { close(); importInput.current?.click(); } },
     { name: 'Import from Hugging Face', icon: FileUp, action: () => setDialog('hub') },
+    { name: 'Import a GitHub experiment', icon: FileUp, action: () => setDialog('github-import') },
     { name: 'Workspace home', icon: House, action: () => { close(); goHome(); } },
     { name: 'Settings', icon: Settings2, action: () => setDialog('settings') },
     { name: 'Keyboard shortcuts', icon: CircleHelp, action: () => setDialog('help') },
@@ -285,6 +287,7 @@ export function App() {
             <button className="button primary" onClick={() => setDialog('create')} disabled={isBusy}><Plus size={18} /> New project <ArrowRight size={17} /></button>
             <button className="button" disabled={isBusy || Boolean(importStatus || building)} onClick={() => importInput.current?.click()}><FileUp size={16} /> Import project</button>
             <button className="button" disabled={isBusy || Boolean(importStatus || building)} onClick={() => setDialog('hub')}>Import from Hugging Face</button>
+            <button className="button" disabled={isBusy || Boolean(importStatus || building)} onClick={() => setDialog('github-import')}>Import a GitHub experiment</button>
           </div>
         </div>
         <div className="hero-graphic" aria-hidden="true">
@@ -367,6 +370,14 @@ export function App() {
       <p className="muted">{helpPages[dialog].description}</p>
       <div className="flow-stack top-gap">{helpPages[dialog].sections.map(([heading, body]) => <section className="help-section" key={heading}><h3>{heading}</h3><p>{body}</p></section>)}</div>
     </Modal>}
+    {dialog === 'github-import' && <Suspense fallback={<p role="status">Opening GitHub import…</p>}>
+      <GitHubDialog close={close} onImport={async imported => {
+        await ws.add(imported);
+        close();
+        show('design');
+        log(`Imported ${imported.name} from GitHub.`, 'success');
+      }} />
+    </Suspense>}
     {dialog === 'hub' && <Suspense fallback={<p role="status">Opening Hugging Face import…</p>}>
       <HubDialog mode="restore" close={close} onRestore={async imported => {
         await ws.add(imported);
