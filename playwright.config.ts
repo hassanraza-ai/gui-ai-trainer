@@ -1,6 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
+const selected = process.env.FORGE_TEST_BROWSER;
+const browserName = selected === 'firefox' || selected === 'webkit' ? selected : 'chromium';
 export default defineConfig({
   testDir: './tests',
   testMatch: '**/*.spec.ts',
@@ -11,8 +13,9 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:4173/gui-ai-trainer/',
     acceptDownloads: true,
+    browserName,
     actionTimeout: 15_000,
-    launchOptions: executablePath ? { executablePath } : undefined,
+    launchOptions: executablePath && browserName === 'chromium' ? { executablePath } : undefined,
     trace: 'retain-on-failure',
   },
   webServer: {

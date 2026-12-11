@@ -1,10 +1,11 @@
 import { strToU8, zipSync } from 'fflate';
-import tfjsUrl from '@tensorflow/tfjs/dist/tf.min.js?url';
+import tfjsUrl from '@tensorflow/tfjs/dist/tf.fesm.min.js?url';
 import { safeFilename } from '../data/download';
 import type { Project } from '../domain';
 
 const css = `body{color:#f5efe4;background:#151412;font:16px system-ui,sans-serif;margin:0;padding:22px}main{max-width:680px;margin:40px auto;background:#201e1a;border:1px solid #54483a;border-radius:12px;padding:22px}h1{margin:0;color:#ffbc72}form{display:grid;gap:12px;margin-top:18px}label{display:grid;gap:4px}input,select,button{font:inherit;padding:8px;border-radius:6px;border:1px solid #685848;background:#28251f;color:inherit}button{width:max-content;background:#ffbc72;color:#22160c;cursor:pointer}output{display:block;white-space:pre-wrap;margin-top:15px}img{display:block;max-width:100%;max-height:320px;margin-top:12px}`;
 const js = `/* Forge static playground */
+import * as tf from './tf-runtime.js';
 const form = document.querySelector('form');
 const feedback = document.querySelector('output');
 const preview = document.querySelector('img');
@@ -41,7 +42,7 @@ const setup = Promise.all(['settings.json','preprocess.json'].map(async path => 
       controls.set(feature.name, field(feature.name, node));
     }
   }
-  const model = await tf.loadLayersModel('model.json');
+  const model = await tf.loadLayersModel(new URL('model.json', location.href).href);
   button.disabled = false;
   feedback.textContent = 'Ready';
   return {model, prep, controls};
@@ -93,7 +94,7 @@ form.addEventListener('submit', async event => {
 const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'">
-<title>Forge Playground</title><link rel="stylesheet" href="demo.css"><script src="tf.min.js" defer></script><script src="demo.js" defer></script></head>
+<title>Forge Playground</title><link rel="stylesheet" href="demo.css"><script src="demo.js" type="module"></script></head>
 <body><main><h1>Forge Playground</h1><p></p><form><button disabled>Predict</button></form><img alt="Model input" hidden><output aria-live="polite">Loading model…</output></main></body></html>`;
 
 export async function staticDemo(project: Project, files: Record<string, Uint8Array>) {
@@ -105,7 +106,7 @@ export async function staticDemo(project: Project, files: Record<string, Uint8Ar
     'demo.js': strToU8(js),
     'demo.css': strToU8(css),
     'settings.json': strToU8(JSON.stringify({ name: project.name, description: project.description })),
-    'tf.min.js': new Uint8Array(await response.arrayBuffer()),
+    'tf-runtime.js': new Uint8Array(await response.arrayBuffer()),
     'README.md': strToU8(`# Forge playground\n\nServe this folder from a static host or start \`python -m http.server\` and open its local URL. To embed it, use an iframe pointing to the hosted index.html. The demo runs locally and contains no training examples.\n\nProject: ${safeFilename(project.name)}\n`),
   }, { level: 0 }));
 }

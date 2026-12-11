@@ -36,7 +36,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The browser tests serve the built app from `/gui-ai-trainer/`, the same prefix used by GitHub Pages. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use an existing Chromium executable. CI also checks generated ONNX files with the Python checker and compares generated PyTorch output to the TensorFlow.js reference.
+The browser tests serve the built app from `/gui-ai-trainer/`, the same prefix used by GitHub Pages. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use an existing Chromium executable. CI runs image-training smoke tests on Firefox and WebKit and checks generated ONNX files with the Python checker and compares generated PyTorch output to the TensorFlow.js reference.
 
 ## License
 

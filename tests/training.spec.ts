@@ -15,7 +15,7 @@ export async function configureTraining(page: Page, epochs: number) {
   await page.getByRole('combobox', { name: 'Backend', exact: true }).selectOption('cpu');
 }
 
-test('an image template trains and saves checkpoints in Chromium', async ({ page }) => {
+test('an image template trains and saves checkpoints', async ({ page }) => {
   await openTemplate(page, 'Shape sorter');
   await configureTraining(page, 2);
   await page.getByRole('button', { name: 'Train model' }).click();
@@ -71,7 +71,36 @@ test('model can be evaluated and played, exported as ONNX, and restored from a b
   await backup.saveAs(path);
   const staticDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download static playground' }).click();
-  expect((await staticDownload).suggestedFilename()).toBe('shape-sorter-playground.zip');
+  const playground = await staticDownload;
+  expect(playground.suggestedFilename()).toBe('shape-sorter-playground.zip');
+  const [fs, archive] = await Promise.all([import('node:fs/promises'), import('fflate')]);
+  const demoZip = testInfo.outputPath(playground.suggestedFilename());
+  await playground.saveAs(demoZip);
+  const files = archive.unzipSync(await fs.readFile(demoZip));
+  const origin = new URL(page.url()).origin;
+  const demo = await context.newPage();
+  await demo.route(`${origin}/export-test/**`, async route => {
+    const name = new URL(route.request().url()).pathname.split('/').at(-1) ?? '';
+    const content = files[name];
+    const contentType = name.endsWith('.js') ? 'text/javascript' : name.endsWith('.json') ? 'application/json'
+      : name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css' : 'application/octet-stream';
+    if (!content) { await route.fulfill({ status: 404 }); return; }
+    await route.fulfill({ contentType, body: Buffer.from(content) });
+  });
+  await demo.goto(`${origin}/export-test/index.html`);
+  await expect(demo.getByRole('button', { name: 'Predict', exact: true })).toBeEnabled({ timeout: 25_000 });
+  const pixels = await demo.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 30;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#ede57b';
+    ctx.fillRect(8, 8, 14, 14);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await demo.getByLabel('Input image').setInputFiles({ name: 'square.png', mimeType: 'image/png', buffer: Buffer.from(pixels, 'base64') });
+  await demo.getByRole('button', { name: 'Predict', exact: true }).click();
+  await expect(demo.locator('output')).toContainText(/%/);
+  await demo.close();
   await page.getByRole('button', { name: 'Forge workspace' }).click();
   const upload = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Import project', exact: true }).click();
@@ -100,7 +129,8 @@ test('multi-label images expose class thresholds and tabular regression predicts
   await expect(page.getByText('0.75', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Forge workspace' }).click();
 
-  await openTemplate(page, 'Energy estimator');
+  await page.getByRole('button', { name: /Energy estimator/ }).click();
+  await expect(page.getByRole('heading', { name: 'Data', exact: true })).toBeVisible();
   await configureTraining(page, 4);
   await page.getByRole('button', { name: 'Train model' }).click();
   await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });

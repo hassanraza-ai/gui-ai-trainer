@@ -82,7 +82,7 @@ svg { flex-shrink: 0; }
 .button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; font-weight: 650; color: var(--text); text-decoration: none; text-align: center; }
 .button:hover:not(:disabled) { background: var(--raised); border-color: var(--quiet); }
 .button.primary { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
-.button.primary:hover:not(:disabled) { filter: brightness(1.1); }
+.button.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); filter: brightness(1.1); }
 .button.small { padding: 5px 8px; min-height: 29px; font-size: .83rem; }
 .button.danger { color: var(--red); }
 .button.ghost { background: transparent; }

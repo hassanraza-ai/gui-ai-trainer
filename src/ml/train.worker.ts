@@ -120,7 +120,7 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
     const started = performance.now();
     const scored = samples.val.length ? samples.val : samples.train;
     const evaluatedOn = samples.val.length ? 'val' : 'train';
-    send({ type: 'state', status: 'running', message: `${samples.train.length} training examples ready`, backend, preprocess });
+    send({ type: 'state', status: paused ? 'paused' : 'running', message: paused ? 'Training paused.' : `${samples.train.length} training examples ready`, backend, preprocess });
     for (let epoch = (checkpoint?.epoch ?? 0) + 1; epoch <= config.epochs; epoch++) {
       const start = performance.now();
       const rate = learningRate(run, epoch);

@@ -28,10 +28,42 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: chromium-test-results
+          path: test-results/
       - uses: actions/upload-pages-artifact@v4
         if: github.event_name != 'pull_request'
         with:
           path: dist
+
+  browser-smoke:
+    name: Smoke test on ${{ matrix.browser }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+        env:
+          RAYON_NUM_THREADS: 1
+      - run: npx playwright install --with-deps "${{ matrix.browser }}"
+      - run: npm run test:e2e -- --grep 'an image template trains and saves checkpoints'
+        env:
+          FORGE_TEST_BROWSER: ${{ matrix.browser }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ${{ matrix.browser }}-test-results
+          path: test-results/
 
   portable-models:
     runs-on: ubuntu-latest

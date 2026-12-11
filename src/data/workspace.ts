@@ -5,6 +5,7 @@ import { errorMessage, uid, type Project } from '../domain';
 type Update = (current: Project) => Project;
 type History = { past: Project[]; future: Project[] };
 type SaveState = 'loading' | 'saving' | 'saved' | 'error';
+const activeKey = 'forge-active-project';
 
 export function useWorkspace() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -29,7 +30,10 @@ export function useWorkspace() {
       if (!mounted) return;
       currentProjects.current = loaded;
       setProjects(loaded);
-      setActiveId(loaded.find(item => item.id === saved?.value && !item.archived)?.id ?? null);
+      let lastActive = saved?.value;
+      try { lastActive = localStorage.getItem(activeKey) ?? lastActive; }
+      catch { /* IndexedDB already supplied a fallback. */ }
+      setActiveId(loaded.find(item => item.id === lastActive && !item.archived)?.id ?? null);
       setSaveState('saved');
     }).catch(error => {
       if (!mounted) return;
@@ -59,6 +63,8 @@ export function useWorkspace() {
 
   const select = useCallback((id: string | null) => {
     setActiveId(id);
+    try { localStorage.setItem(activeKey, id ?? ''); }
+    catch { /* Use the IndexedDB preference in restricted storage contexts. */ }
     void db.preferences.put({ key: 'active', value: id ?? '' }).catch(error => {
       setSaveError(errorMessage(error));
       setSaveState('error');
@@ -125,6 +131,8 @@ export function useWorkspace() {
     histories.clear();
     versions.clear();
     setProjects([]);
+    try { localStorage.removeItem(activeKey); }
+    catch { /* IndexedDB preferences were cleared with the workspace. */ }
     setActiveId(null);
     setSaveError('');
     setSaveState('saved');
