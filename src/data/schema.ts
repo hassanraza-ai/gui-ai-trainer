@@ -7,7 +7,7 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const finite = z.number().finite();
 const whole = (min: number, max: number) => z.number().int().min(min).max(max);
 const decimal = (min: number, max: number) => finite.min(min).max(max);
-const task = z.enum(['image-classification', 'image-multilabel', 'tabular-classification', 'tabular-regression', 'audio-classification', 'keyword-spotting', 'text-classification', 'object-detection', 'image-segmentation']);
+const task = z.enum(['image-classification', 'image-multilabel', 'tabular-classification', 'tabular-regression', 'audio-classification', 'keyword-spotting', 'text-classification', 'object-detection', 'image-segmentation', 'image-pose']);
 const split = z.enum(['train', 'val', 'test']);
 const label = z.looseObject({ id: key, name: z.string().min(1).max(180), color: z.string().regex(/^#[0-9a-f]{6}$/i) });
 const labels = z.array(label).max(128).refine(values => new Set(values.map(value => value.id)).size === values.length, 'Label IDs must be unique.');
@@ -49,6 +49,7 @@ const preprocess = z.discriminatedUnion('kind', [
   z.looseObject({ kind: z.literal('audio'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('text'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('segmentation'), version: z.literal(1) }),
+  z.looseObject({ kind: z.literal('pose'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('detection'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('image'), size: whole(16, 224), backbone: z.enum(backboneIds).optional() }),
   z.looseObject({ kind: z.literal('table'), features: z.array(feature).min(1).max(48), inputSize: whole(1, 1024),
@@ -60,6 +61,7 @@ const box = z.looseObject({
 }).refine(value => value.x + value.width <= 1 + 1e-9 && value.y + value.height <= 1 + 1e-9, 'Boxes must fit inside the image.');
 const sample = z.looseObject({
   boxes: z.array(box).max(300).optional(),
+  keypoints: z.array(z.object({ labelId: key, x: decimal(0, 1), y: decimal(0, 1) })).max(24).optional(),
   regions: z.array(z.object({ id: key, labelId: key,
     points: z.array(z.object({ x: decimal(0, 1), y: decimal(0, 1) })).min(3).max(200),
   })).max(80).optional(),
@@ -108,6 +110,10 @@ export function parseProject(raw: unknown): Project {
   }
   if (project.samples.some(item => item.regions && (!unique(item.regions) || item.regions.some(value => !labelIds.has(value.labelId))))) {
     throw new Error('An image contains conflicting mask region IDs or references a missing class.');
+  }
+  if (project.samples.some(item => item.keypoints && (new Set(item.keypoints.map(point => point.labelId)).size !== item.keypoints.length
+    || item.keypoints.some(point => !labelIds.has(point.labelId))))) {
+    throw new Error('An image contains duplicate or unknown pose landmarks.');
   }
   return project;
 }

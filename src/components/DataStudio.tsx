@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { ArrowRight, Camera, Database, Flag, FolderOpen, ImagePlus, Images, Link2, Mic, Plus, Search, Split as SplitIcon, Tags, Text, Trash2, Upload } from 'lucide-react';
 import { Empty, Modal, type Log, type UpdateProject } from '../App';
-import { errorMessage, isAudio, isDetection, isImage, isRegression, isSegmentation, isText, makeLabel, splitNames, type Augment, type BoxAnnotation, type Column, type Project, type Sample, type Split } from '../domain';
+import { errorMessage, isAudio, isDetection, isImage, isRegression, isSegmentation, isPose, isText, makeLabel, splitNames, type Augment, type BoxAnnotation, type Column, type Project, type Sample, type Split } from '../domain';
 import {
   canvasBlob, datasetHealth, droppedFiles, expandImages, imageCanvas, importImages, parseTable, readRow, seeded,
   similarImages, splitDataset, splitOptions, storeTable, type InputImage,
@@ -15,6 +15,8 @@ import { TablePreprocessing } from './TablePreprocessing';
 import { BoxEditor } from './BoxEditor';
 import { DetectionDataset } from './DetectionDataset';
 import { RegionEditor } from './RegionEditor';
+import { PoseEditor } from './PoseEditor';
+import { landmarkNames, poseLimit } from '../pose/points';
 import { withBoxes } from '../detection/boxes';
 import { storeText, textFile, type TextExample } from '../text/examples';
 import { textLimit } from '../text/format';
@@ -91,14 +93,16 @@ function InspectSample({ project, sample, close, update, clipboard, copy }: {
     update(value => ({ ...value, samples: value.samples.map(item => item.id === sample.id ? { ...item, ...changes } : item) }));
   }
   return <Modal title={sample.name} close={close}><div className="form-stack">
-    {isSegmentation(project.task) ? <RegionEditor sample={sample} labels={project.labels} save={regions => {
+    {isPose(project.task) ? <PoseEditor sample={sample} labels={project.labels} save={keypoints => {
+      apply({ keypoints, labels: keypoints.map(point => point.labelId) });
+    }} /> : isSegmentation(project.task) ? <RegionEditor sample={sample} labels={project.labels} save={regions => {
       apply({ regions, labels: [...new Set(regions.map(region => region.labelId))] });
     }} /> : isDetection(project.task) ? <BoxEditor sample={sample} labels={project.labels} clipboard={clipboard} copy={copy} save={boxes => {
       update(value => ({ ...value, samples: value.samples.map(item => item.id === sample.id ? withBoxes(item, boxes) : item) }));
     }} /> : image ? <AssetImage className="inspect-image" alt={sample.name} hash={sample.hash} /> : audio ? <AudioClip hash={sample.hash} visuals /> : text ? <p className="source-text">{content}</p> : row && <dl className="shortcuts">{project.columns.map((column, index) => <div key={column.name}><dt>{column.name}</dt><dd>{row[index]}</dd></div>)}</dl>}
     {readError && <p className="negative" role="alert">{readError}</p>}
     {sample.width && <p className="mono muted">{sample.width} × {sample.height} px</p>}
-    {!isDetection(project.task) && !isSegmentation(project.task) && !isRegression(project.task) && <fieldset className="field"><legend>Labels</legend>
+    {!isDetection(project.task) && !isSegmentation(project.task) && !isPose(project.task) && !isRegression(project.task) && <fieldset className="field"><legend>Labels</legend>
       {project.labels.map(label => <label className="checkline" key={label.id}><input type={project.task === 'image-multilabel' ? 'checkbox' : 'radio'} name="labels" checked={sample.labels.includes(label.id)} onChange={() => {
         const labels = project.task === 'image-multilabel' ? sample.labels.includes(label.id) ? sample.labels.filter(id => id !== label.id) : [...sample.labels, label.id] : [label.id];
         apply({ labels });
@@ -116,7 +120,8 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   const image = isImage(project.task);
   const detection = isDetection(project.task);
   const segmentation = isSegmentation(project.task);
-  const spatial = detection || segmentation;
+  const pose = isPose(project.task);
+  const spatial = detection || segmentation || pose;
   const [boxes, copyBoxes] = useState<BoxAnnotation[]>();
   const audio = isAudio(project.task);
   const text = isText(project.task);
@@ -151,7 +156,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   const pairs = useMemo(() => nearOpen ? similarImages(project.samples) : [], [nearOpen, project.samples]);
   const augmentSample = project.samples.find(sample => !sample.excluded);
   const sample = project.samples.find(item => item.id === inspected);
-  const filtered = project.samples.filter(item => (filter === 'all' || (filter === 'unlabeled' ? (detection ? !item.boxes : segmentation ? !item.regions : !item.labels.length) : item.split === filter)) && (item.name.toLowerCase().includes(query.toLowerCase()) || project.labels.some(label => item.labels.includes(label.id) && label.name.toLowerCase().includes(query.toLowerCase()))));
+  const filtered = project.samples.filter(item => (filter === 'all' || (filter === 'unlabeled' ? (detection ? !item.boxes : segmentation ? !item.regions : pose ? !item.keypoints?.length : !item.labels.length) : item.split === filter)) && (item.name.toLowerCase().includes(query.toLowerCase()) || project.labels.some(label => item.labels.includes(label.id) && label.name.toLowerCase().includes(query.toLowerCase()))));
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const shownPage = Math.min(page, pages);
   const displayed = filtered.slice((shownPage - 1) * pageSize, shownPage * pageSize);
@@ -304,6 +309,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   function addLabel() {
     const name = labelName.trim();
     if (!name) return;
+    if (pose && project.labels.length >= poseLimit) { setNotice('A pose project supports up to 24 landmarks.'); return; }
     if (project.labels.some(item => item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) { setNotice('That label already exists.'); return; }
     setNotice('');
     update(value => ({ ...value, labels: [...value.labels, makeLabel(name, value.labels.length)] }));
@@ -323,7 +329,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   return <div className="studio-grid">
     <div className="flow-stack">
       <section className="panel padding" onDragOver={event => event.preventDefault()} onDrop={onDrop}>
-        <div className="section-title"><div><h2>Import examples</h2><p>{segmentation ? 'Add images, create classes, then open an image to draw mask polygons.' : detection ? 'Add images, create classes, then open an image to draw boxes.' : image ? 'Drop images or folders here. Folder names become labels.' : audio ? 'Drop audio clips or import folders with one label per folder. Forge uses the first second of each clip.' : text ? 'Paste text, add TXT files, or import CSV, TSV or JSONL with text and label fields.' : 'Drop a CSV or TSV and choose the column to predict.'}</p></div><span className="tile-icon"><Upload size={19} /></span></div>
+        <div className="section-title"><div><h2>Import examples</h2><p>{pose ? 'Import images of one subject. Add landmarks and place them on each image.' : segmentation ? 'Add images, create classes, then open an image to draw mask polygons.' : detection ? 'Add images, create classes, then open an image to draw boxes.' : image ? 'Drop images or folders here. Folder names become labels.' : audio ? 'Drop audio clips or import folders with one label per folder. Forge uses the first second of each clip.' : text ? 'Paste text, add TXT files, or import CSV, TSV or JSONL with text and label fields.' : 'Drop a CSV or TSV and choose the column to predict.'}</p></div><span className="tile-icon"><Upload size={19} /></span></div>
         <input type="file" ref={files} hidden multiple={image || audio || text} accept={audio ? audioAccept : image ? 'image/png,image/jpeg,image/webp,image/bmp,image/gif,.zip' : text ? '.txt,.csv,.tsv,.jsonl' : '.csv,.tsv,text/csv'} onChange={onFiles} />
         <input type="file" ref={folder} hidden multiple {...{ webkitdirectory: '' }} onChange={onFiles} />
         <div className="row-actions">
@@ -341,7 +347,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
 
       <section className="panel padding">
         <div className="section-title"><div><h2>{image ? 'Image library' : audio ? 'Audio library' : text ? 'Text library' : 'Dataset rows'}</h2><p>{project.samples.length} examples{detection && ` · ${project.samples.reduce((count, item) => count + (item.boxes?.length ?? 0), 0)} boxes`}{project.target && ` · Target: ${project.target}`}</p></div><button className="button small" onClick={next}>Model design <ArrowRight size={15} /></button></div>
-        {!project.samples.length ? <Empty icon={<Images size={25} />} title="This dataset is empty" description={segmentation ? 'Import images to annotate regions.' : detection ? 'Import images or an annotated detection archive.' : image ? 'Import labeled folders or use the sample images to get started.' : audio ? 'Record or import labeled clips, or use the sample tones.' : text ? 'Add labeled text or use the sample topics.' : 'Import a table with features and a target you want to predict.'} /> : <>
+        {!project.samples.length ? <Empty icon={<Images size={25} />} title="This dataset is empty" description={pose ? 'Import images of one subject to annotate landmarks.' : segmentation ? 'Import images to annotate regions.' : detection ? 'Import images or an annotated detection archive.' : image ? 'Import labeled folders or use the sample images to get started.' : audio ? 'Record or import labeled clips, or use the sample tones.' : text ? 'Add labeled text or use the sample topics.' : 'Import a table with features and a target you want to predict.'} /> : <>
           <div className="filters"><label className="search-field"><Search size={16} /><input aria-label="Search examples" placeholder="Search examples…" value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} /></label>
             <select aria-label="Filter examples" value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }}><option value="all">All examples</option>{splitOptions.map(split => <option key={split} value={split}>{splitNames[split]}</option>)}{!isRegression(project.task) && <option value="unlabeled">Unlabeled</option>}</select>
             <button className="button small" onClick={() => setSelected(selected.size ? new Set() : new Set(displayed.map(item => item.id)))}>{selected.size ? 'Clear selection' : 'Select page'}</button>
@@ -379,11 +385,14 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     <aside className="flow-stack">
       {detection && <DetectionDataset project={project} update={update} log={log} />}
       {!isRegression(project.task) && <section className="panel padding">
-        <div className="section-title"><h2>Labels</h2><Tags size={17} /></div>
+        <div className="section-title"><h2>{pose ? 'Landmarks' : 'Labels'}</h2><Tags size={17} /></div>
         <div className="label-balance">{project.labels.map((label, index) => <div key={label.id}>
           <div className="balance-row"><LabelPill {...label} /><code>{health.counts[index]}</code></div>
           <div className="meter" role="meter" aria-label={label.name} aria-valuenow={health.counts[index]} aria-valuemin={0} aria-valuemax={Math.max(1, ...health.counts)}><span style={{ width: `${health.counts[index] / Math.max(1, ...health.counts) * 100}%`, backgroundColor: label.color }} /></div>
         </div>)}</div>
+        {pose && !project.labels.length && <button className="button small top-gap" onClick={() => update(value => ({ ...value,
+          labels: landmarkNames.map(makeLabel),
+        }))}>Add body landmarks</button>}
         <form className="inline-form top-gap" onSubmit={event => { event.preventDefault(); addLabel(); }}><input aria-label="New label name" placeholder="New label…" maxLength={70} value={labelName} onChange={event => setLabelName(event.target.value)} /><button className="button" aria-label="Add label"><Plus size={16} /></button></form>
         {notice && <small role="status">{notice}</small>}
         {project.labels.length > 0 && <details className="top-gap"><summary>Edit labels</summary><div className="flow-stack top-gap">{project.labels.map(label => <div className="inline-form" key={label.id}>
@@ -393,7 +402,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
             if (name !== label.name) update(value => ({ ...value, labels: value.labels.map(item => item.id === label.id ? { ...item, name } : item) }));
           }} />
           <input type="color" aria-label={`${label.name} color`} value={label.color} onChange={event => update(value => ({ ...value, labels: value.labels.map(item => item.id === label.id ? { ...item, color: event.target.value } : item) }))} />
-          <button className="icon-button" aria-label={`Remove ${label.name} label`} onClick={() => update(value => ({ ...value, labels: value.labels.filter(item => item.id !== label.id), samples: value.samples.map(item => item.boxes ? withBoxes(item, item.boxes.filter(box => box.labelId !== label.id)) : { ...item, labels: item.labels.filter(id => id !== label.id), regions: item.regions?.filter(region => region.labelId !== label.id) }) }))}><Trash2 size={15} /></button>
+          <button className="icon-button" aria-label={`Remove ${label.name} label`} onClick={() => update(value => ({ ...value, labels: value.labels.filter(item => item.id !== label.id), samples: value.samples.map(item => item.boxes ? withBoxes(item, item.boxes.filter(box => box.labelId !== label.id)) : { ...item, labels: item.labels.filter(id => id !== label.id), regions: item.regions?.filter(region => region.labelId !== label.id), keypoints: item.keypoints?.filter(point => point.labelId !== label.id) }) }))}><Trash2 size={15} /></button>
         </div>)}</div></details>}
       </section>}
       <section className="panel padding">

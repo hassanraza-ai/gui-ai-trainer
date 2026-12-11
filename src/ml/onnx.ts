@@ -1,7 +1,7 @@
 import { onnx } from 'onnx-proto';
 import apache from '../../LICENSE?raw';
 import type { Checkpoint } from '../data/db';
-import { isRegression, type Activation, type Layer, type Run } from '../domain';
+import { outputSize, type Activation, type Layer, type Run } from '../domain';
 import { backbones } from './backbones';
 import { detectionFields, detectionOutputSize, detectorAnchors, detectorGrid } from '../detection/encoding';
 import { maskGrid, maskPixels } from '../segmentation/masks';
@@ -37,9 +37,11 @@ const string = (name: string, value: string): onnx.IAttributeProto => ({ name, t
 
 export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer) {
   const shape = runInput(run);
-  const outputs = isRegression(run.task) ? 1 : run.labels.length;
+  const outputs = outputSize(run.task, run.labels);
   const detection = run.preprocess?.kind === 'detection';
   const segmentation = run.preprocess?.kind === 'segmentation';
+  const pose = run.preprocess?.kind === 'pose';
+  const spatialEncoder = detection || segmentation || pose;
   const validated = inspectModel(run.model, shape, outputs, 1, segmentation ? 'segmentation' : detection ? 'detection' : undefined);
   if (validated.error) throw new Error(validated.error);
   const weights = checkpointWeights(checkpoint);
@@ -137,12 +139,12 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
     graph: { name: run.model.name, node: nodes, initializer: initializers, input: [descriptor('input', shape)], output: [descriptor('prediction', [detection ? detectionOutputSize(outputs) : segmentation ? maskPixels * (outputs + 1) : outputs])] },
     metadataProps: [{ key: 'forge.preprocess', value: JSON.stringify(run.preprocess) }, { key: 'forge.labels', value: JSON.stringify(run.labels.map(label => label.name)) }, { key: 'forge.task', value: run.task }],
   };
-  const pretrained = detection || segmentation ? 'mobilenet-v3-small' : run.model.backbone;
+  const pretrained = spatialEncoder ? 'mobilenet-v3-small' : run.model.backbone;
   if (pretrained) {
     if (!backbone) throw new Error('The pretrained weights are required to export the complete model.');
     const source = onnx.ModelProto.decode(new Uint8Array(backbone));
     const graph = source.graph;
-    const features = detection || segmentation ? 'spatial_features' : 'features';
+    const features = spatialEncoder ? 'spatial_features' : 'features';
     if (!graph || graph.input?.length !== 1 || graph.input[0].name !== 'input' || graph.output?.length !== 1 ||
         graph.output[0].name !== features || source.opsetImport.length !== 1 ||
         Number(source.opsetImport[0].version) !== 13) throw new Error('The pretrained backbone has an incompatible ONNX graph.');
@@ -162,6 +164,10 @@ export function toOnnx(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer)
       { key: 'forge.backbone.license', value: apache },
     );
   }
+  if (pose) model.metadataProps!.push({ key: 'forge.pose', value: JSON.stringify({
+    input: 'resize RGB to 224 × 224, scale to [0, 1], no crop',
+    output: 'normalized x, y pairs in label order, origin at the top left',
+  }) });
   if (segmentation) model.metadataProps!.push({ key: 'forge.segmentation', value: JSON.stringify({
     grid: [maskGrid, maskGrid], classes: ['Background', ...run.labels.map(label => label.name)], layout: 'row-major pixels, classes last',
     input: 'RGB resized to 224 × 224 without cropping, values in [0, 1]', output: 'Read one logit vector per pixel. The largest logit selects its class.',

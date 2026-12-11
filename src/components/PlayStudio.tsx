@@ -16,6 +16,8 @@ import type { Heatmap, WorkerResponse } from '../ml/protocol';
 import { CameraCapture, useObjectUrl } from './media';
 import { cleanText, textLimit } from '../text/format';
 
+import { PoseOverlay } from './PoseOverlay';
+
 type Input = Blob | Record<string, string>;
 type Result = Extract<WorkerResponse, { type: 'prediction' }>;
 
@@ -32,7 +34,8 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   const imagePrep = run?.preprocess?.kind === 'image' ? run.preprocess : undefined;
   const detection = run?.preprocess?.kind === 'detection';
   const segmentation = run?.preprocess?.kind === 'segmentation';
-  const spatial = detection || segmentation;
+  const pose = run?.preprocess?.kind === 'pose';
+  const spatial = detection || segmentation || pose;
   const image = Boolean(imagePrep || spatial);
   const audio = run?.preprocess?.kind === 'audio';
   const text = run?.preprocess?.kind === 'text';
@@ -278,6 +281,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
             {camera && spatial && <CameraCapture continuous capture={blob => { void useInput(blob, 'Camera frame', true); }} />}
             {camera && !spatial ? <CameraCapture continuous capture={blob => { void useInput(blob, 'Camera frame', true); }} /> :
               spatial && imageUrl ? <div className="detection-frame"><img src={imageUrl} alt={name} />
+                {pose && result && <PoseOverlay labels={run.labels} points={result.values} label="Predicted pose landmarks" />}
                 {detection && <DetectedObjects labels={run.labels} predicted={shownBoxes} />}
                 {segmentation && showMask && result?.mask && <MaskOverlay mask={result.mask} labels={run.labels} />}
               </div> :
@@ -339,7 +343,10 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
       <section className="panel padding form-stack">
         <h2>Prediction</h2>
         {result ? <div className="prediction-output">
-          {segmentation ? <ul className="health-list" aria-label="Predicted mask coverage">
+          {pose ? <ul className="health-list" aria-label="Predicted landmark coordinates">
+            {run.labels.map((landmark, index) => <li key={landmark.id}><span>{landmark.name}</span>
+              <code>{(100 * result.values[2 * index]).toFixed(1)}%, {(100 * result.values[2 * index + 1]).toFixed(1)}%</code></li>)}
+          </ul> : segmentation ? <ul className="health-list" aria-label="Predicted mask coverage">
             {['Background', ...run.labels.map(label => label.name)].map((label, index) => {
               const values = result.mask ?? [];
               const portion = values.length ? values.filter(value => value === index).length / values.length : 0;

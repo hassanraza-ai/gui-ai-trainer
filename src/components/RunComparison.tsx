@@ -1,5 +1,6 @@
-import { isDetection, isRegression, isSegmentation, type Run } from '../domain';
+import { isDetection, isRegression, isSegmentation, isPose, type Run } from '../domain';
 import { maskMetrics } from '../segmentation/masks';
+import { poseMetrics } from '../pose/points';
 import { detectionMetrics } from '../detection/metrics';
 import { classification, comparablePredictions, regression } from '../ml/metrics';
 
@@ -28,9 +29,14 @@ function ComparisonTable({ run, baseline, comparison, threshold }: {
   const numeric = isRegression(run.task);
   const detection = isDetection(run.task);
   const segmentation = isSegmentation(run.task);
+  const pose = isPose(run.task);
   const multi = run.task === 'image-multilabel';
   const places = numeric ? 3 : 1;
   const score = (predictions: typeof comparison.current) => {
+    if (pose) {
+      const { pck, error } = poseMetrics(predictions, run.labels.length);
+      return [pck, error].map(value => value === null ? null : value * 100);
+    }
     if (segmentation) {
       const { meanIou, meanDice, accuracy } = maskMetrics(predictions, run.labels.length);
       return [meanIou, meanDice, accuracy].map(value => value === null ? null : value * 100);
@@ -48,7 +54,7 @@ function ComparisonTable({ run, baseline, comparison, threshold }: {
   };
   const current = score(comparison.current);
   const previous = score(comparison.baseline);
-  const rows = segmentation ? ['Mean foreground IoU', 'Mean foreground Dice', 'Pixel accuracy'] : detection ? ['mAP@0.50', 'mAP@0.50–0.95', 'Precision', 'Recall'] : numeric ? ['MAE', 'RMSE', 'R²'] : [multi ? 'Exact-match accuracy' : 'Accuracy', 'Macro precision', 'Macro recall', 'Macro F1'];
+  const rows = pose ? ['PCK@0.10', 'Mean landmark error'] : segmentation ? ['Mean foreground IoU', 'Mean foreground Dice', 'Pixel accuracy'] : detection ? ['mAP@0.50', 'mAP@0.50–0.95', 'Precision', 'Recall'] : numeric ? ['MAE', 'RMSE', 'R²'] : [multi ? 'Exact-match accuracy' : 'Accuracy', 'Macro precision', 'Macro recall', 'Macro F1'];
 
   return <div className="table-wrap"><table aria-label="Metrics for matched examples"><thead><tr>
     <th scope="col">Metric</th><th scope="col">{baseline.name} <small>(baseline)</small></th>

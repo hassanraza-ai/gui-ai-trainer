@@ -4,7 +4,7 @@ import Papa from 'papaparse';
 import { Empty, type Log, type UpdateProject } from '../App';
 import { datasetHash } from '../data/dataset';
 import { download, safeFilename } from '../data/download';
-import { errorMessage, isAudio, isDetection, isImage, isRegression, isSegmentation, type Prediction, type Project, type Run } from '../domain';
+import { errorMessage, isAudio, isDetection, isImage, isRegression, isSegmentation, isPose, type Prediction, type Project, type Run } from '../domain';
 import { classification, regression } from '../ml/metrics';
 import { askWorker, getRunCheckpoint, newModelWorker } from '../ml/session';
 import type { WorkerResponse } from '../ml/protocol';
@@ -16,11 +16,18 @@ import { DetectedObjects } from './DetectedObjects';
 import { detectionMetrics } from '../detection/metrics';
 import { maskMetrics } from '../segmentation/masks';
 import { MaskOverlay } from './MaskOverlay';
+import { PoseOverlay } from './PoseOverlay';
+import { poseMetrics } from '../pose/points';
 
 const percent = (value: number) => `${(100 * value).toFixed(1)}%`;
 const fixed = (value: number | null) => value === null ? '—' : value.toFixed(3);
 
 function stats(run: Run, predictions: Prediction[], threshold: number) {
+  if (isPose(run.task)) {
+    const { pck, error } = poseMetrics(predictions, run.labels.length);
+    return [{ label: 'PCK@0.10', value: pck === null ? '—' : percent(pck) },
+      { label: 'Mean landmark error', value: error === null ? '—' : percent(error) }];
+  }
   if (isSegmentation(run.task)) {
     const metrics = maskMetrics(predictions, run.labels.length);
     return [{ label: 'Mean foreground IoU', value: metrics.meanIou === null ? '—' : percent(metrics.meanIou) },
@@ -67,7 +74,9 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
   const isReg = run && isRegression(run.task);
   const detection = run && isDetection(run.task);
   const segmentation = run && isSegmentation(run.task);
-  const accuracy = useMemo(() => run && !isReg && !detection && !segmentation ? classification(examples, run.labels.length, multi, threshold) : undefined, [run, isReg, detection, segmentation, examples, multi, threshold]);
+  const pose = run && isPose(run.task);
+  const landmarks = useMemo(() => run && pose && examples.length ? poseMetrics(examples, run.labels.length) : undefined, [run, pose, examples]);
+  const accuracy = useMemo(() => run && !isReg && !detection && !segmentation && !pose ? classification(examples, run.labels.length, multi, threshold) : undefined, [run, isReg, detection, segmentation, pose, examples, multi, threshold]);
   const errors = accuracy?.examples.filter(item => cell ? item.expected.includes(cell[0]) && item.result.includes(cell[1]) : !item.matched)
     .sort((a, b) => order === 'uncertain' ? a.confidence - b.confidence : b.confidence - a.confidence);
   const detectionReport = useMemo(() => run && detection && examples.length ? detectionMetrics(examples.map(item => ({
@@ -135,6 +144,20 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
         </div>}
       </section>
       {comparison && <RunComparison run={run} baseline={comparison} group={group} threshold={threshold} />}
+      {landmarks && <section className="panel padding">
+        <div className="section-title"><div><h2>Pose results</h2><p>PCK counts predictions within 10% of the resized image diagonal. White rings mark the annotations.</p></div></div>
+        <div className="table-wrap"><table aria-label="Per-landmark pose metrics"><thead><tr><th>Landmark</th><th>Annotations</th><th>PCK@0.10</th></tr></thead>
+          <tbody>{landmarks.perLandmark.map((item, index) => <tr key={run.labels[index].id}><th scope="row">{run.labels[index].name}</th>
+            <td>{item.support}</td><td>{item.pck === null ? '—' : percent(item.pck)}</td></tr>)}</tbody></table></div>
+        <div className="sample-grid top-gap">{examples.slice(0, 16).flatMap(item => {
+          const sample = project.samples.find(entry => entry.id === item.sampleId);
+          return sample ? [<article className="sample-card" key={sample.id}>
+            <div className="detection-frame"><AssetImage hash={sample.hash} alt={sample.name} />
+              <PoseOverlay labels={run.labels} points={item.values} actual={item.actual} label="Annotated and predicted pose landmarks" /></div>
+            <div className="sample-copy"><strong>{sample.name}</strong></div>
+          </article>] : [];
+        })}</div>
+      </section>}
       {masks && <section className="panel padding">
         <div className="section-title"><div><h2>Segmentation results</h2><p>Per-class overlap and examples with predicted masks.</p></div></div>
         <div className="table-wrap"><table aria-label="Per-class segmentation metrics"><thead><tr><th>Class</th><th>Annotated pixels</th><th>IoU</th><th>Dice</th></tr></thead>

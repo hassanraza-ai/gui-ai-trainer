@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react';
 import { Activity, ArrowRight, Cloud, Cpu, Gauge, Pause, Play, Square, Timer } from 'lucide-react';
 import { Empty, type Log, type UpdateProject } from '../App';
 import { datasetHealth } from '../data/dataset';
-import { formatBytes, isDetection, isRegression, isSegmentation, type Epoch, type Project, type Run, type TrainConfig } from '../domain';
+import { formatBytes, isDetection, isRegression, isSegmentation, isPose, type Epoch, type Project, type Run, type TrainConfig } from '../domain';
 import type { TrainingSession } from '../ml/session';
 import { graphError, memoryLimit, projectModelInfo } from '../ml/spec';
 import { MetricsChart } from './MetricsChart';
@@ -76,7 +76,7 @@ export default function TrainStudio({ project, update, log, training, next, data
   const estimate = projectModelInfo(project);
   const blocked = graphError(project.graph) ?? (health.split.train < 2 ? (isDetection(project.task) ? 'Review at least two training images and draw a box for each class.' : 'Add at least two labeled training examples.') : estimate.error) ??
     (estimate.memory > memoryLimit ? 'Reduce the batch size or model width to fit the training budget.' : undefined);
-  const spatial = isDetection(project.task) || isSegmentation(project.task);
+  const spatial = isDetection(project.task) || isSegmentation(project.task) || isPose(project.task);
   const regression = isRegression(run?.task ?? project.task);
   const score = regression ? 'MAE' : 'Accuracy';
   const adjust = smoothing ? smooth : (values: Array<number | null>) => values;

@@ -1,4 +1,4 @@
-import { isAudio, isDetection, isImage, isRegression, isSegmentation, isText, outputSize, type Graph, type GraphNode, type Layer, type ModelSpec, type Preprocess, type Project, type Run } from '../domain';
+import { isAudio, isDetection, isImage, isRegression, isSegmentation, isPose, isText, outputSize, type Graph, type GraphNode, type Layer, type ModelSpec, type Preprocess, type Project, type Run } from '../domain';
 
 import { bands, frames } from '../audio/spectrum.mjs';
 import { backbones } from './backbones';
@@ -57,7 +57,7 @@ function applyLayer(shape: number[], layer: Layer): { shape: number[]; params: n
 }
 
 export function inputShape(project: Project, preprocess?: Preprocess) {
-  if (isSegmentation(project.task)) return [maskGrid, maskGrid, maskFeatures];
+  if (isSegmentation(project.task) || isPose(project.task)) return [maskGrid, maskGrid, maskFeatures];
   if (isDetection(project.task)) return detectionShape.slice();
   if (isText(project.task)) return [textFeatures];
   if (isAudio(project.task)) return [bands, frames, 1];
@@ -72,7 +72,7 @@ export function inputShape(project: Project, preprocess?: Preprocess) {
 }
 
 export function runInput(run: Run) {
-  if (run.preprocess?.kind === 'segmentation') return [maskGrid, maskGrid, maskFeatures];
+  if (run.preprocess?.kind === 'segmentation' || run.preprocess?.kind === 'pose') return [maskGrid, maskGrid, maskFeatures];
   if (run.preprocess?.kind === 'detection') return detectionShape.slice();
   if (run.preprocess?.kind === 'text') return [textFeatures];
   if (run.preprocess?.kind === 'audio') return [bands, frames, 1];
@@ -159,7 +159,7 @@ export function usesAugmentation(graph: Graph) {
 
 export function projectModelInfo(project: Project, preprocess?: Preprocess) {
   const info = inspectModel(project.model, inputShape(project, preprocess), outputSize(project.task, project.labels), project.config.batchSize, isSegmentation(project.task) ? 'segmentation' : isDetection(project.task) ? 'detection' : undefined);
-  if (isText(project.task) || isDetection(project.task) || isSegmentation(project.task)) return { ...info, memory: info.memory + 96 * 1024 ** 2 };
+  if (isText(project.task) || isDetection(project.task) || isSegmentation(project.task) || isPose(project.task)) return { ...info, memory: info.memory + 96 * 1024 ** 2 };
   const backbone = project.model.backbone && backbones[project.model.backbone];
   if (!backbone) return info;
   const error = !isImage(project.task) || project.model.imageSize !== backbone.size ? 'The pretrained backbone needs 224 × 224 image input.' : info.error;
@@ -169,7 +169,7 @@ export function projectModelInfo(project: Project, preprocess?: Preprocess) {
 
 export function headActivation(project: Pick<Project, 'task'>) {
   if (isRegression(project.task) || isDetection(project.task) || isSegmentation(project.task)) return 'linear';
-  return project.task === 'image-multilabel' ? 'sigmoid' : 'softmax';
+  return isPose(project.task) || project.task === 'image-multilabel' ? 'sigmoid' : 'softmax';
 }
 
 export const memoryLimit = 320 * 1024 ** 2;

@@ -331,3 +331,5 @@ select.compact-select { width: auto; max-width: 100%; }
 .rl-board .penalty { color: var(--red); }
 .rl-board .goal { color: var(--green); }
 .rl-board .path { background: var(--accent-soft); color: var(--accent); }
+.pose-editor { touch-action: manipulation; }
+.pose-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

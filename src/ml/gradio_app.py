@@ -164,6 +164,19 @@ def segmentation_prediction(image):
     return canvas.convert("RGB")
 
 
+def pose_prediction(image):
+    points = predict(image_input(image, MANIFEST["pose"]["size"], crop=False)).reshape(-1, 2)
+    image = ImageOps.exif_transpose(image).convert("RGB")
+    draw = ImageDraw.Draw(image)
+    radius = max(3, min(image.size) // 85)
+    coordinates = {}
+    for label, color, (x, y) in zip(LABELS, MANIFEST["colors"], points):
+        coordinates[label] = {"x": float(x), "y": float(y)}
+        cx, cy = x * image.width, y * image.height
+        draw.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), fill=color, outline="black")
+    return image, coordinates
+
+
 def create_app():
     output = gr.Number(label="Prediction") if MANIFEST["task"] == "tabular-regression" else gr.Label(label="Prediction")
     kind = PREP["kind"]
@@ -172,6 +185,9 @@ def create_app():
                   gr.Slider(0.05, 0.95, value=0.25, step=0.05, label="Confidence")]
         function = detection_prediction
         output = [gr.Image(label="Detected objects"), gr.JSON(label="Boxes")]
+    elif kind == "pose":
+        function, inputs = pose_prediction, gr.Image(type="pil", label="Image", sources=["upload", "webcam"])
+        output = [gr.Image(label="Predicted pose"), gr.JSON(label="Landmark coordinates")]
     elif kind == "segmentation":
         function, inputs = segmentation_prediction, gr.Image(type="pil", label="Image", sources=["upload", "webcam"])
         output = gr.Image(label="Segmentation mask")

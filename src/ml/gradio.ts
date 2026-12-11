@@ -23,6 +23,7 @@ export async function gradioZip(title: string, run: Run, model: Uint8Array) {
     'model.json': strToU8(JSON.stringify({
       title, task: run.task, labels: run.labels.map(item => item.name), colors: run.labels.map(item => item.color),
       preprocessing: run.preprocess,
+      pose: kind === 'pose' ? { size: detectorImageSize } : undefined,
       segmentation: kind === 'segmentation' ? { size: detectorImageSize, grid: maskGrid } : undefined,
       detector: kind === 'detection' ? { size: detectorImageSize, grid: detectorGrid, anchors: detectorAnchors } : undefined,
     }, null, 2)),

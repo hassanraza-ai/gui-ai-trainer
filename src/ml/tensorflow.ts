@@ -1,7 +1,7 @@
 import * as tf from '@tensorflow/tfjs';
 import * as layers from '@tensorflow/tfjs-layers';
 import type { Checkpoint } from '../data/db';
-import { isDetection, isRegression, isSegmentation, type Run, type Layer, type ModelSpec, type Task, type TrainConfig } from '../domain';
+import { isDetection, isRegression, isSegmentation, isPose, type Run, type Layer, type ModelSpec, type Task, type TrainConfig } from '../domain';
 import { headActivation } from './spec';
 import { detectionChannels } from '../detection/encoding';
 import { detectionLoss } from '../detection/loss';
@@ -66,6 +66,13 @@ function optimizer(config: TrainConfig) {
 }
 
 export function compile(model: layers.LayersModel, task: Task, config: TrainConfig, classes = 0) {
+  if (isPose(task)) {
+    model.compile({ optimizer: optimizer(config), loss: (target, predicted) => tf.tidy(() => {
+      const known = target.greaterEqual(0).toFloat();
+      return predicted.sub(target).square().mul(known).sum().div(known.sum().maximum(1));
+    }) });
+    return;
+  }
   if (isSegmentation(task)) {
     model.compile({ optimizer: optimizer(config), loss: (target, logits) => tf.tidy(() => {
       const truth = target.reshape([-1, maskPixels, classes + 1]);
@@ -111,7 +118,7 @@ export function loadModel(checkpoint: Checkpoint, restoreOptimizer = false) {
 }
 
 export async function restoreTrainingModel(checkpoint: Checkpoint, run: Run) {
-  if (!isDetection(run.task) && !isSegmentation(run.task)) return loadModel(checkpoint, true);
+  if (!isDetection(run.task) && !isSegmentation(run.task) && !isPose(run.task)) return loadModel(checkpoint, true);
   const model = await loadModel(checkpoint);
   compile(model, run.task, run.config, run.labels.length);
   const specs = checkpoint.specs as tf.io.WeightsManifestEntry[];

@@ -46,6 +46,12 @@ Create a **Semantic segmentation** project, add foreground classes, and open eac
 
 Evaluate reports foreground IoU and Dice, pixel accuracy, and per-class scores on the selected split. Use Play to view predictions or Ship to export the checkpoint. Masks have a 28 × 28 grid, so narrow or distant objects may need tighter input images. ONNX combines the frozen encoder and decoder and returns grid logits with background first.
 
+## Pose estimation
+
+Create a **Pose estimation** project for images of one subject. Add your own landmarks or load the body landmark names in Data. Select a landmark and tap its position on the image, or enter its coordinates. Hidden landmarks can stay unmarked. Train fits a coordinate head on the frozen spatial MobileNetV3 encoder.
+
+Evaluate shows per-landmark PCK and mean error on the selected split. PCK@0.10 uses a tolerance of 10% of the resized image diagonal. Play shows the predicted landmarks on the input. The fused ONNX model returns normalized x, y pairs in landmark order. TensorFlow.js, PyTorch, mobile, and Gradio exports also support pose checkpoints.
+
 ## Audio classification and keyword spotting
 
 Open the **Sound classifier** template to train on synthetic tones. For speech or other sounds, create an **Audio classification** or **Keyword spotting** project, then upload labeled files or record examples. Keyword datasets should include a background class and examples from multiple speakers or recording environments.

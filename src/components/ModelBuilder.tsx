@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, Boxes, Code2, Copy, Cpu, Database, Network, Plus, TrainFront, Trash2 } from 'lucide-react';
 import { type UpdateProject } from '../App';
-import { formatBytes, isAudio, isDetection, isImage, isRegression, isSegmentation, isText, outputSize, uid, type Activation, type Layer, type Preprocess, type Project } from '../domain';
+import { formatBytes, isAudio, isDetection, isImage, isRegression, isSegmentation, isPose, isText, outputSize, uid, type Activation, type Layer, type Preprocess, type Project } from '../domain';
 import { imageModels, makePresetModel, tableModels } from '../data/templates';
 import { backbones, backboneNames } from '../ml/backbones';
 import { readRow } from '../data/dataset';
@@ -63,6 +63,7 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
   const text = isText(project.task);
   const detection = isDetection(project.task);
   const segmentation = isSegmentation(project.task);
+  const pose = isPose(project.task);
   const tableUses = useMemo(() => project.samples.filter(item => !item.excluded && item.split === 'train'), [project.samples]);
   const { columns, target } = project;
   useEffect(() => {
@@ -86,7 +87,7 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
   const info = projectModelInfo(project, prep?.projectId === project.id ? prep.value : undefined);
   const backbone = project.model.backbone && backbones[project.model.backbone];
   const outputs = outputSize(project.task, project.labels);
-  const profiles = segmentation ? [{ id: 'segmentation', name: 'MobileNetV3 mask decoder', description: 'A trainable mask decoder on two frozen MobileNetV3 feature scales' }] : detection ? [{ id: 'detector', name: 'MobileNetV3 spatial detector', description: 'Frozen spatial MobileNetV3 features with a trainable detection head' }] : image ? imageModels : text ? [{ id: 'text', name: 'MiniLM classifier head', description: 'Frozen MiniLM sentence embeddings with an editable classifier head' }] :
+  const profiles = pose ? [{ id: 'pose', name: 'MobileNetV3 pose head', description: 'Frozen spatial features with a trainable landmark coordinate head' }] : segmentation ? [{ id: 'segmentation', name: 'MobileNetV3 mask decoder', description: 'A trainable mask decoder on two frozen MobileNetV3 feature scales' }] : detection ? [{ id: 'detector', name: 'MobileNetV3 spatial detector', description: 'Frozen spatial MobileNetV3 features with a trainable detection head' }] : image ? imageModels : text ? [{ id: 'text', name: 'MiniLM classifier head', description: 'Frozen MiniLM sentence embeddings with an editable classifier head' }] :
     isAudio(project.task) ? [{ id: 'audio', name: 'Spectrogram CNN', description: 'A 32 × 64 log-mel spectrogram from a 1-second mono clip' }] : tableModels;
   const activeLayer = project.model.layers.find(layer => layer.id === active);
   const estimated = Math.min(100, 100 * info.memory / memoryLimit);
@@ -119,7 +120,7 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
       {view === 'spec' && <section className="panel padding"><h2>Model specification</h2><pre className="code-panel">{JSON.stringify({ input: shape, ...project.model, head: { outputs, activation: headActivation(project) } }, null, 2)}</pre></section>}
       {view === 'stack' && <section className="panel padding">
         <div className="section-title"><div><h2>{project.model.name}</h2><p>{backbone ? 'Edit the layers that train on extracted image features.' : 'Layers run from input to output.'}</p></div><span className="tile-icon"><Boxes size={19} /></span></div>
-        <div className="layer-terminal"><strong>{detection || segmentation ? 'Frozen MobileNetV3 feature map' : text ? 'Frozen MiniLM output' : backbone ? 'Frozen backbone output' : 'Input'}</strong><code>{shapes(shape)}</code></div>
+        <div className="layer-terminal"><strong>{detection || segmentation || pose ? 'Frozen MobileNetV3 feature map' : text ? 'Frozen MiniLM output' : backbone ? 'Frozen backbone output' : 'Input'}</strong><code>{shapes(shape)}</code></div>
         <ol className="layer-list">
           {info.steps.map(({ layer, output, params, error }, index) => <li key={layer.id} className={layer.id === active ? 'layer-item active' : 'layer-item'}>
             <div className="layer-row">
@@ -145,7 +146,7 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
             editLayers(project.model.layers.toSpliced(index, 0, layer)); setActive(layer.id);
           }}><Plus size={16} /> Add layer</button>
         </div>
-        <div className="layer-terminal"><strong>Prediction head</strong><code>{segmentation ? `28 × 28 mask · ${outputs + 1} classes` : detection ? `7 × 7 grid · ${outputs} classes` : isRegression(project.task) ? '1 numeric output' : `${outputs} ${headActivation(project)} outputs`}</code></div>
+        <div className="layer-terminal"><strong>Prediction head</strong><code>{pose ? `${project.labels.length} landmarks · ${outputs} coordinates` : segmentation ? `28 × 28 mask · ${outputs + 1} classes` : detection ? `7 × 7 grid · ${outputs} classes` : isRegression(project.task) ? '1 numeric output' : `${outputs} ${headActivation(project)} outputs`}</code></div>
       </section>}
     </div>
     <aside className="flow-stack">
@@ -177,7 +178,7 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
           }}>Reset selected preset</button>
         </div></details>
         {backbone && project.model.backbone && <div className="notice"><p>{backboneNames[project.model.backbone]} uses {backbone.size} × {backbone.size} images and downloads {formatBytes(backbone.bytes)} of pretrained weights on first use.</p><small><a href={backbone.source} target="_blank" rel="noreferrer">ImageNet weights · Apache-2.0</a></small></div>}
-        {image && !backbone && !detection && !segmentation && <NumberField label="Square input (px)" value={project.model.imageSize} min={16} max={160} update={imageSize => update(value => ({ ...value, model: { ...value.model, imageSize } }))} />}
+        {image && !backbone && !detection && !segmentation && !pose && <NumberField label="Square input (px)" value={project.model.imageSize} min={16} max={160} update={imageSize => update(value => ({ ...value, model: { ...value.model, imageSize } }))} />}
       </section>
       <details className="panel padding"><summary>Project details</summary><div className="form-stack top-gap">
         <label>Project name<input defaultValue={project.name} key={project.name} maxLength={80} onBlur={event => {

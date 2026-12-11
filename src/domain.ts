@@ -1,7 +1,7 @@
 export const SCHEMA_VERSION = '1.0.0';
 export const APP_VERSION = '0.1.0';
 
-export type Task = 'image-classification' | 'image-multilabel' | 'tabular-classification' | 'tabular-regression' | 'audio-classification' | 'keyword-spotting' | 'text-classification' | 'object-detection' | 'image-segmentation';
+export type Task = 'image-classification' | 'image-multilabel' | 'tabular-classification' | 'tabular-regression' | 'audio-classification' | 'keyword-spotting' | 'text-classification' | 'object-detection' | 'image-segmentation' | 'image-pose';
 export const backboneIds = ['mobilenet-v3-small', 'efficientnet-lite0'] as const;
 export type Backbone = typeof backboneIds[number];
 export type Mode = 'design' | 'data' | 'train' | 'evaluate' | 'play' | 'ship';
@@ -17,6 +17,7 @@ export interface BoxAnnotation {
   height: number;
 }
 export interface Point { x: number; y: number }
+export interface PosePoint extends Point { labelId: string }
 export interface MaskRegion { id: string; labelId: string; points: Point[] }
 export interface Sample {
   id: string;
@@ -32,6 +33,7 @@ export interface Sample {
   fingerprint?: string;
   boxes?: BoxAnnotation[];
   regions?: MaskRegion[];
+  keypoints?: PosePoint[];
   group?: string;
   addedAt: string;
 }
@@ -76,7 +78,7 @@ export interface Graph { edges: Array<{ source: GraphNode; target: GraphNode }>;
 
 export type Column = { name: string; kind: 'number' | 'category'; encoding?: 'ordinal' };
 export type Feature = { name: string; kind: 'number'; mean: number; scale: number } | { name: string; kind: 'category'; values: string[]; encoding?: 'ordinal' };
-export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'audio'; version: 1 } | { kind: 'text'; version: 1 } | { kind: 'detection'; version: 1 } | { kind: 'segmentation'; version: 1 } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number } };
+export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'audio'; version: 1 } | { kind: 'text'; version: 1 } | { kind: 'detection'; version: 1 } | { kind: 'segmentation'; version: 1 } | { kind: 'pose'; version: 1 } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number } };
 
 export interface Epoch {
   epoch: number;
@@ -174,6 +176,7 @@ export const taskNames: Record<Task, string> = {
   'text-classification': 'Text classification',
   'object-detection': 'Object detection',
   'image-segmentation': 'Semantic segmentation',
+  'image-pose': 'Pose estimation',
 };
 
 export const modeLabels: Record<Mode, string> = {
@@ -181,6 +184,7 @@ export const modeLabels: Record<Mode, string> = {
 };
 export const splitNames: Record<Split, string> = { train: 'Train', val: 'Validation', test: 'Test' };
 const labelColors = ['#ffb66d', '#74d7a7', '#b3a2ff', '#7ec7ec', '#efa6c8', '#ead176', '#ffa29a', '#a7c981'];
+export const isPose = (task: Task) => task === 'image-pose';
 export const isSegmentation = (task: Task) => task === 'image-segmentation';
 export const isDetection = (task: Task) => task === 'object-detection';
 export const isImage = (task: Task) => task.startsWith('image-') || isDetection(task);
@@ -212,6 +216,11 @@ export const defaultGraph: Graph = {
 };
 
 export function makeModel(task: Task): ModelSpec {
+  if (isPose(task)) return { name: 'MobileNetV3 pose head', imageSize: 224, layers: [
+    { id: 'pose_features', type: 'conv', filters: 12, kernel: 3, stride: 2, activation: 'relu' },
+    { id: 'pose_flatten', type: 'flatten' },
+    { id: 'pose_hidden', type: 'dense', units: 48, activation: 'relu' },
+  ] };
   if (isSegmentation(task)) return { name: 'MobileNetV3 mask decoder', imageSize: 224, layers: [
     { id: 'segmentation_skip', type: 'conv', filters: 16, kernel: 1, stride: 1, activation: 'relu' },
     { id: 'segmentation_mask', type: 'conv', filters: 16, kernel: 3, stride: 1, activation: 'relu' },
@@ -255,6 +264,7 @@ export function recentRun(project: Project): Run | undefined {
 }
 
 export function outputSize(task: Task, labels: Label[]) {
+  if (isPose(task)) return labels.length * 2;
   return isRegression(task) || (task === 'image-multilabel' && labels.length === 1) ? 1 : labels.length;
 }
 
