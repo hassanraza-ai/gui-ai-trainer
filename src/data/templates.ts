@@ -1,0 +1,129 @@
+import { createProject, makeModel, type Layer, type ModelSpec, type Project, type Task, uid } from '../domain';
+import { canvasBlob, importImages, seeded, splitDataset, storeTable, type InputImage } from './dataset';
+
+export const templates = [
+  { id: 'shapes', name: 'Shape sorter', task: 'image-classification', description: 'Teach a camera to tell circles from squares and triangles.', color: 'orange' },
+  { id: 'textures', name: 'Surface inspector', task: 'image-classification', description: 'Sort woven, striped and speckled surfaces.', color: 'green' },
+  { id: 'badges', name: 'Badge tagger', task: 'image-multilabel', description: 'Apply several tags to a single image.', color: 'purple' },
+  { id: 'flowers', name: 'Flower classifier', task: 'tabular-classification', description: 'Identify a flower from measurements in a CSV.', color: 'blue' },
+  { id: 'energy', name: 'Energy estimator', task: 'tabular-regression', description: 'Predict a number from a mix of numeric and categorical features.', color: 'gold' },
+] as const satisfies ReadonlyArray<{ id: string; name: string; task: Task; description: string; color: string }>;
+export type Template = typeof templates[number];
+
+type ConvProfile = 'tiny' | 'balanced' | 'depthwise' | 'dense';
+type DenseProfile = 'compact' | 'wide' | 'regularized';
+export const imageModels: ReadonlyArray<{ id: ConvProfile; name: string; description: string }> = [
+  { id: 'tiny', name: 'Tiny CNN', description: 'A quick start for small images' },
+  { id: 'balanced', name: 'Balanced CNN', description: 'Three convolution blocks and normalization' },
+  { id: 'depthwise', name: 'Depthwise CNN', description: 'Mobile-style separable convolutions' },
+  { id: 'dense', name: 'Pixel MLP', description: 'A fully connected image baseline' },
+];
+export const tableModels: ReadonlyArray<{ id: DenseProfile; name: string; description: string }> = [
+  { id: 'compact', name: 'Tabular MLP', description: 'A small general-purpose baseline' },
+  { id: 'wide', name: 'Wide MLP', description: 'Larger feature interactions' },
+  { id: 'regularized', name: 'Regularized MLP', description: 'Dropout for smaller datasets' },
+];
+
+export function makePresetModel(task: Task, profile: string): ModelSpec {
+  const base = makeModel(task);
+  const conv = (filters: number, stride = 1): Layer => ({ id: uid(), type: 'conv', filters, kernel: 3, stride, activation: 'relu' });
+  const pool = (): Layer => ({ id: uid(), type: 'maxpool', size: 2 });
+  const dense = (units: number): Layer => ({ id: uid(), type: 'dense', units, activation: 'relu' });
+  const drop = (rate: number): Layer => ({ id: uid(), type: 'dropout', rate });
+  if (profile === 'balanced') return { name: 'Balanced CNN', imageSize: 48, layers: [conv(12), pool(), conv(24), { id: uid(), type: 'batchnorm' }, pool(), conv(32), { id: uid(), type: 'gap' }, dense(32), drop(0.15)] };
+  if (profile === 'depthwise') return { name: 'Depthwise CNN', imageSize: 48, layers: [conv(16, 2), { id: uid(), type: 'depthwise', filters: 1, kernel: 3, stride: 2, activation: 'relu' }, conv(24), { id: uid(), type: 'depthwise', filters: 1, kernel: 3, stride: 2, activation: 'relu' }, { id: uid(), type: 'gap' }, dense(24)] };
+  if (profile === 'dense') return { name: 'Pixel MLP', imageSize: 24, layers: [{ id: uid(), type: 'flatten' }, dense(48), drop(0.1), dense(24)] };
+  if (profile === 'wide') return { ...base, name: 'Wide MLP', layers: [dense(64), dense(32), dense(16)] };
+  if (profile === 'regularized') return { ...base, name: 'Regularized MLP', layers: [dense(48), drop(0.2), dense(24), drop(0.1)] };
+  return base;
+}
+
+function drawShape(ctx: CanvasRenderingContext2D, shape: number, radius: number) {
+  ctx.beginPath();
+  if (shape === 0) ctx.arc(0, 0, radius, 0, 2 * Math.PI);
+  if (shape === 1) ctx.rect(-radius * 0.84, -radius * 0.84, radius * 1.68, radius * 1.68);
+  if (shape === 2) {
+    ctx.moveTo(0, -radius);
+    ctx.lineTo(radius, radius * 0.76);
+    ctx.lineTo(-radius, radius * 0.76);
+    ctx.closePath();
+  }
+}
+
+async function makeImageData(id: Template['id'] | 'shapes' | 'badges'): Promise<InputImage[]> {
+  const random = seeded(229);
+  const images: InputImage[] = [];
+  const canvas = document.createElement('canvas');
+  canvas.width = 80;
+  canvas.height = 80;
+  const ctx = canvas.getContext('2d')!;
+  const names = id === 'textures' ? ['Woven', 'Striped', 'Speckled'] : ['Circle', 'Square', 'Triangle'];
+  for (let index = 0; index < 72; index++) {
+    const type = index % 3;
+    const warm = index % 2 === 0;
+    const texture = Math.floor(random() * 6);
+    ctx.resetTransform();
+    ctx.fillStyle = `hsl(${206 + texture * 12}, 18%, ${10 + texture}%)`;
+    ctx.fillRect(0, 0, 80, 80);
+    ctx.fillStyle = `hsl(${warm ? 28 + texture * 4 : 150 + texture * 8}, 70%, ${58 + texture * 2}%)`;
+    ctx.strokeStyle = ctx.fillStyle;
+    if (id === 'textures') {
+      for (let line = 0; line < 10; line++) {
+        const shift = Math.floor(random() * 4);
+        if (type !== 2) ctx.fillRect(line * 8 + shift, 0, 1 + texture, 80);
+        if (type === 0) ctx.fillRect(0, line * 8 + shift, 80, 2 + shift);
+      }
+      if (type === 2) {
+        for (let spot = 0; spot < 37; spot++) {
+          ctx.beginPath();
+          ctx.arc(Math.floor(random() * 80), Math.floor(random() * 80), 1 + random() * 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else {
+      ctx.translate(36 + random() * 8, 36 + random() * 8);
+      ctx.rotate((random() - 0.5) * 0.65);
+      drawShape(ctx, type, 19 + random() * 11);
+      if (id === 'badges' && index % 4 < 2) {
+        ctx.lineWidth = 5;
+        ctx.stroke();
+      } else ctx.fill();
+    }
+    const labels = id === 'badges' ? [names[type], warm ? 'Warm' : 'Cool', index % 4 < 2 ? 'Outlined' : 'Solid'] : [names[type]];
+    images.push({ name: `${names[type].toLowerCase()}-${String(index + 1).padStart(2, '0')}.png`, labels, blob: await canvasBlob(canvas) });
+  }
+  return images;
+}
+
+export async function templateDataset(project: Project, id: Template['id']) {
+  if (id === 'flowers' || id === 'energy') {
+    const random = seeded(916);
+    const columns = id === 'flowers'
+      ? [{ name: 'petal_length', kind: 'number' }, { name: 'petal_width', kind: 'number' }, { name: 'stem_length', kind: 'number' }, { name: 'variety', kind: 'category' }] as const
+      : [{ name: 'area_m2', kind: 'number' }, { name: 'outdoor_c', kind: 'number' }, { name: 'insulation', kind: 'category' }, { name: 'energy_kwh', kind: 'number' }] as const;
+    const rows = Array.from({ length: 84 }, (_, index) => {
+      const group = index % 3;
+      if (id === 'flowers') return [
+        (1.2 + group * 2 + random() * 0.9).toFixed(2), (0.4 + group * 0.7 + random() * 0.4).toFixed(2),
+        (12 + group * 6 + random() * 7).toFixed(1), ['Alpine', 'Meadow', 'Coastal'][group],
+      ];
+      const area = 45 + Math.floor(random() * 125);
+      const outdoor = -4 + Math.floor(random() * 23);
+      return [String(area), String(outdoor), ['Poor', 'Standard', 'High'][group], (area * 0.19 + (19 - outdoor) * 0.85 + (2 - group) * 8 + random() * 2).toFixed(2)];
+    });
+    const target = columns[3].name;
+    const data = await storeTable(project, [...columns], rows, target, 'Forge sample data');
+    const updated = { ...project, target, columns: [...columns], labels: data.labels, samples: [...project.samples, ...data.samples] };
+    return { ...updated, samples: splitDataset(updated, 0.7, 0.15) };
+  }
+  const data = await importImages(project, await makeImageData(id), '');
+  if (!data.items.length && !data.duplicates) throw new Error(data.errors[0] ?? 'Could not generate sample data.');
+  const updated = { ...project, labels: data.labels, samples: [...project.samples, ...data.items] };
+  return { ...updated, samples: splitDataset(updated, 0.7, 0.15) };
+}
+
+export async function projectFromTemplate(template: Template) {
+  const project = createProject(template.name, template.task, template.description);
+  const updated = await templateDataset(project, template.id);
+  return { ...updated, guided: true, config: { ...updated.config, epochs: template.id === 'energy' ? 24 : 12 } };
+}

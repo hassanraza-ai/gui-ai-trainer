@@ -1,0 +1,383 @@
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { ArrowRight, Camera, Database, Flag, FolderOpen, ImagePlus, Images, Link2, Plus, Search, Split as SplitIcon, Tags, Trash2, Upload } from 'lucide-react';
+import { Empty, Modal, type Log, type UpdateProject } from '../App';
+import { errorMessage, isImage, isRegression, makeLabel, splitNames, type Augment, type Column, type Project, type Sample, type Split } from '../domain';
+import {
+  canvasBlob, datasetHealth, droppedFiles, expandImages, imageCanvas, importImages, parseTable, readRow, seeded,
+  similarImages, splitDataset, splitOptions, storeTable, type InputImage,
+} from '../data/dataset';
+import { templateDataset } from '../data/templates';
+import { getAsset } from '../data/db';
+import { AssetImage, CameraCapture, useObjectUrl } from './media';
+
+type StudioProps = { project: Project; update: UpdateProject; log: Log; next: () => void };
+type PendingTable = { columns: Column[]; rows: string[][]; name: string };
+const pageSize = 36;
+
+function LabelPill({ name, color }: { name: string; color: string }) {
+  return <span className="tag"><span style={{ backgroundColor: color }} />{name}</span>;
+}
+
+function PreviewTile({ blob }: { blob: Blob }) {
+  const url = useObjectUrl(blob);
+  return url ? <img src={url} alt="Augmented variation" /> : null;
+}
+
+function AugmentationPreview({ hash, aug }: { hash: string; aug: Augment }) {
+  const [result, setResult] = useState<{ hash: string; aug: Augment; blobs: Blob[] }>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    async function prepare() {
+      setError('');
+      const original = await getAsset(hash);
+      const blobs = [];
+      for (let index = 0; index < 9; index++) {
+        if (!active) return;
+        blobs.push(await canvasBlob(await imageCanvas(original, 96, aug, seeded(index + 1))));
+      }
+      if (active) setResult({ hash, aug, blobs });
+    }
+    void prepare().catch(reason => { if (active) setError(errorMessage(reason)); });
+    return () => { active = false; };
+  }, [hash, aug]);
+  if (error) return <p role="alert" className="negative">{error}</p>;
+  if (result?.aug !== aug || result.hash !== hash) return <p className="muted" role="status">Preparing preview…</p>;
+  return <div className="augmentation-preview">{result.blobs.map((blob, index) => <PreviewTile key={index} blob={blob} />)}</div>;
+}
+
+function DataSample({ sample, selectSample, selected, inspect, project }: {
+  sample: Sample; selected: boolean; selectSample: () => void; inspect: () => void; project: Project;
+}) {
+  return <article className={selected ? 'sample-card selected' : 'sample-card'}>
+    <button className="sample-media" onClick={inspect} aria-label={`Inspect ${sample.name}`}>
+      {isImage(project.task) ? <AssetImage hash={sample.hash} alt={sample.name} /> : <Database size={26} />}
+    </button>
+    <label className="sample-select"><input type="checkbox" checked={selected} onChange={selectSample} aria-label={`Select ${sample.name}`} /></label>
+    <div className="sample-copy"><strong title={sample.name}>{sample.name}</strong><small>{sample.excluded ? 'Excluded' : splitNames[sample.split]}</small>
+      <div className="tags">{project.labels.filter(label => sample.labels.includes(label.id)).map(label => <LabelPill key={label.id} {...label} />)}</div>
+    </div>
+  </article>;
+}
+
+function InspectSample({ project, sample, close, update }: { project: Project; sample: Sample; close: () => void; update: UpdateProject }) {
+  const [row, setRow] = useState<string[]>();
+  const [readError, setReadError] = useState('');
+  const image = isImage(project.task);
+  useEffect(() => {
+    if (image) return;
+    let alive = true;
+    void readRow(sample.hash).then(values => { if (alive) setRow(values); }).catch(error => { if (alive) setReadError(errorMessage(error)); });
+    return () => { alive = false; };
+  }, [image, sample.hash]);
+  function apply(changes: Partial<Sample>) {
+    update(value => ({ ...value, samples: value.samples.map(item => item.id === sample.id ? { ...item, ...changes } : item) }));
+  }
+  return <Modal title={sample.name} close={close}><div className="form-stack">
+    {image ? <AssetImage className="inspect-image" alt={sample.name} hash={sample.hash} /> : row && <dl className="shortcuts">{project.columns.map((column, index) => <div key={column.name}><dt>{column.name}</dt><dd>{row[index]}</dd></div>)}</dl>}
+    {readError && <p className="negative" role="alert">{readError}</p>}
+    {sample.width && <p className="mono muted">{sample.width} × {sample.height} px</p>}
+    {!isRegression(project.task) && <fieldset className="field"><legend>Labels</legend>
+      {project.labels.map(label => <label className="checkline" key={label.id}><input type={project.task === 'image-multilabel' ? 'checkbox' : 'radio'} name="labels" checked={sample.labels.includes(label.id)} onChange={() => {
+        const labels = project.task === 'image-multilabel' ? sample.labels.includes(label.id) ? sample.labels.filter(id => id !== label.id) : [...sample.labels, label.id] : [label.id];
+        apply({ labels });
+      }} />{label.name}</label>)}
+      <button className="button small ghost" type="button" onClick={() => apply({ labels: [] })}>Clear label</button>
+    </fieldset>}
+    <label>Split<select value={sample.split} disabled={project.splitLocked && sample.split === 'test'} onChange={event => apply({ split: event.target.value as Split })}>
+      {splitOptions.filter(split => !project.splitLocked || split !== 'test' || sample.split === 'test').map(split => <option key={split} value={split}>{splitNames[split]}</option>)}
+    </select></label>
+    <label className="checkline"><input type="checkbox" checked={Boolean(sample.excluded)} onChange={event => apply({ excluded: event.target.checked })} />Exclude from training and evaluation</label>
+  </div></Modal>;
+}
+
+export default function DataStudio({ project, update, log, next }: StudioProps) {
+  const image = isImage(project.task);
+  const files = useRef<HTMLInputElement>(null);
+  const folder = useRef<HTMLInputElement>(null);
+  const busyRef = useRef(false);
+  const [busy, setBusy] = useState('');
+  const [result, setResult] = useState('');
+  const [issues, setIssues] = useState<string[]>([]);
+  const [defaultLabel, setDefaultLabel] = useState('');
+  const [labelName, setLabelName] = useState('');
+  const [notice, setNotice] = useState('');
+  const [camera, setCamera] = useState(false);
+  const [urlDialog, setUrlDialog] = useState(false);
+  const [url, setUrl] = useState('');
+  const [table, setTable] = useState<PendingTable>();
+  const [target, setTarget] = useState('');
+  const [preview, setPreview] = useState(false);
+  const [nearOpen, setNearOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState('all');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [inspected, setInspected] = useState('');
+  const [bulkLabel, setBulkLabel] = useState('');
+  const [percent, setPercent] = useState({ train: 70, val: 15 });
+  const [strategy, setStrategy] = useState<'stratified' | 'random' | 'grouped' | 'temporal'>('stratified');
+  const health = useMemo(() => datasetHealth(project), [project]);
+  const pairs = useMemo(() => nearOpen ? similarImages(project.samples) : [], [nearOpen, project.samples]);
+  const augmentSample = project.samples.find(sample => !sample.excluded);
+  const sample = project.samples.find(item => item.id === inspected);
+  const filtered = project.samples.filter(item => (filter === 'all' || (filter === 'unlabeled' ? !item.labels.length : item.split === filter)) && (item.name.toLowerCase().includes(query.toLowerCase()) || project.labels.some(label => item.labels.includes(label.id) && label.name.toLowerCase().includes(query.toLowerCase()))));
+  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const shownPage = Math.min(page, pages);
+  const displayed = filtered.slice((shownPage - 1) * pageSize, shownPage * pageSize);
+
+  async function runImport(action: () => Promise<void>, task = 'Reading files…') {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(task);
+    setIssues([]);
+    setResult('');
+    try { await action(); }
+    catch (error) { log(errorMessage(error), 'error'); }
+    finally { busyRef.current = false; setBusy(''); }
+  }
+
+  async function images(entries: InputImage[]) {
+    const data = await importImages(project, entries, defaultLabel, index => setBusy(`Importing ${index} / ${entries.length} images…`));
+    if (data.items.length) update(value => ({
+      ...value,
+      labels: [...value.labels, ...data.labels.filter(label => !value.labels.some(existing => existing.id === label.id))],
+      samples: [...value.samples, ...data.items.filter(item => !value.samples.some(existing => existing.hash === item.hash))],
+    }));
+    const message = `${data.items.length} imported · ${data.duplicates} duplicate${data.duplicates === 1 ? '' : 's'} skipped · ${data.errors.length} unreadable`;
+    setIssues(data.errors);
+    setResult(message);
+    log(message);
+  }
+
+  function onFiles(event: ChangeEvent<HTMLInputElement>) {
+    const chosen = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (!chosen.length) return;
+    void runImport(async () => {
+      if (image) await images(await expandImages(chosen));
+      else {
+        const file = chosen[0];
+        if (file.size > 14 * 1024 ** 2) throw new Error('Choose a CSV or TSV under 14 MB.');
+        const parsed = parseTable(await file.text());
+        if (project.samples.length && project.columns.map(column => column.name).join('\0') !== parsed.columns.map(column => column.name).join('\0')) throw new Error('This file has different columns. Start a new project to import it.');
+        setTable({ ...parsed, name: file.name });
+        setTarget(project.target || parsed.columns.at(-1)?.name || '');
+      }
+    });
+  }
+
+  function onDrop(event: DragEvent) {
+    event.preventDefault();
+    if (!image) {
+      const file = event.dataTransfer.files[0];
+      if (!file) return;
+      void runImport(async () => {
+        if (file.size > 14 * 1024 ** 2) throw new Error('Choose a CSV or TSV under 14 MB.');
+        const parsed = parseTable(await file.text());
+        if (project.samples.length && project.columns.map(column => column.name).join('\0') !== parsed.columns.map(column => column.name).join('\0')) throw new Error('This file has different columns. Start a new project to import it.');
+        setTable({ ...parsed, name: file.name });
+        setTarget(project.target || parsed.columns.at(-1)?.name || '');
+      });
+      return;
+    }
+    const entries = droppedFiles(event.dataTransfer);
+    void runImport(async () => images(await entries));
+  }
+
+  useEffect(() => {
+    if (!image) return;
+    const paste = (event: ClipboardEvent) => {
+      if (event.target instanceof HTMLElement && event.target.matches('input, textarea, [contenteditable]')) return;
+      const list = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'));
+      if (!list.length) return;
+      event.preventDefault();
+      void runImport(async () => images(list.map(file => ({ blob: file, name: file.name || 'Clipboard image' }))));
+    };
+    window.addEventListener('paste', paste);
+    return () => window.removeEventListener('paste', paste);
+  });
+
+  function commitTable() {
+    if (!table) return;
+    const activeTable = table;
+    setTable(undefined);
+    void runImport(async () => {
+      const columns = project.columns.length ? project.columns : activeTable.columns;
+      const outcome = await storeTable(project, columns, activeTable.rows, target, activeTable.name, row => {
+        if (row % 20 === 0) setBusy(`Importing ${row} / ${activeTable.rows.length} rows…`);
+      });
+      update(value => {
+        const next = { ...value, columns, target, labels: outcome.labels, samples: [...value.samples, ...outcome.samples] };
+        return { ...next, samples: project.samples.length ? next.samples : splitDataset(next, 0.7, 0.15) };
+      });
+      const message = `${outcome.samples.length} rows imported · ${outcome.duplicates} duplicates · ${outcome.missing} missing or invalid targets`;
+      setResult(message);
+      log(message);
+    });
+  }
+
+  function labelSamples(id: string) {
+    if (!id) return;
+    update(value => ({ ...value, samples: value.samples.map(item => selected.has(item.id) ? {
+      ...item, labels: id === 'clear' ? [] : value.task === 'image-multilabel' ? [...new Set([...item.labels, id])] : [id],
+    } : item) }));
+    setBulkLabel('');
+  }
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (!selected.size || event.ctrlKey || event.metaKey || event.altKey || sample || camera || urlDialog || table) return;
+      if (event.target instanceof HTMLElement && !event.target.matches('body, main, [type=checkbox]')) return;
+      const label = project.labels[Number(event.key) - 1];
+      if (label && /^[1-9]$/.test(event.key)) { event.stopImmediatePropagation(); labelSamples(label.id); }
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  });
+
+  function modifySelected(change: (item: Sample) => Sample) {
+    update(value => ({ ...value, samples: value.samples.map(item => selected.has(item.id) ? change(item) : item) }));
+  }
+
+  function addLabel() {
+    const name = labelName.trim();
+    if (!name) return;
+    if (project.labels.some(item => item.name.toLocaleLowerCase() === name.toLocaleLowerCase())) { setNotice('That label already exists.'); return; }
+    setNotice('');
+    update(value => ({ ...value, labels: [...value.labels, makeLabel(name, value.labels.length)] }));
+    setLabelName('');
+  }
+
+  function sampleData() {
+    void runImport(async () => {
+      const id = image ? project.task === 'image-multilabel' ? 'badges' : 'shapes' : isRegression(project.task) ? 'energy' : 'flowers';
+      const next = await templateDataset(project, id);
+      update(value => ({ ...value, labels: next.labels, samples: next.samples, columns: next.columns, target: next.target }));
+      setResult(`Added ${next.samples.length - project.samples.length} examples from the sample dataset.`);
+      log('Sample dataset is ready.', 'success');
+    }, 'Preparing sample data…');
+  }
+
+  return <div className="studio-grid">
+    <div className="flow-stack">
+      <section className="panel padding" onDragOver={event => event.preventDefault()} onDrop={onDrop}>
+        <div className="section-title"><div><h2>Import examples</h2><p>{image ? 'Drop images or folders here. Folder names become labels.' : 'Drop a CSV or TSV and choose the column to predict.'}</p></div><span className="tile-icon"><Upload size={19} /></span></div>
+        <input type="file" ref={files} hidden multiple={image} accept={image ? 'image/png,image/jpeg,image/webp,image/bmp,image/gif,.zip' : '.csv,.tsv,text/csv'} onChange={onFiles} />
+        <input type="file" ref={folder} hidden multiple {...{ webkitdirectory: '' }} onChange={onFiles} />
+        <div className="row-actions">
+          <button className="button primary" disabled={!!busy} onClick={() => files.current?.click()}><ImagePlus size={16} /> {image ? 'Choose files' : 'Choose CSV'}</button>
+          {image && <><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button>
+            <button className="button" disabled={!!busy} onClick={() => setCamera(true)}><Camera size={16} /> Camera</button><button className="button" disabled={!!busy} onClick={() => setUrlDialog(true)}><Link2 size={16} /> URL</button></>}
+          {!project.samples.length && <button className="button ghost" disabled={!!busy} onClick={sampleData}>Use sample data</button>}
+        </div>
+        {image && project.labels.length > 0 && <label className="field top-gap">Label new images<select value={defaultLabel} onChange={event => setDefaultLabel(event.target.value)}><option value="">Infer from folder or leave unlabeled</option>{project.labels.map(label => <option key={label.id} value={label.name}>{label.name}</option>)}</select></label>}
+        {(busy || result) && <p className="muted top-gap" role="status">{busy || result}</p>}
+        {issues.length > 0 && <details className="top-gap"><summary>Review unreadable files</summary><ul className="issues">{issues.slice(0, 100).map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
+      </section>
+
+      <section className="panel padding">
+        <div className="section-title"><div><h2>{image ? 'Image library' : 'Dataset rows'}</h2><p>{project.samples.length} examples{project.target && ` · Target: ${project.target}`}</p></div><button className="button small" onClick={next}>Model design <ArrowRight size={15} /></button></div>
+        {!project.samples.length ? <Empty icon={<Images size={25} />} title="This dataset is empty" description={image ? 'Import labeled folders or use the sample images to get started.' : 'Import a table with features and a target you want to predict.'} /> : <>
+          <div className="filters"><label className="search-field"><Search size={16} /><input aria-label="Search examples" placeholder="Search examples…" value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} /></label>
+            <select aria-label="Filter examples" value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }}><option value="all">All examples</option>{splitOptions.map(split => <option key={split} value={split}>{splitNames[split]}</option>)}{!isRegression(project.task) && <option value="unlabeled">Unlabeled</option>}</select>
+            <button className="button small" onClick={() => setSelected(selected.size ? new Set() : new Set(displayed.map(item => item.id)))}>{selected.size ? 'Clear selection' : 'Select page'}</button>
+          </div>
+          {selected.size > 0 && <div className="bulk-actions row-actions">
+            <small>{selected.size} selected</small>
+            {!isRegression(project.task) && <select aria-label="Assign selected label" value={bulkLabel} onChange={event => { setBulkLabel(event.target.value); labelSamples(event.target.value); }}><option value="">Assign label…</option>{project.labels.map(label => <option key={label.id} value={label.id}>{label.name}</option>)}<option value="clear">Clear labels</option></select>}
+            <select aria-label="Move selected to split" value="" onChange={event => { const split = event.target.value as Split; if (split) modifySelected(item => project.splitLocked && item.split === 'test' ? item : { ...item, split }); }}><option value="">Move to…</option>{splitOptions.filter(split => split !== 'test' || !project.splitLocked).map(split => <option key={split} value={split}>{splitNames[split]}</option>)}</select>
+            <button className="button small" onClick={() => modifySelected(item => ({ ...item, excluded: true }))}>Exclude</button>
+            <button className="button small" onClick={() => modifySelected(item => ({ ...item, excluded: false }))}>Include</button>
+            <button className="button small danger" onClick={() => { update(value => ({ ...value, samples: value.samples.filter(item => !selected.has(item.id)) })); setSelected(new Set()); }}><Trash2 size={14} /> Remove</button>
+          </div>}
+          {displayed.length ? <div className="sample-grid">{displayed.map(item => <DataSample key={item.id} sample={item} project={project} selected={selected.has(item.id)} inspect={() => setInspected(item.id)} selectSample={() => setSelected(previous => {
+            const next = new Set(previous);
+            if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
+            return next;
+          })} />)}</div> : <p className="muted top-gap">No examples match your filters.</p>}
+          {pages > 1 && <div className="pagination row-actions"><button className="button small" disabled={shownPage <= 1} onClick={() => setPage(shownPage - 1)}>Previous</button><small>Page {shownPage} of {pages}</small><button className="button small" disabled={shownPage >= pages} onClick={() => setPage(shownPage + 1)}>Next</button></div>}
+        </>}
+      </section>
+
+      {image && <section className="panel padding">
+        <div className="section-title"><div><h2>Augmentation</h2><p>Random variations applied to training examples.</p></div><button className="button small" disabled={!augmentSample} onClick={() => setPreview(value => !value)}>{preview ? 'Hide preview' : 'Preview variations'}</button></div>
+        <div className="field-grid">
+          {(['flip', 'grayscale'] as const).map(key => <label className="checkline" key={key}><input type="checkbox" checked={project.augment[key]} onChange={event => update(value => ({ ...value, augment: { ...value.augment, [key]: event.target.checked } }))} /> {key === 'flip' ? 'Horizontal flip' : 'Random grayscale'}</label>)}
+          {([{ key: 'rotate', label: 'Rotate (°)', max: 45, step: 1 }, { key: 'crop', label: 'Crop zoom', max: 0.7, step: 0.05 }, { key: 'jitter', label: 'Brightness jitter', max: 0.6, step: 0.05 }, { key: 'blur', label: 'Blur (px)', max: 3, step: 0.25 }] as const).map(({ key, label, max, step }) =>
+            <label className="field" key={key}>{label} <input type="range" min={0} max={max} step={step} value={project.augment[key]} onChange={event => update(value => ({ ...value, augment: { ...value.augment, [key]: Number(event.target.value) } }))} /><span className="mono">{project.augment[key]}</span></label>)}
+        </div>
+        {preview && augmentSample && <AugmentationPreview hash={augmentSample.hash} aug={project.augment} />}
+      </section>}
+    </div>
+
+    <aside className="flow-stack">
+      {!isRegression(project.task) && <section className="panel padding">
+        <div className="section-title"><h2>Labels</h2><Tags size={17} /></div>
+        <div className="label-balance">{project.labels.map((label, index) => <div key={label.id}>
+          <div className="balance-row"><LabelPill {...label} /><code>{health.counts[index]}</code></div>
+          <div className="meter" role="meter" aria-label={label.name} aria-valuenow={health.counts[index]} aria-valuemin={0} aria-valuemax={Math.max(1, ...health.counts)}><span style={{ width: `${health.counts[index] / Math.max(1, ...health.counts) * 100}%`, backgroundColor: label.color }} /></div>
+        </div>)}</div>
+        <form className="inline-form top-gap" onSubmit={event => { event.preventDefault(); addLabel(); }}><input aria-label="New label name" placeholder="New label…" maxLength={70} value={labelName} onChange={event => setLabelName(event.target.value)} /><button className="button" aria-label="Add label"><Plus size={16} /></button></form>
+        {notice && <small role="status">{notice}</small>}
+        {project.labels.length > 0 && <details className="top-gap"><summary>Edit labels</summary><div className="flow-stack top-gap">{project.labels.map(label => <div className="inline-form" key={label.id}>
+          <input aria-label={`${label.name} label name`} defaultValue={label.name} key={label.name} maxLength={70} onBlur={event => {
+            const name = event.target.value.trim();
+            if (!name || project.labels.some(item => item.id !== label.id && item.name.toLowerCase() === name.toLowerCase())) { event.target.value = label.name; return; }
+            if (name !== label.name) update(value => ({ ...value, labels: value.labels.map(item => item.id === label.id ? { ...item, name } : item) }));
+          }} />
+          <input type="color" aria-label={`${label.name} color`} value={label.color} onChange={event => update(value => ({ ...value, labels: value.labels.map(item => item.id === label.id ? { ...item, color: event.target.value } : item) }))} />
+          <button className="icon-button" aria-label={`Remove ${label.name} label`} onClick={() => update(value => ({ ...value, labels: value.labels.filter(item => item.id !== label.id), samples: value.samples.map(item => ({ ...item, labels: item.labels.filter(id => id !== label.id) })) }))}><Trash2 size={15} /></button>
+        </div>)}</div></details>}
+      </section>}
+      <section className="panel padding">
+        <div className="section-title"><h2>Dataset splits</h2><SplitIcon size={17} /></div>
+        <div className="split-counts">{splitOptions.map(split => <div key={split}><strong>{health.split[split]}</strong><small>{splitNames[split]}</small></div>)}</div>
+        <div className="form-stack top-gap">
+          <label>Split strategy<select value={strategy} onChange={event => setStrategy(event.target.value as typeof strategy)}>
+            <option value="stratified">Stratified</option><option value="random">Random</option><option value="grouped">Grouped by source folder</option><option value="temporal">Import order</option>
+          </select></label>
+          <div className="field-grid">
+            <label className="field">Train %<input type="number" min={1} max={99} value={percent.train} onChange={event => setPercent(value => ({ ...value, train: Number(event.target.value) }))} /></label>
+            <label className="field">Validation %<input type="number" min={0} max={99} value={percent.val} onChange={event => setPercent(value => ({ ...value, val: Number(event.target.value) }))} /></label>
+          </div>
+          <label className="checkline"><input type="checkbox" checked={project.splitLocked} onChange={event => update(value => ({ ...value, splitLocked: event.target.checked }))} /> Lock current test set</label>
+          <button className="button" disabled={!project.samples.length || percent.train < 1 || percent.val < 0 || percent.train + percent.val > 100} onClick={() => update(value => ({ ...value, samples: splitDataset(value, percent.train / 100, percent.val / 100, strategy) }))}>Apply splits</button>
+        </div>
+      </section>
+      <section className="panel padding">
+        <div className="section-title"><h2>Dataset health</h2><Flag size={17} /></div>
+        <ul className="health-list">
+          <li><span>Unlabeled</span><strong>{health.unlabeled}</strong></li>
+          <li><span>Unusual image sizes</span><strong>{health.unusual.length}</strong></li>
+          <li><span>Exact split leaks</span><strong>{health.exactLeaks}</strong></li>
+          <li><span>Class balance</span><strong className={health.imbalanced ? 'negative' : ''}>{health.imbalanced ? 'Imbalanced' : 'OK'}</strong></li>
+        </ul>
+        {image && <button className="button small top-gap" disabled={!project.samples.length} onClick={() => setNearOpen(true)}>Check near-duplicates</button>}
+      </section>
+    </aside>
+    {sample && <InspectSample key={sample.id} project={project} sample={sample} close={() => setInspected('')} update={update} />}
+    {table && <Modal title="Configure CSV import" close={() => setTable(undefined)}><div className="form-stack">
+      <p className="muted">{table.rows.length} rows across {table.columns.length} columns. Choose the value the model should predict.</p>
+      <label>Target column<select value={target} disabled={!!project.samples.length} onChange={event => setTarget(event.target.value)}>{table.columns.map(column => <option key={column.name} value={column.name} disabled={isRegression(project.task) && column.kind !== 'number'}>{column.name} ({column.kind})</option>)}</select></label>
+      <button className="button primary" disabled={!target || (isRegression(project.task) && table.columns.find(column => column.name === target)?.kind !== 'number')} onClick={commitTable}>Import rows</button>
+    </div></Modal>}
+    {camera && <Modal title="Capture examples" close={() => setCamera(false)}><CameraCapture capture={blob => { setCamera(false); void runImport(() => images([{ name: `camera-${Date.now()}.png`, blob }])); }} /></Modal>}
+    {urlDialog && <Modal title="Import image URL" close={() => setUrlDialog(false)}><form className="form-stack" onSubmit={event => {
+      event.preventDefault();
+      setUrlDialog(false);
+      void runImport(async () => {
+        const requested = new URL(url);
+        if (requested.protocol !== 'https:' && requested.protocol !== 'http:') throw new Error('Use an HTTP or HTTPS image URL.');
+        const response = await fetch(requested, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12_000) });
+        if (!response.ok) throw new Error('The image server refused this request. Download the image and import it from disk.');
+        if (Number(response.headers.get('content-length')) > 18 * 1024 ** 2) throw new Error('The image exceeds the 18 MB import limit.');
+        await images([{ name: requested.pathname.split('/').at(-1) || 'Remote image', blob: await response.blob() }]);
+      });
+    }}><label>Image URL<input type="url" required autoFocus value={url} placeholder="https://…" onChange={event => setUrl(event.target.value)} /></label><p className="muted">Forge downloads the image directly from its host.</p><button type="submit" className="button primary">Import image</button></form></Modal>}
+    {nearOpen && <Modal title="Possible near-duplicates" close={() => setNearOpen(false)}><div className="flow-stack">
+      <p className="muted">Review visually similar images with different labels or splits. Pairs can be legitimate variations.</p>
+      {!pairs.length && <p>No matching pairs found.</p>}
+      {pairs.map(([a, b]) => <div className="duplicate-pair" key={`${a.id}-${b.id}`}>{[a, b].map(item => <button className="button ghost" key={item.id} onClick={() => { setNearOpen(false); setInspected(item.id); }}><AssetImage hash={item.hash} alt="" /><span>{item.name} · {splitNames[item.split]}</span></button>)}</div>)}
+    </div></Modal>}
+  </div>;
+}

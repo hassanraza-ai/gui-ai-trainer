@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
   Activity, ArrowDownToLine, ArrowLeft, ArrowRight, Box, ChartNoAxesCombined, Check, ChevronDown, ChevronRight,
   CircleHelp, Command, Database, FolderOpen, HardDrive, House, Layers3, Menu, Moon, PanelLeftClose,
-  Play, Plus, Redo2, ScanLine, Settings2, Sun, Terminal, Undo2, X,
+  Play, Plus, Redo2, Shapes, Grid2X2, Tags, Flower2, Zap, ScanLine, Settings2, Sun, Terminal, Undo2, X,
 } from 'lucide-react';
 import { createProject, errorMessage, modeLabels, taskNames, type Mode, type Project, type Task } from './domain';
 import { useWorkspace } from './data/workspace';
+import { projectFromTemplate, templates, type Template } from './data/templates';
+
+const DataStudio = lazy(() => import('./components/DataStudio'));
+const templateIcons = { shapes: Shapes, textures: Grid2X2, badges: Tags, flowers: Flower2, energy: Zap };
 
 export const modeIcons = {
   design: Layers3, data: Database, train: Activity, evaluate: ChartNoAxesCombined, play: ScanLine, ship: ArrowDownToLine,
@@ -17,12 +21,24 @@ export type UpdateProject = (apply: (project: Project) => Project, history?: boo
 export type Log = (message: string, level?: 'info' | 'error' | 'success') => void;
 
 export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  return <div className="scrim" onClick={event => { if (event.target === event.currentTarget) close(); }}>
-    <dialog open className="modal" aria-label={title} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
-      <div className="modal-title"><h2>{title}</h2><button type="button" className="icon-button" aria-label="Close dialog" onClick={close}><X size={18} /></button></div>
-      {children}
-    </dialog>
-  </div>;
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    element.showModal();
+    element.querySelector('input:not([type=hidden])')?.scrollIntoView({ block: 'nearest' });
+    element.querySelector<HTMLElement>('input:not([type=hidden])')?.focus();
+    return () => { if (element.open) element.close(); };
+  }, []);
+  return <dialog ref={ref} className="modal" aria-label={title} onCancel={event => { event.preventDefault(); close(); }}
+    onClick={event => {
+      if (event.target !== event.currentTarget) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();
+    }}>
+    <div className="modal-title"><h2>{title}</h2><button type="button" className="icon-button" aria-label="Close dialog" onClick={close}><X size={18} /></button></div>
+    {children}
+  </dialog>;
 }
 
 export function Empty({ icon, title, description, action }: { icon: ReactNode; title: string; description: string; action?: ReactNode }) {
@@ -67,6 +83,8 @@ export function App() {
   const [logs, setLogs] = useState<{ message: string; level: string; at: string }[]>([]);
   const [error, setError] = useState('');
   const [remove, setRemove] = useState<Project>();
+  const [building, setBuilding] = useState<string>();
+  const starting = useRef(false);
 
   const log: Log = (message, level = 'info') => {
     setLogs(previous => [...previous.slice(-149), { message, level, at: new Date().toLocaleTimeString() }]);
@@ -79,6 +97,17 @@ export function App() {
   const open = (id: string) => { ws.select(id); show('design'); };
   const goHome = () => ws.select(null);
   const close = () => setDialog(null);
+  async function openTemplate(template: Template) {
+    if (starting.current) return;
+    starting.current = true;
+    setBuilding(template.id);
+    try {
+      await ws.add(await projectFromTemplate(template));
+      show('data');
+      log(`${template.name} is ready to train.`, 'success');
+    } catch (error) { log(errorMessage(error), 'error'); }
+    finally { setBuilding(undefined); starting.current = false; }
+  }
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -163,7 +192,7 @@ export function App() {
             }} /></label>
             <label>Description<textarea value={project.description} rows={3} maxLength={500} onChange={event => update(value => ({ ...value, description: event.target.value }))} /></label>
             <button className="button primary" onClick={() => show('data')}>Open dataset <ArrowRight size={16} /></button>
-          </div> : <Empty icon={<Layers3 size={24} />} title={modeLabels[mode]} description="Use the workspace tabs to move through your project." />}
+          </div> : mode === 'data' ? <Suspense fallback={<p role="status">Opening dataset…</p>}><DataStudio key={project.id} project={project} update={update} log={log} next={() => show('design')} /></Suspense> : <Empty icon={<Layers3 size={24} />} title={modeLabels[mode]} description="Use the workspace tabs to move through your project." />}
         </main>
       </div>
     </> : <main id="main" className="home">
@@ -184,6 +213,16 @@ export function App() {
             <span className="net-light net-light-one" /><span className="net-light net-light-two" /><span className="net-light net-light-three" />
           </div>
         </div>
+      </section>
+      <section className="home-section" aria-label="Guided templates">
+        <div className="section-title"><div><h2>Start from a template</h2><p>Train your first model with sample data.</p></div></div>
+        <div className="template-grid">{templates.map(template => {
+          const Icon = templateIcons[template.id];
+          return <button className={`template-card ${template.color}`} key={template.id} disabled={isBusy || Boolean(building)} onClick={() => { void openTemplate(template); }}>
+            <span className="template-top"><span className="tile-icon"><Icon size={19} /></span><ArrowRight size={16} /></span>
+            <strong>{template.name}</strong><small>{building === template.id ? 'Preparing examples…' : template.description}</small>
+          </button>;
+        })}</div>
       </section>
       <section className="home-section" aria-label="Projects">
         <div className="section-title"><div><h2>{showArchive ? 'Archived projects' : 'Your projects'}</h2><p>Saved locally on this device.</p></div><button className="button small" onClick={() => setShowArchive(value => !value)}>{showArchive ? 'Recent projects' : 'Archive'}</button></div>
