@@ -1,7 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { Epoch, Preprocess, Project } from '../domain';
 
-export interface StoredAsset { hash: string; mime: string; blob?: Blob }
+export interface StoredAsset { hash: string; mime: string; bytes?: ArrayBuffer; blob?: Blob }
 export interface Checkpoint {
   runId: string;
   epoch: number;
@@ -43,27 +43,26 @@ export async function digest(data: Blob | ArrayBuffer | string) {
 export async function putAsset(blob: Blob, hash?: string) {
   const key = hash ?? await digest(blob);
   if (await db.assets.get(key)) return key;
-  let storedInFile = false;
-  try {
-    if (blob.size < 64 * 1024) {
-      await db.assets.put({ hash: key, mime: blob.type, blob });
-      return key;
-    }
-    const folder = await assetDirectory();
-    const file = await folder.getFileHandle(key, { create: true });
-    const writer = await file.createWritable();
+  const record: StoredAsset = { hash: key, mime: blob.type };
+  if (blob.size >= 64 * 1024) {
     try {
-      await writer.write(blob);
-      await writer.close();
-      storedInFile = true;
-    } catch (error) {
-      await writer.abort().catch(() => undefined);
-      throw error;
+      const folder = await assetDirectory();
+      const file = await folder.getFileHandle(key, { create: true });
+      const writer = await file.createWritable();
+      try {
+        await writer.write(blob);
+        await writer.close();
+      } catch (error) {
+        await writer.abort().catch(() => undefined);
+        throw error;
+      }
+    } catch {
+      record.bytes = await blob.arrayBuffer();
     }
-  } catch {
-    // IndexedDB also supports Blob storage in browsers without writable OPFS.
+  } else {
+    record.bytes = await blob.arrayBuffer();
   }
-  await db.assets.put({ hash: key, mime: blob.type, blob: storedInFile ? undefined : blob });
+  await db.assets.put(record);
   return key;
 }
 
@@ -71,6 +70,7 @@ export async function getAsset(hash: string) {
   if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid local asset key.');
   const info = await db.assets.get(hash);
   if (!info) throw new Error('A file is missing from this project. Import the original or restore a backup.');
+  if (info.bytes) return new Blob([info.bytes], { type: info.mime });
   if (info.blob) return info.blob;
   const folder = await assetDirectory();
   const file = await (await folder.getFileHandle(hash)).getFile();
