@@ -325,3 +325,9 @@ select.compact-select { width: auto; max-width: 100%; }
 .detection-name { display: block; overflow: hidden; white-space: nowrap; max-width: 100%; width: fit-content; text-overflow: ellipsis; color: var(--text); background: var(--bg); padding: 0 4px; font-size: .7rem; }
 .mask-editor svg { position: absolute; width: 100%; height: 100%; inset: 0; pointer-events: none; }
 .segmentation-overlay { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none; }
+.rl-board { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); width: min(100%, 310px); margin-inline: auto; gap: 2px; }
+.rl-board span { display: grid; aspect-ratio: 1; place-items: center; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 1.1rem; }
+.rl-board .wall { background: var(--surface-2); }
+.rl-board .penalty { color: var(--red); }
+.rl-board .goal { color: var(--green); }
+.rl-board .path { background: var(--accent-soft); color: var(--accent); }

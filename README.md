@@ -16,6 +16,10 @@ Forge supports single-label and multi-label image classification, tabular classi
 
 In a tabular project, open **Data → Tabular preprocessing** to standardize a numeric column or encode a categorical column with one-hot inputs or an ordinal code. **Preview encoding** shows the settings fitted from the training rows and the resulting input count. Checkpoints carry their fitted settings for Play, Compute Bridge, and exported demos.
 
+## Reinforcement learning
+
+Open **Grid-world lab** from the workspace and choose a maze or penalty crossing. Train a Q-learning policy with a fixed seed, watch the reward history, and replay the resulting route. **Policy JSON** exports the environment, seed, and learned Q-values in row-major cell order with actions up, right, down, and left.
+
 ## AutoML
 
 In **Train → AutoML**, configure 8–20 sequential trials and a time budget. The first trial uses the current settings. Later trials sample the learning rate, layer width, dropout, and enabled image augmentation strength. Forge ranks saved checkpoints by validation loss. You can switch editor modes during a search, pause or cancel it, and apply the best settings for a new run. Frozen pretrained backbones stay frozen during search.
