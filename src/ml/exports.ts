@@ -5,6 +5,7 @@ import { APP_VERSION, isDetection, isRegression, isSegmentation, isPose, taskNam
 import spectrumSource from '../audio/spectrum.mjs?raw';
 import { classification, regression } from './metrics';
 import { checkpointWeights, toOnnx } from './onnx';
+import { requiresCustomTransform } from './spec';
 import license from '../../LICENSE?raw';
 import { backboneBytes, backbones } from './backbones';
 import { pytorchFiles } from './pytorch';
@@ -54,6 +55,7 @@ export function tfFiles(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer
     }),
     'preprocess.json': text({ task: run.task, labels: run.labels.map(label => label.name), ...run.preprocess }),
     'README.md': strToU8((run.preprocess?.kind === 'pose' ? '# Forge pose export\n\nResize RGB images to 224 × 224 without cropping and scale values to [0, 1]. Run backbone.onnx and feed spatial_features into the head. The output holds normalized x, y pairs in landmark order.\n\n' : run.preprocess?.kind === 'segmentation' ? '# Forge semantic segmentation export\n\nResize RGB images to 224 × 224 without cropping. Pass the spatial_features output of backbone.onnx to model.json. The model returns a flattened 28 × 28 grid of class logits with background first.\n\n' : run.preprocess?.kind === 'detection' ? '# Forge detector export\n\nResize RGB images to 224 × 224 without cropping. Use the spatial_features output of backbone.onnx as the head input. The head returns raw objectness, relative center, square-root width and height, and class logits per anchor in a 7 × 7 grid.\n\n' : backbone ? '# Forge TensorFlow.js transfer learning export\n\nUse ONNX Runtime to run backbone.onnx. Its input is named input and has shape [batch, 224, 224, 3]. Pass RGB values in [0, 1] after center cropping and resizing. Feed the features output to the TensorFlow.js model.\n\n' : '# Forge TensorFlow.js export\n\n') + 'Serve these files over HTTP and load model.json with tf.loadLayersModel(). Image inputs are channels-last RGB, center-cropped and scaled to [0, 1]. Use preprocess.json for input dimensions, tabular normalization and target scaling. Audio models include forge-spectrum.mjs for decoding and log-mel preprocessing.\n' +
+      (requiresCustomTransform(run) ? 'Run customTransform from preprocess.json on the encoded table features before passing them to the model. Keep the same feature order and width.\n' : '') +
       (run.preprocess?.kind === 'text' ? 'Text models take 384 normalized MiniLM features. Load minilm-v1.onnx in ONNX Runtime, construct a Tokenizer from minilm-v1-tokenizer.json and call embedText from forge-embedding.mjs with the tokenizer, Tensor constructor and ONNX session.\n' : '')),
   };
 }
@@ -79,6 +81,7 @@ export function modelCard(project: Project, run: Run) {
     `- Random seed: ${run.config.seed}`, `- Optimizer: ${run.config.optimizer}`, `- Learning rate: ${run.config.learningRate}`,
     `- Batch size: ${run.config.batchSize}`, '', '## License and provenance', '',
     ...(isDetection(run.task) || isSegmentation(run.task) || isPose(run.task) ? [`Frozen spatial MobileNetV3-Small encoder: ${backbones['mobilenet-v3-small'].source} (Apache-2.0).`, ''] : []),
+    ...(requiresCustomTransform(run) ? ['The model requires the custom table transform stored in its preprocessing manifest.', ''] : []),
     ...(run.model.backbone ? [`Frozen ImageNet-1k backbone: ${backbones[run.model.backbone].source} (Apache-2.0).`, ''] : []),
     ...(run.preprocess?.kind === 'text' ? [`Frozen English MiniLM encoder: ${textSource} (Apache-2.0). The encoder uses the first 126 WordPieces.`, ''] : []),
     'Review the rights for the training data and intended use before distributing this model. The project owner sets the model license.', '',

@@ -52,3 +52,11 @@ Users grant the importer permission at installation. Forge gives the module the 
 Install the curated **Training history exporter** to download per-epoch metrics as CSV. In **Ship**, choose a run, then select **Export with an extension**.
 
 A signed manifest can include one `exporter` with a display `name`, an output `suffix` of `.csv`, `.json`, `.md`, or `.txt`, the permission `register:exporter`, and a `module` that synchronously exports `exportReport(input)`. The input is the run’s reproducibility JSON. It includes settings, labels, preprocessing, and metrics. The function returns the content of a local text download. The same sandbox limits and revocation rules apply.
+
+## Project-local code nodes
+
+In a tabular project, expand **Advanced custom table transform** under **Data → Tabular preprocessing**. Save an ES module that exports `transformFeatures(rows)`. Each row is an array of encoded numeric inputs. Return the same number of rows with the same feature width and finite values. The pipeline applies the transform when its Transform node is connected to the split stage.
+
+A checkpoint snapshots the transform used in training. Forge applies that code before scoring, prediction, and permutation importance. Each batch executes in a bounded QuickJS runtime inside the training or prediction worker. Time and random-number APIs are disabled for these transforms.
+
+Forge keeps the source in `.forja` backups and includes it in the ONNX and TensorFlow.js preprocessing metadata. Apply it before serving exported weights. Train projects with custom transforms in Forge and share runnable copies as project backups.

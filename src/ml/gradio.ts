@@ -1,3 +1,4 @@
+import { requiresCustomTransform } from './spec';
 import { strToU8, zipSync } from 'fflate';
 import type { Checkpoint } from '../data/db';
 import type { Project, Run } from '../domain';
@@ -11,6 +12,7 @@ import minilm from '../text/forge_minilm.py?raw';
 const version = '6.33.0';
 
 export async function gradioDemo(project: Pick<Project, 'name'>, run: Run, checkpoint: Checkpoint) {
+  if (requiresCustomTransform(run)) throw new Error('Use the Forge project backup to share a runnable model with its custom table transform.');
   return gradioZip(project.name, run, await completeOnnx(run, checkpoint));
 }
 

@@ -31,7 +31,9 @@ export const config = z.looseObject({
 });
 export const augment = z.looseObject({ flip: z.boolean(), rotate: decimal(0, 45), crop: decimal(0, 0.7), jitter: decimal(0, 0.6), grayscale: z.boolean(), blur: decimal(0, 3) });
 const node = z.enum(graphNodes);
+const codeTransform = z.string().min(1).max(16_384);
 export const graph = z.looseObject({
+  tableTransform: codeTransform.optional(),
   edges: z.array(z.looseObject({ source: node, target: node })).max(20),
   positions: z.partialRecord(node, z.looseObject({ x: finite, y: finite })),
 });
@@ -52,7 +54,7 @@ const preprocess = z.discriminatedUnion('kind', [
   z.looseObject({ kind: z.literal('pose'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('detection'), version: z.literal(1) }),
   z.looseObject({ kind: z.literal('image'), size: whole(16, 224), backbone: z.enum(backboneIds).optional() }),
-  z.looseObject({ kind: z.literal('table'), features: z.array(feature).min(1).max(48), inputSize: whole(1, 1024),
+  z.looseObject({ kind: z.literal('table'), features: z.array(feature).min(1).max(48), inputSize: whole(1, 1024), customTransform: codeTransform.optional(),
     target: z.looseObject({ mean: finite, scale: finite.positive() }).optional() }),
 ]);
 const box = z.looseObject({

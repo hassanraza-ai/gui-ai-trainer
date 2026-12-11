@@ -27,8 +27,13 @@ export async function featureImportance(project: Project, run: Run, checkpoint: 
   await setBackend(run.config.backend);
   const model = await loadModel(checkpoint);
   const measure = async (matrix: typeof rows) => {
+    let vectors = matrix.map(row => tableVector(preprocess, row));
+    if (preprocess.customTransform) {
+      const { transformFeatures } = await import('../extensions/table-transform');
+      vectors = await transformFeatures(preprocess.customTransform, vectors);
+    }
     const result = tf.tidy(() => model.predict(tf.tensor2d(
-      matrix.flatMap(row => Array.from(tableVector(preprocess, row))), [matrix.length, preprocess.inputSize],
+      vectors.flatMap(vector => Array.from(vector)), [matrix.length, preprocess.inputSize],
     )) as tf.Tensor2D);
     try {
       const values = await result.array();

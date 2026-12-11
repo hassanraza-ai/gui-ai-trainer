@@ -2,7 +2,7 @@ import { strToU8 } from 'fflate';
 import type { Checkpoint } from '../data/db';
 import spectrum from '../audio/forge_spectrum.py?raw';
 import minilm from '../text/forge_minilm.py?raw';
-import { headActivation } from './spec';
+import { headActivation, requiresCustomTransform } from './spec';
 import { isAudio, isText, type Run } from '../domain';
 import { checkpointWeights } from './onnx';
 
@@ -159,6 +159,7 @@ if __name__ == "__main__":
 `;
 
 export function pytorchFiles(run: Run, checkpoint: Checkpoint, backbone?: ArrayBuffer): Record<string, Uint8Array> {
+  if (requiresCustomTransform(run)) throw new Error('Python inference packages cannot run the custom table transform. Use the Forge project backup or the ONNX weights.');
   const tensors = checkpointWeights(checkpoint);
   const metadata: Record<string, { dtype: string; shape: number[]; data_offsets: [number, number] }> = {};
   let count = 0;

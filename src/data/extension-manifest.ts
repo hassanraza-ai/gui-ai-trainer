@@ -32,6 +32,7 @@ export function parseExtension(payload: unknown, allowCode = false) {
   if (!parsed.data.templates.length && !parsed.data.importer && !parsed.data.exporter) throw new Error('This extension has no templates, importers, or exporters.');
   const templates = parsed.data.templates.map(recipe => {
     const { name, task, model, config, augment, graph, labels } = parseRecipe(recipe);
+    if (graph.tableTransform) throw new Error('Extension templates need declarative preprocessing. Share custom code in a project backup.');
     return { version: 1 as const, name, task, model, config, augment, graph, labels };
   });
   if (new Set(templates.map(template => template.name.toLowerCase())).size !== templates.length) throw new Error('Template names must be unique within the extension.');

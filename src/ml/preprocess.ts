@@ -1,7 +1,7 @@
 import { getAsset } from '../data/db';
 import { datasetHealth, imageVector, numberValue, readRow, seeded, shuffle } from '../data/dataset';
 import { isAudio, isDetection, isImage, isRegression, isSegmentation, isPose, isText, type Augment, type Feature, type Preprocess, type Project, type Sample } from '../domain';
-import { elements, inputShape, memoryLimit, projectModelInfo } from './spec';
+import { elements, inputShape, memoryLimit, projectModelInfo, tableTransformSource } from './spec';
 
 import { readClip } from '../audio/clips';
 import { logMel } from '../audio/spectrum.mjs';
@@ -120,7 +120,8 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
     }
   }
   const preprocess: Preprocess = existing ?? (detection ? { kind: 'detection', version: 1 } : segmentation ? { kind: 'segmentation', version: 1 } : pose ? { kind: 'pose', version: 1 } : text ? { kind: 'text', version: 1 } : audio ? { kind: 'audio', version: 1 } : image ? { kind: 'image', size: project.model.imageSize, backbone: project.model.backbone } :
-    fitTable(project, health.labeled.filter(sample => sample.split === 'train').map(sample => rows.get(sample.id)!)));
+    { ...fitTable(project, health.labeled.filter(sample => sample.split === 'train').map(sample => rows.get(sample.id)!)),
+      customTransform: tableTransformSource(project) });
   if (preprocess.kind === 'image' && preprocess.backbone !== extractor?.id) throw new Error('The checkpoint and pretrained backbone do not match.');
   const shape = inputShape(project, preprocess);
   const model = projectModelInfo(project, preprocess);
@@ -168,6 +169,13 @@ export async function prepare(project: Project, augment: Augment | undefined, pr
     } else if (preprocess.kind === 'table') item.x = tableVector(preprocess, rowValues(project, row!));
     samples[sample.split].push(item);
     if (index % 15 === 0) progress(`${extractor || text || detection || segmentation || pose ? 'Extracting features' : 'Preparing examples'} · ${index + 1} of ${preparedSamples.length}`);
+  }
+  if (preprocess.kind === 'table' && preprocess.customTransform) {
+    const { transformFeatures } = await import('../extensions/table-transform');
+    const inputs = Object.values(samples).flat();
+    progress('Running the custom table transform…');
+    const transformed = await transformFeatures(preprocess.customTransform, inputs.map(item => item.x!), stopped);
+    inputs.forEach((item, index) => { item.x = transformed[index]; });
   }
   return { preprocess, shape, samples, useAugment: useAugment && !extractor && !detection && !segmentation && !pose };
 }

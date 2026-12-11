@@ -4,6 +4,7 @@ import { Empty, Modal, type Log, type UpdateProject } from '../App';
 import { download, safeFilename } from '../data/download';
 import { errorMessage, type Project } from '../domain';
 import { getRunCheckpoint } from '../ml/session';
+import { requiresCustomTransform } from '../ml/spec';
 import type { ExportType } from '../ml/exports';
 import { EdgeConversion } from './EdgeConversion';
 
@@ -31,6 +32,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
   const runs = project.runs.filter(run => run.checkpoint !== undefined);
   const run = runs.find(item => item.id === selected) ?? runs[0];
   const name = safeFilename(project.name);
+  const requiresCode = run && requiresCustomTransform(run);
 
   async function action(start: string, apply: () => Promise<void>) {
     if (busy) return;
@@ -65,12 +67,13 @@ export default function ShipStudio({ project, update, log, train }: { project: P
     <div className="flow-stack">
       {run ? <section className="panel padding">
         <div className="section-title"><div><h2>Export a model</h2><p>Files use the selected run’s best available checkpoint.</p></div></div>
+        {requiresCode && <p className="muted top-gap">This run requires a custom table transform. The project backup includes the code. Apply the transform before running separate ONNX or TensorFlow.js weights.</p>}
         <div className="export-grid">{formats.map(({ type, title, description, icon: Icon }) =>
           <article key={type} className="export-card"><span className="tile-icon"><Icon size={18} /></span><h3>{title}</h3><p>{type === 'onnx' && run.preprocess?.kind === 'text' ? 'Classifier head with a 384-feature MiniLM embedding input.' : description}</p>
-            <button className={`button ${type === 'onnx' ? 'primary' : ''}`} disabled={Boolean(busy)} onClick={() => { void save(type); }}><ArrowDownToLine size={16} /> Download {title}</button>
+            <button className={`button ${type === 'onnx' ? 'primary' : ''}`} disabled={Boolean(busy) || (requiresCode && type === 'pytorch')} onClick={() => { void save(type); }}><ArrowDownToLine size={16} /> Download {title}</button>
           </article>)}</div>
         <div className="row-actions top-gap">
-          <button className="button" onClick={() => setEdge(true)}><Workflow size={16} /> Convert for mobile</button>
+          <button className="button" disabled={requiresCode} onClick={() => setEdge(true)}><Workflow size={16} /> Convert for mobile</button>
           <button className="button" disabled={Boolean(busy)} onClick={() => setExtension(true)}>Export with an extension</button>
         </div>
       </section> : <Empty icon={<Box size={25} />} title="Train a model to export weights" description="You can back up this project or share its settings at any time." action={<button className="button primary" onClick={train}>Open Training <ArrowRight size={16} /></button>} />}
@@ -83,7 +86,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
             setLink(recipeLink(project)); setCopied(false);
           }); }}><Link2 size={16} /> Share recipe</button>
         </div>
-        {run && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => {
+        {run && <button className="button top-gap" disabled={Boolean(busy) || requiresCode} onClick={() => {
           void action('Preparing static demo…', async () => {
             const [{ staticDemo }, exports, checkpoint] = await Promise.all([import('../ml/demo'), import('../ml/exports'), getRunCheckpoint(run)]);
             const files = exports.tfFiles(run, checkpoint);
@@ -94,7 +97,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
             log('Static playground exported.', 'success');
           });
         }}><Package size={16} /> Download static playground</button>}
-        {run && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => {
+        {run && <button className="button top-gap" disabled={Boolean(busy) || requiresCode} onClick={() => {
           void action('Preparing Gradio demo…', async () => {
             const [{ gradioDemo }, checkpoint] = await Promise.all([import('../ml/gradio'), getRunCheckpoint(run)]);
             download(await gradioDemo(project, run, checkpoint), `${name}-gradio.zip`, 'application/zip');

@@ -157,6 +157,15 @@ export function usesAugmentation(graph: Graph) {
   return graph.edges.some(edge => edge.source === 'transform' && edge.target === 'split');
 }
 
+export function tableTransformSource(project: Project) {
+  const table = project.task === 'tabular-classification' || project.task === 'tabular-regression';
+  return table && usesAugmentation(project.graph) ? project.graph.tableTransform : undefined;
+}
+
+export function requiresCustomTransform(run: Run) {
+  return run.preprocess?.kind === 'table' && Boolean(run.preprocess.customTransform);
+}
+
 export function projectModelInfo(project: Project, preprocess?: Preprocess) {
   const info = inspectModel(project.model, inputShape(project, preprocess), outputSize(project.task, project.labels), project.config.batchSize, isSegmentation(project.task) ? 'segmentation' : isDetection(project.task) ? 'detection' : undefined);
   if (isText(project.task) || isDetection(project.task) || isSegmentation(project.task) || isPose(project.task)) return { ...info, memory: info.memory + 96 * 1024 ** 2 };

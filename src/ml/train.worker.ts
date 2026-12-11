@@ -268,6 +268,10 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
   } else {
     if (input instanceof Blob) throw new Error('Enter the table features first.');
     values = tableVector(preprocess, input);
+    if (preprocess.customTransform) {
+      const { transformFeatures } = await import('../extensions/table-transform');
+      [values] = await transformFeatures(preprocess.customTransform, [values]);
+    }
   }
   const shape = model.inputs[0].shape.slice(1) as number[];
   const tensor = tf.tensor(values, [1, ...shape]);

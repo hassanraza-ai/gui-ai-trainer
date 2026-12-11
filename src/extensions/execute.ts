@@ -1,7 +1,7 @@
 import { shouldInterruptAfterDeadline, type QuickJSWASMModule } from 'quickjs-emscripten-core';
 
 export const extensionInputLimit = 1024 ** 2;
-export type ExtensionCommand = 'importCsv' | 'exportReport';
+export type ExtensionCommand = 'importCsv' | 'exportReport' | 'transformFeatures';
 const executionError = 'The extension could not process the input or exceeded its execution limits.';
 
 export function executeExtension(engine: QuickJSWASMModule, source: string, input: string, command: ExtensionCommand) {
@@ -16,7 +16,14 @@ export function executeExtension(engine: QuickJSWASMModule, source: string, inpu
   runtime.setModuleLoader(name => name === 'forge:extension' ? source : { error: new Error('Module imports are disabled.') });
 
   using context = runtime.newContext();
-  const evaluated = context.evalCode(`import { ${command} as handler } from "forge:extension"; globalThis.__forgeHandler = handler;`,
+  const transform = command === 'transformFeatures';
+  if (transform) {
+    const prepared = context.evalCode('delete globalThis.Date; delete Math.random;');
+    if (prepared.error) { prepared.error.dispose(); throw new Error(executionError); }
+    prepared.value.dispose();
+  }
+  const adapter = transform ? '(input) => JSON.stringify(handler(JSON.parse(input)))' : 'handler';
+  const evaluated = context.evalCode(`import { ${command} as handler } from "forge:extension"; globalThis.__forgeHandler = ${adapter};`,
     'forge:host', { type: 'module' });
   if (evaluated.error) { evaluated.error.dispose(); throw new Error(executionError); }
   evaluated.value.dispose();

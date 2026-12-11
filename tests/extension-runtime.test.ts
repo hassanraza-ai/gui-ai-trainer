@@ -39,3 +39,13 @@ test('exporters convert report data through their declared entry point', async (
     export const exportReport = input => 'epoch,' + JSON.parse(input).metrics[0].epoch;
   `, '{"metrics":[{"epoch":5}]}', 'exportReport')).toBe('epoch,5');
 });
+
+test('a custom code node receives arrays and returns numeric arrays', async () => {
+  const engine = await newQuickJSWASMModuleFromVariant(variant);
+  expect(executeExtension(engine, `
+    export function transformFeatures(rows) {
+      if (typeof Date !== 'undefined' || typeof Math.random !== 'undefined') throw new Error('Non-determinism is disabled');
+      return rows.map(row => row.map(value => value * 2));
+    }
+  `, '[[1,2],[-4,3]]', 'transformFeatures')).toBe('[[2,4],[-8,6]]');
+});

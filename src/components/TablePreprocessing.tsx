@@ -4,6 +4,9 @@ import { datasetHealth, readRow } from '../data/dataset';
 import { errorMessage, type Project } from '../domain';
 import { featureWidth, fitTable } from '../ml/preprocess';
 
+const example = `export function transformFeatures(rows) {
+  return rows.map(row => row.map(value => Math.max(-3, Math.min(3, value))));
+}`;
 const displayNumber = (value: number) => new Intl.NumberFormat(undefined, { maximumSignificantDigits: 5 }).format(value);
 
 export function TablePreprocessing({ project, update }: { project: Project; update: UpdateProject }) {
@@ -37,7 +40,7 @@ export function TablePreprocessing({ project, update }: { project: Project; upda
   const fitted = preview?.prep;
 
   return <section className="panel padding" aria-label="Tabular preprocessing">
-    <div className="section-title"><div><h2>Tabular preprocessing</h2><p>Choose how each feature is encoded for new runs.</p></div>
+    <div className="section-title"><div><h2>Tabular preprocessing</h2><p>{project.graph.tableTransform ? 'This project contains a custom transform for encoded features.' : 'Choose how each feature is encoded for new runs.'}</p></div>
       <button className="button small" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide preview' : 'Preview encoding'}</button>
     </div>
     <div className="table-wrap"><table><thead><tr><th scope="col">Column</th><th scope="col">Transformation</th>{open && <th scope="col">Fitted from training rows</th>}</tr></thead>
@@ -56,6 +59,25 @@ export function TablePreprocessing({ project, update }: { project: Project; upda
               column.name === target && fitted?.target ? <>Mean {displayNumber(fitted.target.mean)} · scale {displayNumber(fitted.target.scale)}</> : '—'}</td>}
         </tr>;
       })}</tbody></table></div>
+    <details className="top-gap">
+      <summary>Advanced custom table transform</summary>
+      <form className="form-stack top-gap" key={project.graph.tableTransform ?? project.id} onSubmit={event => {
+        event.preventDefault();
+        const tableTransform = new FormData(event.currentTarget).get('source')?.toString().trim();
+        if (tableTransform) update(value => ({ ...value, graph: { ...value.graph, tableTransform } }));
+      }}>
+        <p className="muted">The Transform node runs JavaScript after encoding. Return the same number of rows and finite features. Project backups include this code.</p>
+        <label>Table transform source<textarea name="source" rows={5} required maxLength={16384}
+          defaultValue={project.graph.tableTransform ?? example} spellCheck={false} /></label>
+        <div className="row-actions">
+          <button type="submit" className="button">Save table transform</button>
+          {project.graph.tableTransform && <button type="button" className="button" onClick={() => {
+            update(value => ({ ...value, graph: { ...value.graph, tableTransform: undefined } }));
+          }}>Remove table transform</button>}
+        </div>
+        {project.graph.tableTransform && <p role="status">Custom table transform saved for new runs.</p>}
+      </form>
+    </details>
     {open && <p className="muted top-gap" role="status">{failure || preview?.error || (fitted ? `${fitted.inputSize} encoded inputs from ${preview.count} training rows.` : 'Reading training rows…')}</p>}
   </section>;
 }

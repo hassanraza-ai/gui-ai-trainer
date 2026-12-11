@@ -1,3 +1,4 @@
+import { requiresCustomTransform } from '../ml/spec';
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import { digest, type Checkpoint } from '../data/db';
 import type { Run } from '../domain';
@@ -41,6 +42,7 @@ export function edgeNotebook(target: EdgeTarget) {
 }
 
 export async function createEdgeJob(run: Run, checkpoint: Checkpoint, target: EdgeTarget) {
+  if (requiresCustomTransform(run)) throw new Error('Mobile conversion requires preprocessing without a custom table transform.');
   if (!run.preprocess) throw new Error('This checkpoint is missing its preprocessing manifest.');
   const shape = runInput(run);
   const { ['model.py']: _python, ['README.md']: _readme, ['requirements.txt']: _requirements, ...files } = pytorchFiles(run, checkpoint);
