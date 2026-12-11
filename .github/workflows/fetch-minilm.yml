@@ -4,12 +4,13 @@ on:
     branches: [minilm-assets]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   fetch:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v6
       - name: Download pinned Apache 2.0 artifacts
         env:
           SOURCE: https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/751bff37182d3f1213fa05d7196b954e230abad9
@@ -25,3 +26,9 @@ jobs:
           name: forge-minilm
           if-no-files-found: error
           path: minilm-v1*
+      - name: Commit verified assets to the retrieval branch
+        run: |
+          mv minilm-v1* public/backbones/
+          git add public/backbones/minilm-v1*
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Add verified MiniLM model and tokenizer"
+          git push origin HEAD:minilm-assets
