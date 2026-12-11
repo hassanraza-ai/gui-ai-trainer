@@ -275,6 +275,9 @@ select.compact-select { width: auto; max-width: 100%; }
 .play-drop { min-height: 220px; background: var(--bg); border-radius: 8px; }
 .play-drop > img { width: 100%; height: min(55vh, 420px); object-fit: contain; display: block; }
 .play-drop .empty { min-height: 220px; }
+.grad-cam { margin: 0; padding: 10px; text-align: center; }
+.grad-cam canvas { width: min(100%, 55vh, 420px); height: auto; border-radius: 6px; }
+.grad-cam figcaption { color: var(--muted); font-size: .85rem; }
 .prediction-output, .test-list { display: grid; gap: 10px; }
 .pred-number { font-size: 2.2rem; color: var(--accent); overflow-wrap: anywhere; }
 .confidence .meter { height: 7px; }.confidence strong { overflow-wrap: anywhere; }

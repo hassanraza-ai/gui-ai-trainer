@@ -9,6 +9,7 @@ import { backboneNames } from './backbones';
 import type { Extractor } from './backbone-runtime';
 import { elements } from './spec';
 import type { WorkerRequest, WorkerResponse } from './protocol';
+import { gradCam } from './grad-cam';
 
 const scope = self as DedicatedWorkerGlobalScope;
 const graphicsFailure = /webgl|gpu|glsl|context lost|framebuffer|texture size|render target|not enough space for an image/i;
@@ -209,7 +210,7 @@ async function score(request: Extract<WorkerRequest, { type: 'score' }>) {
 }
 
 async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
-  const { id, run, input, checkpoint } = request;
+  const { id, run, input, checkpoint, explainClass } = request;
   const start = performance.now();
   const preprocess = run.preprocess;
   if (!preprocess) throw new Error('This checkpoint is missing its preprocessing manifest.');
@@ -241,10 +242,18 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
     values = tableVector(preprocess, input);
   }
   const shape = model.inputs[0].shape.slice(1) as number[];
-  const result = tf.tidy(() => model.predict(tf.tensor(values, [1, ...shape])) as tf.Tensor);
+  const tensor = tf.tensor(values, [1, ...shape]);
+  let result: tf.Tensor | undefined;
+  let heat: tf.Tensor2D | undefined;
   try {
-    send({ type: 'prediction', id, values: unscale(Array.from(await result.data()), preprocess), milliseconds: performance.now() - start, backend: cachedModel.extractor ? `${tf.getBackend()} + WASM` : tf.getBackend() });
-  } finally { result.dispose(); }
+    result = model.predict(tensor) as tf.Tensor;
+    if (explainClass !== undefined) {
+      if (preprocess.kind !== 'image' || cachedModel.extractor) throw new Error('Grad-CAM requires a local image model with a convolutional layer.');
+      heat = gradCam(model, tensor, explainClass);
+    }
+    const heatmap = heat && { width: heat.shape[1], height: heat.shape[0], values: Float32Array.from(await heat.data()) };
+    send({ type: 'prediction', id, values: unscale(Array.from(await result.data()), preprocess), milliseconds: performance.now() - start, backend: cachedModel.extractor ? `${tf.getBackend()} + WASM` : tf.getBackend(), heatmap });
+  } finally { tf.dispose([tensor, result, heat]); }
 }
 
 scope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {

@@ -3,12 +3,14 @@ import type { Checkpoint } from '../data/db';
 
 import type { ExternalWeight } from '../bridge/results';
 
+export type Heatmap = { width: number; height: number; values: Float32Array };
+
 export type WorkerRequest =
   | { type: 'configure'; baseUrl: string }
   | { type: 'import-weights'; run: Run; specs: ExternalWeight[]; weights: ArrayBuffer }
   | { type: 'train'; project: Project; run: Run; resume?: Checkpoint }
   | { type: 'pause' | 'resume' | 'stop' }
-  | { type: 'predict'; id: number; run: Run; input: Blob | Record<string, string>; checkpoint: Checkpoint }
+  | { type: 'predict'; id: number; run: Run; input: Blob | Record<string, string>; checkpoint: Checkpoint; explainClass?: number }
   | { type: 'score'; project: Project; run: Run; checkpoint: Checkpoint };
 
 export type WorkerResponse =
@@ -19,5 +21,5 @@ export type WorkerResponse =
   | { type: 'epoch'; metric: Epoch; bestEpoch: number; predictions: Prediction[] }
   | { type: 'finish'; status: 'completed' | 'stopped'; message: string; predictions: Prediction[]; evaluatedOn?: 'train' | 'val' }
   | { type: 'error'; message: string; id?: number }
-  | { type: 'prediction'; id: number; values: number[]; milliseconds: number; backend: string }
+  | { type: 'prediction'; id: number; values: number[]; milliseconds: number; backend: string; heatmap?: Heatmap }
   | { type: 'score'; predictions: Prediction[] };

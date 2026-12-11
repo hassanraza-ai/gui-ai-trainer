@@ -51,6 +51,29 @@ async function playExportedDemo(page: Page, context: BrowserContext, testInfo: T
   await demo.close();
 }
 
+test('Play explains an image prediction and clears the overlay for a new input', async ({ page }, testInfo) => {
+  await openTemplate(page, 'Shape sorter');
+  await configureTraining(page, 3);
+  await page.getByRole('button', { name: 'Train model' }).click();
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Play', exact: true }).click();
+  await page.getByRole('button', { name: 'Try an example' }).click();
+  await page.getByRole('button', { name: 'Show Grad-CAM' }).click();
+  const overlay = page.getByRole('img', { name: /Grad-CAM heatmap for/ });
+  await expect(overlay).toBeVisible();
+  await expect(page.getByRole('meter', { name: /confidence/ })).toHaveCount(3);
+  await page.screenshot({ path: testInfo.outputPath('grad-cam.png') });
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect((await overlay.boundingBox())!.width).toBeLessThan(375);
+  await page.getByRole('button', { name: 'Hide Grad-CAM' }).click();
+  await expect(overlay).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show Grad-CAM' }).click();
+  await expect(overlay).toBeVisible();
+  await page.getByRole('button', { name: 'Try an example' }).click();
+  await expect(overlay).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Show Grad-CAM' })).toBeEnabled();
+});
+
 test('an image template trains and saves checkpoints', async ({ page }) => {
   await openTemplate(page, 'Shape sorter');
   await configureTraining(page, 2);

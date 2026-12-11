@@ -4,12 +4,13 @@ import { Empty, Modal, type Log, type UpdateProject } from '../App';
 import { getAsset, type Checkpoint } from '../data/db';
 import { audioAccept, canonicalClip, importClips } from '../audio/clips';
 import { AudioClip, Microphone } from './AudioClip';
+import { GradCamOverlay } from './GradCamOverlay';
 import { encodedImage, importImages, readRow } from '../data/dataset';
 import { errorMessage, isRegression, type Project, type Run, type TestCase, uid } from '../domain';
 import { argmax, pickedLabels, rank } from '../ml/metrics';
 import { rowValues } from '../ml/preprocess';
 import { askWorker, getRunCheckpoint, newModelWorker } from '../ml/session';
-import type { WorkerResponse } from '../ml/protocol';
+import type { Heatmap, WorkerResponse } from '../ml/protocol';
 import { CameraCapture, useObjectUrl } from './media';
 
 type Input = Blob | Record<string, string>;
@@ -25,7 +26,8 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   const runs = project.runs.filter(run => run.checkpoint !== undefined && run.preprocess);
   const [runId, setRunId] = useState('');
   const run = runs.find(item => item.id === runId) ?? runs[0];
-  const image = run?.preprocess?.kind === 'image';
+  const imagePrep = run?.preprocess?.kind === 'image' ? run.preprocess : undefined;
+  const image = Boolean(imagePrep);
   const audio = run?.preprocess?.kind === 'audio';
   const keyword = run?.task === 'keyword-spotting';
   const prep = run?.preprocess?.kind === 'table' ? run.preprocess : undefined;
@@ -33,6 +35,8 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   const [row, setRow] = useState<Record<string, string>>({});
   const [name, setName] = useState('');
   const [result, setResult] = useState<Result>();
+  const [explanation, setExplanation] = useState<{ map: Heatmap; label: string; runId: string; epoch: number }>();
+  const [explaining, setExplaining] = useState(false);
   const [microphone, setMicrophone] = useState(false);
   const [threshold, setThreshold] = useState(0.75);
   const [timeline, setTimeline] = useState<string[]>([]);
@@ -59,6 +63,9 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   const imageUrl = useObjectUrl(input instanceof Blob ? input : undefined);
   const runsAvailable = run?.id;
   const checkpointEpoch = run?.bestEpoch ?? run?.checkpoint;
+  const heat = explanation?.runId === run?.id && explanation?.epoch === checkpointEpoch ? explanation : undefined;
+  const canExplain = imagePrep && !imagePrep.backbone && !run?.model.backbone &&
+    run?.model.layers.some(layer => !layer.disabled && (layer.type === 'conv' || layer.type === 'depthwise'));
 
   function finishError(error: Error) {
     const request = pending.current;
@@ -76,7 +83,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
     };
   }, [runsAvailable, checkpointEpoch]);
 
-  async function predict(values: Input, current: Run) {
+  async function predict(values: Input, current: Run, explainClass?: number) {
     if (!cache.current || cache.current.runId !== current.id || cache.current.epoch !== (current.bestEpoch ?? current.checkpoint)) cache.current = await getRunCheckpoint(current);
     if (!worker.current) {
       const instance = newModelWorker();
@@ -108,7 +115,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
         finishError(new Error('Prediction timed out. Try a smaller image or another backend.'));
       }, 25_000);
       pending.current = { id, resolve, reject, timer };
-      askWorker(worker.current!, { type: 'predict', id, run: current, input: values, checkpoint: cache.current! });
+      askWorker(worker.current!, { type: 'predict', id, run: current, input: values, checkpoint: cache.current!, explainClass });
     });
   }
 
@@ -117,6 +124,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
     liveBusy.current = true;
     if (!frame) setWorking(true);
     setLocalError('');
+    setExplanation(undefined);
     try {
       const normalized = values instanceof Blob ? (audio ? await canonicalClip(values) : await encodedImage(values)) : values;
       setInput(normalized);
@@ -139,6 +147,21 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
         setLocalError(errorMessage(error));
       }
     } finally { setWorking(false); liveBusy.current = false; }
+  }
+
+  async function toggleExplanation() {
+    if (heat) { setExplanation(undefined); return; }
+    if (!run || !result || !(input instanceof Blob) || !canExplain || liveBusy.current) return;
+    const index = argmax(result.values);
+    liveBusy.current = true;
+    setExplaining(true);
+    setLocalError('');
+    try {
+      const outcome = await predict(input, run, index);
+      if (outcome.heatmap && cache.current) setExplanation({ map: outcome.heatmap, label: run.labels[index].name, runId: run.id, epoch: cache.current.epoch });
+    } catch (error) {
+      if ((error as Error).name !== 'AbortError') setLocalError(errorMessage(error));
+    } finally { liveBusy.current = false; setExplaining(false); }
   }
 
   async function tryExample() {
@@ -225,9 +248,12 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
             if (chosen) { setCamera(false); void useInput(chosen, chosen.name); }
           }} />
           <div className="row-actions">
-            <button className="button primary" disabled={working || testing} onClick={() => file.current?.click()}><Upload size={16} /> Upload image</button>
-            <button className="button" disabled={working || testing} onClick={() => setCamera(value => !value)}><Camera size={16} /> {camera ? 'Close camera' : 'Open camera'}</button>
-            <button className="button" disabled={working || testing || !project.samples.length} onClick={() => { void tryExample(); }}>Try an example</button>
+            <button className="button primary" disabled={working || testing || explaining} onClick={() => file.current?.click()}><Upload size={16} /> Upload image</button>
+            <button className="button" disabled={working || testing || explaining} onClick={() => { setExplanation(undefined); setCamera(value => !value); }}><Camera size={16} /> {camera ? 'Close camera' : 'Open camera'}</button>
+            <button className="button" disabled={working || testing || explaining || !project.samples.length} onClick={() => { void tryExample(); }}>Try an example</button>
+            {canExplain && !camera && <button className="button" disabled={!result || working || testing || explaining} aria-pressed={Boolean(heat)} onClick={() => { void toggleExplanation(); }}>
+              {explaining ? 'Running Grad-CAM…' : heat ? 'Hide Grad-CAM' : 'Show Grad-CAM'}
+            </button>}
           </div>
           <div className="play-drop top-gap" onDragOver={event => event.preventDefault()} onDrop={event => {
             event.preventDefault();
@@ -235,7 +261,8 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
             if (chosen) { setCamera(false); void useInput(chosen, chosen.name); }
           }}>
             {camera ? <CameraCapture continuous capture={blob => { void useInput(blob, 'Camera frame', true); }} /> :
-              imageUrl ? <img src={imageUrl} alt={name} /> : <Empty icon={<FileImage size={25} />} title="Drop your image here" description="JPEG, PNG, WebP, GIF and BMP are supported." />}
+              heat && imagePrep && input instanceof Blob ? <GradCamOverlay image={input} size={imagePrep.size} map={heat.map} label={heat.label} /> :
+                imageUrl ? <img src={imageUrl} alt={name} /> : <Empty icon={<FileImage size={25} />} title="Drop your image here" description="JPEG, PNG, WebP, GIF and BMP are supported." />}
           </div>
         </> : audio ? <div className="flow-stack" onDragOver={event => event.preventDefault()} onDrop={event => {
           event.preventDefault();
@@ -297,7 +324,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
         </div>}
       </section>
       {!demo && <section className="panel padding form-stack"><h2>Checkpoint</h2>
-        <label>Trained run<select disabled={working || testing || camera || microphone} value={run.id} onChange={event => { setRunId(event.target.value); setResult(undefined); setTestResults({}); setInput(undefined); setTimeline([]); }}>
+        <label>Trained run<select disabled={working || testing || explaining || camera || microphone} value={run.id} onChange={event => { setRunId(event.target.value); setResult(undefined); setExplanation(undefined); setTestResults({}); setInput(undefined); setTimeline([]); }}>
           {runs.map(item => <option value={item.id} key={item.id}>{item.name} · Epoch {item.bestEpoch ?? item.checkpoint}</option>)}
         </select></label>
         <button className="button" onClick={next}>Export model <ArrowRight size={15} /></button>

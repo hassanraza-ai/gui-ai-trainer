@@ -9,6 +9,7 @@ import { pytorchFiles } from '../src/ml/pytorch';
 import { parseProject, parseRecipe } from '../src/data/schema';
 import { classification, regression } from '../src/ml/metrics';
 import { graphError } from '../src/ml/spec';
+import { gradCam } from '../src/ml/grad-cam';
 
 ort.env.wasm.numThreads = 1;
 beforeAll(async () => { await tf.setBackend('cpu'); });
@@ -74,6 +75,28 @@ test('schema preserves unknown metadata and validates recipe and required graph 
   expect(parseRecipe({ ...project, version: 1 }).name).toBe(project.name);
   expect(graphError(project.graph)).toBeUndefined();
   expect(graphError({ ...project.graph, edges: project.graph.edges.filter(edge => edge.source !== 'model') })).toContain('Model');
+});
+
+test('Grad-CAM follows the class logit and keeps only positive spatial contributions', () => {
+  const model = tf.sequential({ layers: [
+    tf.layers.conv2d({ inputShape: [2, 2, 1], filters: 1, kernelSize: 1 }),
+    tf.layers.globalAveragePooling2d({}),
+    tf.layers.dense({ units: 2, activation: 'softmax' }),
+  ] });
+  tf.tidy(() => {
+    model.layers[0].setWeights([tf.tensor4d([1], [1, 1, 1, 1]), tf.tensor1d([0])]);
+    model.layers[2].setWeights([tf.tensor2d([2, -1], [1, 2]), tf.tensor1d([1, 5])]);
+  });
+  const input = tf.tensor4d([0, 2, 4, 1], [1, 2, 2, 1]);
+  try {
+    const before = tf.memory().numTensors;
+    tf.tidy(() => {
+      expect(Array.from(gradCam(model, input, 0).dataSync())).toEqual([0, 0.5, 1, 0.25]);
+      expect(Array.from(gradCam(model, input, 1).dataSync())).toEqual([0, 0, 0, 0]);
+      expect((model.predict(input) as tf.Tensor).shape).toEqual([1, 2]);
+    });
+    expect(tf.memory().numTensors).toBe(before);
+  } finally { input.dispose(); model.dispose(); }
 });
 
 test('evaluation metrics account for false positives, residuals and top-k', () => {

@@ -9,7 +9,7 @@ Forge is a local-first studio for building, training, evaluating, and exporting 
 1. Open **Shape sorter** for images or **Flower classifier** for CSV data. The templates generate examples locally.
 2. Open **Train** and select **Train model**. The model runs in a dedicated worker. Loss, validation scores, and checkpoints appear by epoch.
 3. Open **Evaluate** to inspect predictions. Use **Compare with** to see metric changes when two checkpoints have predictions for the same examples. Select **Evaluate test split** to evaluate the held-out examples.
-4. Open **Play** and select **Try an example**, or provide your own input.
+4. Open **Play** and select **Try an example**, or provide your own input. Local convolutional image models offer **Show Grad-CAM** to highlight regions that contributed to the predicted class. [Grad-CAM paper](https://openaccess.thecvf.com/content_ICCV_2017/papers/Selvaraju_Grad-CAM_Visual_Explanations_ICCV_2017_paper.pdf)
 5. Open **Ship** to download ONNX, TensorFlow.js, or PyTorch files. Download a `.forja` backup to keep your dataset and checkpoints.
 
 Forge supports single-label and multi-label image classification, tabular classification, and tabular regression. Select **New project** to start from your own images or CSV. With a folder import, the immediate parent folder names the label. Split locks preserve membership when you apply a new split. The Play view accepts camera frames and images or individual tabular values.
