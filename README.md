@@ -8,7 +8,7 @@ Forge is a local-first studio for building, training, evaluating, and exporting 
 
 1. Open **Shape sorter** for images or **Flower classifier** for CSV data. The templates generate examples locally.
 2. Open **Train** and select **Train model**. The model runs in a dedicated worker. Loss, validation scores, and checkpoints appear by epoch.
-3. Open **Evaluate** to inspect its predictions. Select **Evaluate test split** to evaluate the held-out examples.
+3. Open **Evaluate** to inspect predictions. Use **Compare with** to see metric changes when two checkpoints have predictions for the same examples. Select **Evaluate test split** to evaluate the held-out examples.
 4. Open **Play** and select **Try an example**, or provide your own input.
 5. Open **Ship** to download ONNX, TensorFlow.js, or PyTorch files. Download a `.forja` backup to keep your dataset and checkpoints.
 

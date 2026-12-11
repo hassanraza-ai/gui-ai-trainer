@@ -1,0 +1,53 @@
+import { isRegression, type Run } from '../domain';
+import { classification, comparablePredictions, regression } from '../ml/metrics';
+
+const splitName = { train: 'Training', val: 'Validation', test: 'Held-out test' };
+
+function format(value: number | null, places: number, signed = false) {
+  if (value === null || !Number.isFinite(value)) return '—';
+  const rounded = Number(value.toFixed(places));
+  return `${signed && rounded > 0 ? '+' : ''}${rounded.toFixed(places)}`;
+}
+
+export function RunComparison({ run, baseline, group, threshold }: { run: Run; baseline: Run; group: string; threshold: number }) {
+  const comparison = comparablePredictions(run, baseline, group);
+  return <section className="panel padding form-stack" aria-label="Run comparison">
+    <h2>Run comparison</h2>
+    {'reason' in comparison ? <p className="muted" role="status">{comparison.reason}</p> : <>
+      <p className="muted">{splitName[comparison.split]} · {comparison.current.length} matched examples{group && ` · ${group}`}</p>
+      <ComparisonTable run={run} baseline={baseline} comparison={comparison} threshold={threshold} />
+    </>}
+  </section>;
+}
+
+function ComparisonTable({ run, baseline, comparison, threshold }: {
+  run: Run; baseline: Run; comparison: Extract<ReturnType<typeof comparablePredictions>, { split: unknown }>; threshold: number;
+}) {
+  const numeric = isRegression(run.task);
+  const multi = run.task === 'image-multilabel';
+  const places = numeric ? 3 : 1;
+  const score = (predictions: typeof comparison.current) => {
+    if (numeric) {
+      const result = regression(predictions);
+      return [result.mae, result.rmse, result.r2];
+    }
+    const result = classification(predictions, run.labels.length, multi, threshold);
+    return [result.accuracy * 100, result.precision * 100, result.recall * 100, result.macroF1 * 100];
+  };
+  const current = score(comparison.current);
+  const previous = score(comparison.baseline);
+  const rows = numeric ? ['MAE', 'RMSE', 'R²'] : [multi ? 'Exact-match accuracy' : 'Accuracy', 'Macro precision', 'Macro recall', 'Macro F1'];
+
+  return <div className="table-wrap"><table aria-label="Metrics for matched examples"><thead><tr>
+    <th scope="col">Metric</th><th scope="col">{baseline.name} <small>(baseline)</small></th>
+    <th scope="col">{run.name}</th><th scope="col">Change</th>
+  </tr></thead><tbody>{rows.map((label, index) => {
+    const before = previous[index];
+    const after = current[index];
+    const delta = before === null || after === null ? null : after - before;
+    const value = (item: number | null) => `${format(item, places)}${!numeric && item !== null ? '%' : ''}`;
+    return <tr key={label}><th scope="row">{label}</th><td>{value(before)}</td><td>{value(after)}</td>
+      <td>{format(delta, places, true)}{!numeric && delta !== null ? ' pp' : ''}</td></tr>;
+  })}<tr><th scope="row">Checkpoint epoch</th><td>{baseline.bestEpoch ?? baseline.checkpoint}</td><td>{run.bestEpoch ?? run.checkpoint}</td><td>—</td></tr>
+  </tbody></table></div>;
+}

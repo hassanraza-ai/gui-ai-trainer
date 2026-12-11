@@ -11,6 +11,7 @@ import type { WorkerResponse } from '../ml/protocol';
 import { AudioClip } from './AudioClip';
 import { AssetImage } from './media';
 import { MetricsChart } from './MetricsChart';
+import { RunComparison } from './RunComparison';
 
 const percent = (value: number) => `${(100 * value).toFixed(1)}%`;
 const fixed = (value: number | null) => value === null ? '—' : value.toFixed(3);
@@ -52,7 +53,8 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
   const errors = accuracy?.examples.filter(item => cell ? item.expected.includes(cell[0]) && item.result.includes(cell[1]) : !item.matched)
     .sort((a, b) => order === 'uncertain' ? a.confidence - b.confidence : b.confidence - a.confidence);
   const residuals = isReg ? regression(examples).examples.toSorted((a, b) => Math.abs(b.residual) - Math.abs(a.residual)) : [];
-  const comparison = runs.find(item => item.id === compare);
+  const candidates = runs.filter(item => item.id !== run?.id && item.predictions?.length);
+  const comparison = candidates.find(item => item.id === compare);
   const best = run?.bestEpoch ?? run?.checkpoint;
 
   useEffect(() => () => { worker.current?.terminate(); }, []);
@@ -110,6 +112,7 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
           {!multi && <span className="tag">Calibration error {percent(accuracy.calibration)}</span>}
         </div>}
       </section>
+      {comparison && <RunComparison run={run} baseline={comparison} group={group} threshold={threshold} />}
       {accuracy && examples.length > 0 && <>
         {!multi && <section className="panel padding">
           <div className="section-title"><div><h2>Confusion matrix</h2><p>Rows are actual classes. Columns are predictions.</p></div><label className="checkline"><input type="checkbox" checked={normalized} onChange={event => setNormalized(event.target.checked)} /> Normalize rows</label></div>
@@ -163,9 +166,7 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
         {busy && <p className="muted" role="status">{busy}</p>}
         <small>Test set used {run.holdoutUses ?? 0} times for this run.</small>
       </section>
-      {runs.length > 1 && <section className="panel padding form-stack"><h2>Compare runs</h2><label>Compare with<select value={comparison?.id === run.id ? '' : compare} onChange={event => setCompare(event.target.value)}><option value="">Choose a run</option>{runs.filter(item => item.id !== run.id && item.predictions?.length).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        {comparison && comparison.id !== run.id && <dl className="shortcuts">{stats(comparison, comparison.predictions ?? [], threshold).map(metric => <div key={metric.label}><dt>{metric.label}</dt><dd>{metric.value}</dd></div>)}</dl>}
-      </section>}
+      {candidates.length > 0 && <section className="panel padding form-stack"><h2>Compare runs</h2><label>Compare with<select value={comparison?.id ?? ''} onChange={event => setCompare(event.target.value)}><option value="">Choose a run</option>{candidates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></section>}
       <section className="panel padding form-stack"><h2>Evaluation report</h2><div className="row-actions">
         <button className="button small" disabled={!examples.length} onClick={() => saveReport('csv')}><Download size={15} /> CSV</button>
         <button className="button small" disabled={!examples.length} onClick={() => saveReport('json')}><Download size={15} /> JSON</button>

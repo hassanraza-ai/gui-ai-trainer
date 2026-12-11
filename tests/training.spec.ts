@@ -78,6 +78,33 @@ test('a tabular run restores model and optimizer after reload', async ({ page })
   await expect(page.getByRole('button', { name: 'Evaluate checkpoint' })).toBeVisible();
 });
 
+test('comparison pairs validation and held-out results from two checkpoints', async ({ page }) => {
+  await openTemplate(page, 'Flower classifier');
+  await configureTraining(page, 1);
+  for (let trial = 0; trial < 2; trial++) {
+    await page.getByRole('button', { name: 'Train model' }).click();
+    await expect(page.getByRole('button', { name: 'Stop and keep best' })).toBeVisible();
+    await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
+  }
+  await page.getByRole('button', { name: 'Evaluate checkpoint' }).click();
+  const primary = page.getByRole('combobox', { name: 'Run', exact: true });
+  const baseline = page.getByRole('combobox', { name: 'Compare with' });
+  const report = page.getByRole('region', { name: 'Run comparison' });
+  await baseline.selectOption({ label: 'Run 01' });
+  await expect(report).toContainText(/Validation · \d+ matched examples/);
+  await expect(report.getByRole('columnheader', { name: 'Run 01 (baseline)' })).toBeVisible();
+  await expect(report.getByRole('row', { name: /^Accuracy/ })).toContainText(/\d+\.\d pp/);
+
+  const evaluate = page.getByRole('button', { name: 'Evaluate test split' });
+  await evaluate.click();
+  await expect(report).toContainText('Evaluate both checkpoints on the same split');
+  await primary.selectOption({ label: 'Run 01' });
+  await evaluate.click();
+  await expect(page.getByText(/Held-out test split/)).toBeVisible();
+  await baseline.selectOption({ label: 'Run 02' });
+  await expect(report).toContainText(/Held-out test · \d+ matched examples/);
+});
+
 test('model can be evaluated and played, exported as ONNX, and restored from a backup', async ({ page, context }, testInfo) => {
   await openTemplate(page, 'Shape sorter');
   await configureTraining(page, 1);

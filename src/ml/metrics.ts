@@ -1,4 +1,4 @@
-import type { Prediction } from '../domain';
+import { isRegression, type Prediction, type Run, type Split } from '../domain';
 
 const divide = (numerator: number, denominator: number) => denominator ? numerator / denominator : 0;
 export const rank = (values: number[]) => values.map((value, index) => ({ value, index })).sort((a, b) => b.value - a.value);
@@ -61,4 +61,31 @@ export function regression(predictions: Prediction[]) {
   const squared = examples.reduce((sum, item) => sum + item.residual ** 2, 0);
   const total = predictions.reduce((sum, item) => sum + (item.actual[0] - average) ** 2, 0);
   return { examples, mae: divide(absolute, examples.length), rmse: Math.sqrt(divide(squared, examples.length)), r2: total ? 1 - squared / total : null };
+}
+
+type ComparablePredictions = { split: Split; current: Prediction[]; baseline: Prediction[] } | { reason: string };
+
+export function comparablePredictions(run: Run, baseline: Run, group = ''): ComparablePredictions {
+  if (run.task !== baseline.task || run.datasetHash !== baseline.datasetHash || run.labels.length !== baseline.labels.length ||
+    run.labels.some((label, index) => label.id !== baseline.labels[index].id)) {
+    return { reason: 'Choose runs trained on the same dataset snapshot and task.' };
+  }
+  if (!run.evaluatedOn || run.evaluatedOn !== baseline.evaluatedOn) {
+    return { reason: 'Evaluate both checkpoints on the same split to compare them.' };
+  }
+  const current = run.predictions?.filter(item => !group || item.group === group) ?? [];
+  const previous = baseline.predictions?.filter(item => !group || item.group === group) ?? [];
+  if (!current.length || !previous.length) return { reason: 'Both runs need saved predictions for this view.' };
+  const byId = new Map(previous.map(item => [item.sampleId, item]));
+  const aligned = current.map(item => byId.get(item.sampleId));
+  const numeric = isRegression(run.task);
+  if (current.length !== previous.length || byId.size !== previous.length || new Set(current.map(item => item.sampleId)).size !== byId.size ||
+    aligned.some((other, index) => {
+      const actual = current[index].actual;
+      return !other || actual.length !== other.actual.length || actual.some((value, position) => {
+        const expected = other.actual[position];
+        return numeric ? Math.abs(value - expected) > 1e-9 * Math.max(1, Math.abs(value), Math.abs(expected)) : value !== expected;
+      });
+    })) return { reason: 'The saved predictions cover different examples or targets.' };
+  return { split: run.evaluatedOn, current, baseline: previous };
 }
