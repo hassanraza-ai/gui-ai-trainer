@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowRight, ArrowUp, Boxes, Code2, Copy, Cpu, Database, Network, Plus, TrainFront, Trash2 } from 'lucide-react';
 import { type UpdateProject } from '../App';
-import { formatBytes, isAudio, isImage, isRegression, outputSize, uid, type Activation, type Layer, type Preprocess, type Project } from '../domain';
+import { formatBytes, isAudio, isImage, isRegression, isText, outputSize, uid, type Activation, type Layer, type Preprocess, type Project } from '../domain';
 import { imageModels, makePresetModel, tableModels } from '../data/templates';
 import { backbones, backboneNames } from '../ml/backbones';
 import { readRow } from '../data/dataset';
@@ -60,10 +60,11 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
   const [prep, setPrep] = useState<{ projectId: string; value: Preprocess }>();
   const [featureError, setFeatureError] = useState('');
   const image = isImage(project.task);
+  const text = isText(project.task);
   const tableUses = useMemo(() => project.samples.filter(item => !item.excluded && item.split === 'train'), [project.samples]);
   const { columns, target } = project;
   useEffect(() => {
-    if (image || isAudio(project.task) || !columns.length) return;
+    if (image || text || isAudio(project.task) || !columns.length) return;
     let alive = true;
     async function fit() {
       const rows = [];
@@ -78,12 +79,13 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
     return () => { alive = false; };
     // Table preprocessing depends on the target, column definitions, task and training rows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [image, columns, target, tableUses, project.id, project.task]);
+  }, [image, text, columns, target, tableUses, project.id, project.task]);
   const shape = inputShape(project, prep?.projectId === project.id ? prep.value : undefined);
   const info = projectModelInfo(project, prep?.projectId === project.id ? prep.value : undefined);
   const backbone = project.model.backbone && backbones[project.model.backbone];
   const outputs = outputSize(project.task, project.labels);
-  const profiles = image ? imageModels : isAudio(project.task) ? [{ id: 'audio', name: 'Spectrogram CNN', description: 'A 32 × 64 log-mel spectrogram from a 1-second mono clip' }] : tableModels;
+  const profiles = image ? imageModels : text ? [{ id: 'text', name: 'MiniLM classifier head', description: 'Frozen MiniLM sentence embeddings with an editable classifier head' }] :
+    isAudio(project.task) ? [{ id: 'audio', name: 'Spectrogram CNN', description: 'A 32 × 64 log-mel spectrogram from a 1-second mono clip' }] : tableModels;
   const activeLayer = project.model.layers.find(layer => layer.id === active);
   const estimated = Math.min(100, 100 * info.memory / memoryLimit);
   const pipelineProblem = graphError(project.graph);
@@ -115,7 +117,7 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
       {view === 'spec' && <section className="panel padding"><h2>Model specification</h2><pre className="code-panel">{JSON.stringify({ input: shape, ...project.model, head: { outputs, activation: headActivation(project) } }, null, 2)}</pre></section>}
       {view === 'stack' && <section className="panel padding">
         <div className="section-title"><div><h2>{project.model.name}</h2><p>{backbone ? 'Edit the layers that train on extracted image features.' : 'Layers run from input to output.'}</p></div><span className="tile-icon"><Boxes size={19} /></span></div>
-        <div className="layer-terminal"><strong>{backbone ? 'Frozen backbone output' : 'Input'}</strong><code>{shapes(shape)}</code></div>
+        <div className="layer-terminal"><strong>{text ? 'Frozen MiniLM output' : backbone ? 'Frozen backbone output' : 'Input'}</strong><code>{shapes(shape)}</code></div>
         <ol className="layer-list">
           {info.steps.map(({ layer, output, params, error }, index) => <li key={layer.id} className={layer.id === active ? 'layer-item active' : 'layer-item'}>
             <div className="layer-row">

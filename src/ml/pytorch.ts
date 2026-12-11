@@ -1,7 +1,8 @@
 import { strToU8 } from 'fflate';
 import type { Checkpoint } from '../data/db';
 import spectrum from '../audio/forge_spectrum.py?raw';
-import { isAudio, isRegression, type Run } from '../domain';
+import minilm from '../text/forge_minilm.py?raw';
+import { isAudio, isRegression, isText, type Run } from '../domain';
 import { checkpointWeights } from './onnx';
 
 const python = `"""Forge model using channels-last inputs and original checkpoint weights."""
@@ -133,7 +134,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
     model = ForgeModel().eval()
     prep = model.manifest["preprocessing"]
-    if prep["kind"] == "audio":
+    if prep["kind"] == "text":
+        from forge_minilm import MiniLM
+
+        root = Path(__file__).parent
+        encoder = MiniLM(str(root / "minilm-v1.onnx"), (root / "minilm-v1-tokenizer.json").read_text(encoding="utf-8"))
+        x = torch.from_numpy(encoder.encode(Path(args.input).read_text(encoding="utf-8")))
+    elif prep["kind"] == "audio":
         from forge_spectrum import spectrum
 
         x = torch.from_numpy(spectrum(Path(args.input).read_bytes())[None])
@@ -168,10 +175,11 @@ export function pytorchFiles(run: Run, checkpoint: Checkpoint, backbone?: ArrayB
   return {
     'model.py': strToU8(python),
     ...(isAudio(run.task) ? { 'forge_spectrum.py': strToU8(spectrum) } : {}),
+    ...(isText(run.task) ? { 'forge_minilm.py': strToU8(minilm) } : {}),
     'weights.safetensors': packed,
     'manifest.json': strToU8(JSON.stringify({ task: run.task, model: run.model, activation, preprocessing: run.preprocess, labels: run.labels.map(label => label.name) }, null, 2)),
-    'requirements.txt': strToU8('torch\nsafetensors\nnumpy\nPillow\n' + (backbone ? 'onnxruntime\n' : '')),
+    'requirements.txt': strToU8('torch\nsafetensors\nnumpy\nPillow\n' + (backbone || isText(run.task) ? 'onnxruntime\n' : '') + (isText(run.task) ? 'tokenizers\n' : '')),
     ...(backbone ? { 'backbone.onnx': new Uint8Array(backbone) } : {}),
-    'README.md': strToU8('# Forge PyTorch export\n\nInstall with `pip install -r requirements.txt`. Run `python model.py path/to/image.png` for image models, a mono 16 kHz 16-bit PCM WAV clip for audio models, or pass a JSON object of feature names and values for tabular models. The output order is in manifest.json.\n'),
+    'README.md': strToU8('# Forge PyTorch export\n\nInstall with `pip install -r requirements.txt`. For `python model.py`, pass an image file, mono 16 kHz 16-bit PCM WAV, UTF-8 text file, or JSON object of feature values, depending on the task. The output order is in manifest.json.\n'),
   };
 }

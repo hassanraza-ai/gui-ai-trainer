@@ -57,7 +57,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
       {run ? <section className="panel padding">
         <div className="section-title"><div><h2>Export a model</h2><p>Files use the selected run’s best available checkpoint.</p></div></div>
         <div className="export-grid">{formats.map(({ type, title, description, icon: Icon }) =>
-          <article key={type} className="export-card"><span className="tile-icon"><Icon size={18} /></span><h3>{title}</h3><p>{description}</p>
+          <article key={type} className="export-card"><span className="tile-icon"><Icon size={18} /></span><h3>{title}</h3><p>{type === 'onnx' && run.preprocess?.kind === 'text' ? 'Classifier head with a 384-feature MiniLM embedding input.' : description}</p>
             <button className={`button ${type === 'onnx' ? 'primary' : ''}`} disabled={Boolean(busy)} onClick={() => { void save(type); }}><ArrowDownToLine size={16} /> Download {title}</button>
           </article>)}</div>
       </section> : <Empty icon={<Box size={25} />} title="Train a model to export weights" description="You can back up this project or share its settings at any time." action={<button className="button primary" onClick={train}>Open Training <ArrowRight size={16} /></button>} />}
@@ -75,7 +75,8 @@ export default function ShipStudio({ project, update, log, train }: { project: P
             const [{ staticDemo }, exports, checkpoint] = await Promise.all([import('../ml/demo'), import('../ml/exports'), getRunCheckpoint(run)]);
             const files = exports.tfFiles(run, checkpoint);
             const onnx = run.model.backbone ? await exports.completeOnnx(run, checkpoint) : undefined;
-            download(await staticDemo(project, { ...files, ...exports.backboneNotices(run) }, onnx), `${name}-playground.zip`, 'application/zip');
+            const textFiles = run.preprocess?.kind === 'text' ? await exports.textBrowserFiles() : {};
+            download(await staticDemo(project, { ...files, ...exports.backboneNotices(run), ...textFiles }, onnx), `${name}-playground.zip`, 'application/zip');
             log('Static playground exported.', 'success');
           });
         }}><Package size={16} /> Download static playground</button>}

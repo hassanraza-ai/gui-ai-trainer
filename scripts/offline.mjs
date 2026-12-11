@@ -14,7 +14,7 @@ const paths = (await readdir(root, { recursive: true, withFileTypes: true }))
   .map(entry => join(entry.parentPath, entry.name).slice(root.length + 1))
   .sort();
 
-const lazy = paths.filter(path => /\.(onnx|wasm)$/.test(path) || /ort-wasm-.*\.mjs$/.test(path));
+const lazy = paths.filter(path => /\.(onnx|wasm)$/.test(path) || /ort-wasm-.*\.mjs$/.test(path) || path === 'backbones/minilm-v1-tokenizer.json');
 const eager = paths.filter(path => !lazy.includes(path));
 const digest = createHash('sha256');
 for (const path of paths) {

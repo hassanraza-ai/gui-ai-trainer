@@ -12,6 +12,7 @@ import { rowValues } from '../ml/preprocess';
 import { askWorker, getRunCheckpoint, newModelWorker } from '../ml/session';
 import type { Heatmap, WorkerResponse } from '../ml/protocol';
 import { CameraCapture, useObjectUrl } from './media';
+import { cleanText, textLimit } from '../text/format';
 
 type Input = Blob | Record<string, string>;
 type Result = Extract<WorkerResponse, { type: 'prediction' }>;
@@ -29,10 +30,12 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   const imagePrep = run?.preprocess?.kind === 'image' ? run.preprocess : undefined;
   const image = Boolean(imagePrep);
   const audio = run?.preprocess?.kind === 'audio';
+  const text = run?.preprocess?.kind === 'text';
   const keyword = run?.task === 'keyword-spotting';
   const prep = run?.preprocess?.kind === 'table' ? run.preprocess : undefined;
   const [input, setInput] = useState<Input>();
   const [row, setRow] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useState('');
   const [name, setName] = useState('');
   const [result, setResult] = useState<Result>();
   const [explanation, setExplanation] = useState<{ map: Heatmap; label: string; runId: string; epoch: number }>();
@@ -60,7 +63,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   const cache = useRef<Checkpoint | null>(null);
   const liveBusy = useRef(false);
   const file = useRef<HTMLInputElement>(null);
-  const imageUrl = useObjectUrl(input instanceof Blob ? input : undefined);
+  const imageUrl = useObjectUrl(image && input instanceof Blob ? input : undefined);
   const runsAvailable = run?.id;
   const checkpointEpoch = run?.bestEpoch ?? run?.checkpoint;
   const heat = explanation?.runId === run?.id && explanation?.epoch === checkpointEpoch ? explanation : undefined;
@@ -126,7 +129,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
     setLocalError('');
     setExplanation(undefined);
     try {
-      const normalized = values instanceof Blob ? (audio ? await canonicalClip(values) : await encodedImage(values)) : values;
+      const normalized = values instanceof Blob ? (text ? new Blob([cleanText(await values.text())], { type: 'text/plain' }) : audio ? await canonicalClip(values) : await encodedImage(values)) : values;
       setInput(normalized);
       setName(title);
       const outcome = await predict(normalized, run);
@@ -171,7 +174,11 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
     setCamera(false);
     setMicrophone(false);
     try {
-      if (image || audio) await useInput(await getAsset(sample.hash), sample.name);
+      if (image || audio || text) {
+        const asset = await getAsset(sample.hash);
+        if (text) setDraft(await asset.text());
+        await useInput(asset, sample.name);
+      }
       else {
         const values = rowValues(project, await readRow(sample.hash));
         setRow(values);
@@ -239,7 +246,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   return <div className={demo ? 'studio-grid play-studio demo-play' : 'studio-grid play-studio'}>
     <div className="flow-stack">
       <section className="panel padding">
-        <div className="section-title"><div><h2>{demo ? project.name : 'Model input'}</h2><p>{image ? 'Upload an image, try an example or use your camera.' : audio ? 'Upload a clip, try an example, or listen through your microphone.' : 'Enter feature values and see what the model predicts.'}</p></div>
+        <div className="section-title"><div><h2>{demo ? project.name : 'Model input'}</h2><p>{image ? 'Upload an image, try an example or use your camera.' : audio ? 'Upload a clip, try an example, or listen through your microphone.' : text ? 'Enter text or try an example. MiniLM uses the first 126 WordPieces.' : 'Enter feature values and see what the model predicts.'}</p></div>
           <button className="button small" onClick={() => setDemo(value => !value)}>{demo ? <Minimize size={15} /> : <Maximize size={15} />}{demo ? 'Exit demo' : 'Demo mode'}</button></div>
         {image ? <>
           <input type="file" hidden ref={file} accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" onChange={event => {
@@ -286,7 +293,13 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
           {keyword && <label className="field">Keyword threshold · {(threshold * 100).toFixed(0)}% <input type="range" min="0.3" max="0.95" step="0.05" value={threshold} onChange={event => setThreshold(Number(event.target.value))} /></label>}
           {input instanceof Blob && (!microphone || !fps) && <AudioClip blob={input} visuals />}
           {!!timeline.length && <div className="row-actions" aria-label="Recent audio predictions">{timeline.map((value, index) => <span className="tag" key={index}>{value}</span>)}</div>}
-        </div> : <form className="form-stack" onSubmit={event => { event.preventDefault(); void useInput(row, 'Manual input'); }}>
+        </div> : text ? <form className="form-stack" onSubmit={event => {
+          event.preventDefault();
+          void useInput(new Blob([draft], { type: 'text/plain' }), draft.trim().replace(/\s+/g, ' ').slice(0, 78));
+        }}>
+          <label>Text to classify<textarea required rows={6} maxLength={textLimit} value={draft} onChange={event => setDraft(event.target.value)} /></label>
+          <div className="row-actions"><button className="button primary" disabled={working || testing || !draft.trim()}><Play size={16} /> Predict</button><button className="button" type="button" disabled={working || testing || !project.samples.length} onClick={() => { void tryExample(); }}>Try an example</button></div>
+        </form> : <form className="form-stack" onSubmit={event => { event.preventDefault(); void useInput(row, 'Manual input'); }}>
           <div className="feature-form">{prep?.features.map(feature => <label className="field" key={feature.name}>{feature.name}
             {feature.kind === 'number' ? <input type="number" step="any" placeholder={String(feature.mean.toFixed(2))} value={row[feature.name] ?? ''} onChange={event => setRow(value => ({ ...value, [feature.name]: event.target.value }))} /> :
               <select value={row[feature.name] ?? ''} onChange={event => setRow(value => ({ ...value, [feature.name]: event.target.value }))}>

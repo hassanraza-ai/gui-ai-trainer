@@ -32,6 +32,14 @@ Open the **Sound classifier** template to train on synthetic tones. For speech o
 
 Forge keeps the first second of each clip, mixes it to mono at 16 kHz, and pads shorter clips with silence. Inspect the waveform and log-mel spectrogram in Data, then train and listen in Play. The keyword view scores one-second microphone windows and shows an adjustable confidence threshold. File formats such as WAV and MP3 are decoded by the browser. The exported PyTorch CLI accepts mono 16 kHz PCM WAV, and the ONNX model expects a `[batch, 32, 64, 1]` log-mel tensor.
 
+## Text classification
+
+Open **Topic classifier** to try the sample data, or create a **Text classification** project and paste examples or import TXT, CSV, TSV, or JSONL. CSV, TSV, and JSONL need `text` and `label` fields. Forge runs the frozen, English-language MiniLM encoder in a worker and trains an editable head on its 384-value embeddings. It uses the first 126 WordPieces of each input. The pretrained files are cached after first use. [MiniLM model card](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
+
+Play and the static playground accept raw text. The TensorFlow.js and PyTorch bundles include the encoder and tokenizer. A standalone ONNX download exports the head and expects a 384-value normalized MiniLM embedding.
+
+The development and production build scripts download and verify the pinned MiniLM files on first use. The deployed app serves those files from its own origin.
+
 ## Compute Bridge
 
 Open **Train → Compute Bridge** to download a Colab notebook and a training package. Upload the notebook to Colab, select a GPU runtime if one is available, and run its cells. The file chooser in the notebook uploads the `.forge-job` package to that runtime. The package contains the training and validation examples, training settings, class names, and any selected frozen backbone. Keep the held-out test set in Forge.

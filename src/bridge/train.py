@@ -315,6 +315,16 @@ def run_job(source, destination, device):
             runner = ort.InferenceSession(backbone, settings, providers=["CPUExecutionProvider"])
             for data in (train_data, val_data):
                 data.freeze(runner)
+        if run["preprocess"]["kind"] == "text":
+            from forge_minilm import MiniLM
+
+            model_file, tokenizer_file = "minilm-v1.onnx", "minilm-v1-tokenizer.json"
+            weights, tokenizer = archive.read(model_file), archive.read(tokenizer_file)
+            if checksum(weights) != job["textHashes"][model_file] or checksum(tokenizer) != job["textHashes"][tokenizer_file]:
+                raise ValueError("MiniLM integrity check failed.")
+            encoder = MiniLM(weights, tokenizer.decode("utf-8"))
+            for data in (train_data, val_data):
+                data.embeddings = [encoder.encode(data.asset(sample).decode("utf-8"))[0] for sample in data.samples]
         output_size = 1 if run["task"] == "tabular-regression" else len(run["labels"])
         model = ForgeHead(run["model"]["layers"], list(train_data[0][0].shape), output_size).to(device)
         optimizers = {"adam": torch.optim.Adam, "sgd": torch.optim.SGD, "rmsprop": torch.optim.RMSprop}

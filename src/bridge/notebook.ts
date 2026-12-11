@@ -1,8 +1,9 @@
 import audioRuntime from '../audio/forge_spectrum.py?raw';
+import textRuntime from '../text/forge_minilm.py?raw';
 import runner from './train.py?raw';
 
 const destination = 'forge-run.forge-result';
-const dependencies = 'numpy pillow onnxruntime';
+const dependencies = 'numpy pillow onnxruntime tokenizers';
 const lines = (source: string) => source.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 
 export function colabNotebook() {
@@ -31,6 +32,7 @@ export function colabNotebook() {
       code([
         'import subprocess', 'import sys',
         `Path("forge_spectrum.py").write_text(${JSON.stringify(audioRuntime)}, encoding="utf-8")`,
+        `Path("forge_minilm.py").write_text(${JSON.stringify(textRuntime)}, encoding="utf-8")`,
         `Path("train_forge.py").write_text(${JSON.stringify(runner)}, encoding="utf-8")`,
         `subprocess.run([sys.executable, "train_forge.py", str(job_path), "--output", "${destination}"], check=True)`,
       ].join('\n')),

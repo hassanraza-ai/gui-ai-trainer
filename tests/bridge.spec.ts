@@ -112,6 +112,41 @@ test('Compute Bridge produces a notebook and a consented job with no test exampl
   } finally { await session.release(); }
 });
 
+test('Compute Bridge trains and restores a frozen MiniLM job', async ({ page }, testInfo) => {
+  test.skip(!process.env.FORGE_BRIDGE_PYTHON, 'The optional PyTorch Bridge round trip runs in CI or with FORGE_BRIDGE_PYTHON.');
+  test.setTimeout(160_000);
+  await page.goto('./');
+  await page.getByRole('button', { name: /Topic classifier/ }).click();
+  const modes = page.getByRole('navigation', { name: 'Editor modes' });
+  await modes.getByRole('button', { name: 'Train', exact: true }).click();
+  const epochs = page.getByRole('spinbutton', { name: 'Epochs', exact: true });
+  await epochs.fill('2');
+  await epochs.press('Tab');
+  await page.getByRole('button', { name: 'Compute Bridge' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Compute Bridge' });
+  await dialog.getByRole('checkbox', { name: /training package contains/ }).check();
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download training package' }).click();
+  const path = testInfo.outputPath('text.forge-job');
+  await (await download).saveAs(path);
+  const packed = unzipSync(await readFile(path));
+  const manifest = JSON.parse(strFromU8(packed['job.json']));
+  expect(manifest.run.preprocess.kind).toBe('text');
+  expect(manifest.samples.every((sample: { split: string }) => sample.split !== 'test')).toBe(true);
+  const runner = testInfo.outputPath('train_forge.py');
+  await writeFile(runner, packed['train_forge.py']);
+  await writeFile(testInfo.outputPath('forge_minilm.py'), packed['forge_minilm.py']);
+  const result = testInfo.outputPath('text.forge-result');
+  await runProcess(process.env.FORGE_BRIDGE_PYTHON!, [runner, path, '--output', result], { timeout: 90_000 });
+  const upload = page.waitForEvent('filechooser');
+  await dialog.getByRole('button', { name: 'Import training result' }).click();
+  await (await upload).setFiles(result);
+  await expect(page.getByRole('button', { name: 'Evaluate checkpoint' })).toBeVisible({ timeout: 30_000 });
+  await modes.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.getByRole('button', { name: 'Try an example' }).click();
+  await expect(page.getByRole('meter', { name: /confidence/ })).toHaveCount(3);
+});
+
 test('Compute Bridge trains and restores a frozen image-backbone job', async ({ page }, testInfo) => {
   test.skip(!process.env.FORGE_BRIDGE_PYTHON, 'The optional PyTorch Bridge round trip runs in CI or with FORGE_BRIDGE_PYTHON.');
   test.setTimeout(180_000);
