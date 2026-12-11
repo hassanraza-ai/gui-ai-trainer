@@ -11,6 +11,7 @@ import { classification, regression } from '../src/ml/metrics';
 import { graphError } from '../src/ml/spec';
 import { gradCam } from '../src/ml/grad-cam';
 import { createEdgeJob, edgeNotebook, type EdgeTarget } from '../src/bridge/edge';
+import { gradioZip } from '../src/ml/gradio';
 import { detectionMetrics, overlap, suppressBoxes } from '../src/detection/metrics';
 import { fitTable, tableVector } from '../src/ml/preprocess';
 
@@ -66,6 +67,12 @@ test.each(['tiny', 'balanced', 'depthwise', 'dense', 'regression', 'custom'] as 
     await mkdir(edgeFolder, { recursive: true });
     await writeFile(`${edgeFolder}/${name}.forge-convert`, await createEdgeJob(run, checkpoint, edgeTarget));
     await writeFile(`${edgeFolder}/${name}.ipynb`, edgeNotebook(edgeTarget));
+  }
+  if (process.env.FORGE_GRADIO_FIXTURES && (name === 'balanced' || name === 'regression')) {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const folder = process.env.FORGE_GRADIO_FIXTURES;
+    await mkdir(folder, { recursive: true });
+    await writeFile(`${folder}/${name}.zip`, await gradioZip(name, run, toOnnx(run, checkpoint)));
   }
   if (process.env.FORGE_EXPORT_FIXTURES) {
     const { mkdir, writeFile } = await import('node:fs/promises');

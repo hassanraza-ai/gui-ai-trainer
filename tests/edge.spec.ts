@@ -43,3 +43,27 @@ test('downloads private mobile conversion packages and matching notebooks', asyn
   }
   expect(writes).toEqual([]);
 });
+
+test('exports a Gradio Space package for the selected checkpoint', async ({ page }, testInfo) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: /Flower classifier/ }).click();
+  const modes = page.getByRole('navigation', { name: 'Editor modes' });
+  await modes.getByRole('button', { name: 'Train', exact: true }).click();
+  const epochs = page.getByRole('spinbutton', { name: 'Epochs', exact: true });
+  await epochs.fill('1');
+  await epochs.press('Tab');
+  await page.getByRole('button', { name: 'Train model' }).click();
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await modes.getByRole('button', { name: 'Ship', exact: true }).click();
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download Gradio demo' }).click();
+  const artifact = await pending;
+  expect(artifact.suggestedFilename()).toBe('flower-classifier-gradio.zip');
+  const path = testInfo.outputPath(artifact.suggestedFilename());
+  await artifact.saveAs(path);
+  const entries = unzipSync(await readFile(path));
+  expect(Object.keys(entries)).toEqual(expect.arrayContaining(['app.py', 'model.onnx', 'model.json', 'README.md', 'requirements.txt']));
+  expect(strFromU8(entries['README.md'])).toContain('sdk: gradio');
+  expect(JSON.parse(strFromU8(entries['model.json'])).labels).toHaveLength(3);
+  expect(Object.keys(entries).some(name => name.startsWith('assets/'))).toBe(false);
+});

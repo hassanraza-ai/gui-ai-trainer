@@ -56,6 +56,10 @@ Open **Train → Compute Bridge** to download a Colab notebook and a training pa
 
 Download the resulting `.forge-result` file and import it through **Train → Compute Bridge** in the original project. The run appears alongside local runs and works in Evaluate, Play, and Ship. Keep the original dataset and split assignments until the result has been imported.
 
+### Gradio demo
+
+Use **Ship → Download Gradio demo** to package a selected checkpoint as a runnable app. The archive includes `app.py`, the ONNX model, preprocessing files, and requirements. Run it locally or upload the files to a Gradio Space. Hosted apps send user inputs to the hosting server for inference. [Hugging Face Spaces configuration](https://huggingface.co/docs/hub/spaces-config-reference)
+
 ### TensorFlow Lite and Core ML
 
 In **Ship → Convert for mobile**, choose **TensorFlow Lite** or **Core ML** and download the notebook and conversion package. Run the notebook in Colab, choose the package in the upload cell, and download the resulting ZIP. It includes the model, input shapes, preprocessing files, and a validation report. Conversion packages contain the selected checkpoint without training examples.

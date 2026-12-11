@@ -83,6 +83,13 @@ export default function ShipStudio({ project, update, log, train }: { project: P
             log('Static playground exported.', 'success');
           });
         }}><Package size={16} /> Download static playground</button>}
+        {run && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => {
+          void action('Preparing Gradio demo…', async () => {
+            const [{ gradioDemo }, checkpoint] = await Promise.all([import('../ml/gradio'), getRunCheckpoint(run)]);
+            download(await gradioDemo(project, run, checkpoint), `${name}-gradio.zip`, 'application/zip');
+            log('Gradio demo exported.', 'success');
+          });
+        }}><Package size={16} /> Download Gradio demo</button>}
         {busy && <p className="muted top-gap" role="status">{busy}</p>}
       </section>
     </div>

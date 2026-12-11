@@ -16,6 +16,10 @@ def spectrum(raw):
         if (audio.getframerate(), audio.getnchannels(), audio.getsampwidth()) != (RATE, 1, 2):
             raise ValueError("Use a 16 kHz mono, 16-bit PCM WAV clip.")
         values = np.frombuffer(audio.readframes(RATE), dtype="<i2") / 32768.0
+    return log_mel(values)
+
+
+def log_mel(values):
     pcm = np.zeros(RATE)
     pcm[:len(values)] = values
     starts = np.floor(np.arange(FRAMES) * (RATE - WINDOW) / (FRAMES - 1) + 0.5).astype(int)
