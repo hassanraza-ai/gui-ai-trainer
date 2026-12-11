@@ -23,6 +23,7 @@ const HubDialog = lazy(() => import('./components/HubDialog').then(module => ({ 
 const ReinforcementLab = lazy(() => import('./components/ReinforcementLab').then(module => ({ default: module.ReinforcementLab })));
 const LoraLab = lazy(() => import('./components/LoraLab').then(module => ({ default: module.LoraLab })));
 const TeamWorkspaces = lazy(() => import('./components/TeamWorkspaces'));
+const Classroom = lazy(() => import('./components/Classroom'));
 const Marketplace = lazy(() => import('./components/Marketplace'));
 const marketplaceEnabled = import.meta.env.VITE_FORGE_MARKETPLACE === '1';
 const teamsEnabled = import.meta.env.VITE_FORGE_TEAMS === '1';
@@ -119,7 +120,7 @@ export function App() {
     const saved = localStorage.getItem('forge-theme');
     return saved === 'light' || saved === 'contrast' ? saved : 'dark';
   });
-  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | 'team' | 'marketplace' | keyof typeof helpPages | null>(null);
+  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | 'team' | 'marketplace' | 'classroom' | keyof typeof helpPages | null>(null);
   const [query, setQuery] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -133,9 +134,13 @@ export function App() {
   const starting = useRef(false);
   const importInput = useRef<HTMLInputElement>(null);
   const [importStatus, setImportStatus] = useState('');
+  const [assignment, setAssignment] = useState(() => location.hash.startsWith('#assignment=') ? location.hash.slice(12) : '');
   const [recipe, setRecipe] = useState(() => location.hash.startsWith('#recipe=') ? location.hash.slice(8) : '');
   useEffect(() => {
-    const changed = () => setRecipe(location.hash.startsWith('#recipe=') ? location.hash.slice(8) : '');
+    const changed = () => {
+      setRecipe(location.hash.startsWith('#recipe=') ? location.hash.slice(8) : '');
+      setAssignment(location.hash.startsWith('#assignment=') ? location.hash.slice(12) : '');
+    };
     window.addEventListener('hashchange', changed);
     return () => window.removeEventListener('hashchange', changed);
   }, []);
@@ -242,6 +247,7 @@ export function App() {
     { name: 'Import a GitHub experiment', icon: FileUp, action: () => setDialog('github-import') },
     ...(marketplaceEnabled ? [{ name: 'Template marketplace', icon: Box, action: () => setDialog('marketplace') }] : []),
     ...(teamsEnabled ? [{ name: 'Team workspaces', icon: FolderOpen, action: () => setDialog('team') }] : []),
+    { name: 'Classroom', icon: Layers3, action: () => setDialog('classroom') },
     { name: 'LoRA fine-tuning', icon: Text, action: () => setDialog('lora') },
     { name: 'Grid-world lab', icon: Grid2X2, action: () => setDialog('reinforcement') },
     { name: 'Forge extensions', icon: Box, action: () => setDialog('extensions') },
@@ -357,6 +363,7 @@ export function App() {
       <nav className="home-links" aria-label="Forge tools and resources">
         {marketplaceEnabled && <button className="text-button" onClick={() => setDialog('marketplace')}>Template marketplace</button>}
         {teamsEnabled && <button className="text-button" onClick={() => setDialog('team')}>Team workspaces</button>}
+        <button className="text-button" onClick={() => setDialog('classroom')}>Classroom</button>
         <button className="text-button" onClick={() => setDialog('lora')}>LoRA fine-tuning</button>
         <button className="text-button" onClick={() => setDialog('guide')}>Guide</button>
         <button className="text-button" onClick={() => setDialog('privacy')}>Privacy</button>
@@ -378,6 +385,22 @@ export function App() {
       <button className="text-button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label="Toggle appearance">{theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}</button>
     </footer>
 
+    {assignment && <Modal title="Open classroom assignment" close={() => {
+      if (importStatus) return;
+      history.replaceState(history.state, '', location.pathname + location.search);
+      setAssignment('');
+    }}><div className="form-stack">
+      <p>Open a local project with the sample dataset and the assignment seed.</p>
+      <button className="button primary" disabled={!!importStatus} onClick={() => {
+        setImportStatus('Opening classroom assignment…');
+        void import('./data/classroom').then(({ projectFromAssignment }) => projectFromAssignment(assignment))
+          .then(opened => ws.add(opened)).then(() => {
+            history.replaceState(history.state, '', location.pathname + location.search);
+            setAssignment('');
+            show('design');
+          }).catch(error => log(errorMessage(error), 'error')).finally(() => setImportStatus(''));
+      }}>Open assignment</button>
+    </div></Modal>}
     {recipe && <Modal title="Open shared recipe" close={dismissRecipe}><div className="form-stack">
       <p className="muted">Create a local project from the architecture and training settings in this link.</p>
       <button className="button primary" onClick={() => {
@@ -403,6 +426,9 @@ export function App() {
       <p className="muted">{helpPages[dialog].description}</p>
       <div className="flow-stack top-gap">{helpPages[dialog].sections.map(([heading, body]) => <section className="help-section" key={heading}><h3>{heading}</h3><p>{body}</p></section>)}</div>
     </Modal>}
+    {dialog === 'classroom' && <Suspense fallback={<p role="status">Opening Classroom…</p>}>
+      <Classroom close={close} />
+    </Suspense>}
     {dialog === 'marketplace' && <Suspense fallback={<p role="status">Opening the template marketplace…</p>}>
       <Marketplace close={close} />
     </Suspense>}

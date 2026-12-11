@@ -170,6 +170,6 @@ export function reproducibility(project: Project, run: Project['runs'][number]) 
   return {
     forgeVersion: APP_VERSION, task: run.task, labels: run.labels, model: run.model, settings: run.config, preprocessing: run.preprocess,
     augmentation: run.augment, datasetHash: run.datasetHash, artifacts: { checkpoint: run.bestEpoch ?? run.checkpoint, backend: run.backend },
-    recordedAt: run.createdAt, metrics: run.metrics, run: run.name, project: project.name,
+    recordedAt: run.createdAt, metrics: run.metrics, run: run.name, project: project.name, assignment: project.assignment,
   };
 }

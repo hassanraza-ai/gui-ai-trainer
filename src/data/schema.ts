@@ -92,6 +92,7 @@ const schema = z.looseObject({
   createdAt: z.string().datetime(), updatedAt: z.string().datetime(), task, labels,
   samples: z.array(sample).max(10_000), columns: z.array(column).max(49), target: z.string().max(100),
   model, config, augment, graph, runs: z.array(run).max(200), tests: z.array(test).max(2000),
+  assignment: z.object({ code: z.string().regex(/^1~[a-z]+~[0-9]{1,10}$/), seed: whole(0, 2147483600), datasetHash: hash }).optional(),
   archived: z.boolean().optional(), splitLocked: z.boolean(), guided: z.boolean().optional(), shipped: z.boolean().optional(),
 });
 const defaults = z.looseObject({ name: z.string().min(1).max(80), task, model, config, augment, graph, labels });

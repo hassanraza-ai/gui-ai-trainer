@@ -159,7 +159,8 @@ export default function TrainStudio({ project, update, log, training, next, data
           {isRegression(project.task) && <label>Loss<select value={config.loss} onChange={event => writeConfig({ loss: event.target.value as TrainConfig['loss'] })}><option value="default">Mean squared error</option><option value="mae">Mean absolute error</option></select></label>}
           <NumberField label="Early stopping patience (0 to disable)" value={config.patience} min={0} max={200} update={patience => writeConfig({ patience })} />
           <NumberField label="Time limit in minutes (0 to disable)" value={config.timeBudget} min={0} max={180} update={timeBudget => writeConfig({ timeBudget })} />
-          <NumberField label="Seed" value={config.seed} min={0} max={2147483600} update={seed => writeConfig({ seed })} />
+          {project.assignment ? <label>Seed<input type="number" value={project.assignment.seed} readOnly /></label> :
+            <NumberField label="Seed" value={config.seed} min={0} max={2147483600} update={seed => writeConfig({ seed })} />}
           {([{ key: 'shuffle', label: 'Shuffle between epochs' }, { key: 'balance', label: 'Oversample underrepresented classes' }, { key: 'pauseHidden', label: 'Pause when tab is hidden' }] as const).map(({ key, label }) =>
             <label className="checkline" key={key}><input type="checkbox" checked={config[key]} onChange={event => writeConfig({ [key]: event.target.checked })} />{label}</label>)}
         </div></details>

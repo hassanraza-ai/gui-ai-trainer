@@ -124,6 +124,10 @@ The optional hosted build supports team recipes, SSO via an OIDC proxy, owner/ed
 
 The optional hosted marketplace publishes reviewed template packs. It uses Stripe Checkout and Connect for payments and creator transfers. See the [marketplace deployment guide](docs/marketplace.md).
 
+## Classroom assignments
+
+Open **Classroom** from the workspace. Choose a sample dataset and seed, then share the assignment link. Students open the link to create their own local project, train it, and download a classroom result from Ship. Teachers can load multiple result ZIPs in Classroom and compare validation loss. The result includes run settings and measurements.
+
 ## Mobile authoring
 
 On a narrow screen, the editor keeps mode and undo controls in view while you scroll. Capture an image from **Data → Camera** to open it immediately for annotation. In the image library, **Previous example** and **Next example** keep you in the current search or filter while you label a set of images.

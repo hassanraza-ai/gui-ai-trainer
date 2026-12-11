@@ -148,6 +148,7 @@ export interface Project {
   createdAt: string;
   updatedAt: string;
   saveRevision?: string;
+  assignment?: { code: string; seed: number; datasetHash: string };
   task: Task;
   labels: Label[];
   samples: Sample[];

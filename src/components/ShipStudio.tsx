@@ -95,6 +95,16 @@ export default function ShipStudio({ project, update, log, train }: { project: P
             log('Gradio demo exported.', 'success');
           });
         }}><Package size={16} /> Download Gradio demo</button>}
+        {run && project.assignment && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => {
+          void action('Preparing classroom result…', async () => {
+            if (run.datasetHash !== project.assignment?.datasetHash || run.config.seed !== project.assignment.seed) {
+              throw new Error('Train a run using the assignment dataset and seed before submitting results.');
+            }
+            const { exportModel } = await import('../ml/exports');
+            download(await exportModel('repro', project, run, await getRunCheckpoint(run)), `${name}-classroom-result.zip`, 'application/zip');
+            log('Classroom result exported.', 'success');
+          });
+        }}><Package size={16} /> Download classroom result</button>}
         {run && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => setHub(true)}><Link2 size={16} /> Publish to Hugging Face</button>}
         <button className="button top-gap" disabled={Boolean(busy)} onClick={() => setGitHub(true)}><Workflow size={16} /> Publish a GitHub experiment</button>
         {busy && <p className="muted top-gap" role="status">{busy}</p>}
