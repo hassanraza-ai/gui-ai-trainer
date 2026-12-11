@@ -40,6 +40,8 @@ Forge's Pages build uses a generated Content Security Policy with `connect-src '
 
 The current editor was exercised in two Chromium tabs in the same Playwright browser context, using the production build at `ef5c759`. Both tabs opened the same new project with 12 epochs and batch size 16. The first changed epochs to 17 and showed **Saved**. The second still displayed 12, changed batch size to 8, and showed **Saved**. Reloading the first tab showed 12 epochs and batch size 8. This reproduces a stale full-record overwrite through ordinary training settings controls.
 
+Forge now checks the saved revision inside each browser write transaction and asks a stale editor to reload the saved copy. Cross-device recipe collaboration remains a separate integration.
+
 The isolated Node.js 26.8.2 probe used Yjs 13.6.27 and two recipe fields. Both independent offline edits survived. Applying reordered and repeated deltas to a fresh replica before the initial snapshot yielded the same recipe. Origin-scoped undo reversed the local edit while retaining the other field. Separate concurrent writes to one key resulted in the same authored value on both replicas. This exercises merge semantics in memory. The browser baseline above used the existing editor. Yjs persistence, network transports, and app integration remain unverified.
 
 To reproduce the probe, create a temporary working directory, run `npm install --no-audit --no-fund --ignore-scripts --save-exact yjs@13.6.27`, and run the following with `node --input-type=module`.

@@ -18,7 +18,7 @@ function projectAssets(project: Project) {
 
 export async function exportBundle(project: Project, progress?: (message: string) => void, limit = maximum) {
   const entries: Record<string, Uint8Array> = Object.create(null);
-  const { tests, ...metadata } = project;
+  const { tests, saveRevision: _saveRevision, ...metadata } = project;
   entries['project.json'] = json({ ...metadata, tests: tests.map(({ row: _row, ...test }) => test) });
   entries['assets/test-rows.json'] = json(Object.fromEntries(tests.flatMap(test => test.row ? [[test.id, test.row]] : [])));
   entries['README.md'] = strToU8('# Forge project backup\n\nOpen this file with Import project in Forge. This backup includes example data and available checkpoints.\n');

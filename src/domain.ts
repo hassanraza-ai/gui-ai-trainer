@@ -147,6 +147,7 @@ export interface Project {
   description: string;
   createdAt: string;
   updatedAt: string;
+  saveRevision?: string;
   task: Task;
   labels: Label[];
   samples: Sample[];

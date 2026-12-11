@@ -270,7 +270,7 @@ export function App() {
       <button className="icon-button" aria-label="Help and keyboard shortcuts" onClick={() => setDialog('help')}><CircleHelp size={18} /></button>
       <button className="icon-button" aria-label="Settings" onClick={() => setDialog('settings')}><Settings2 size={18} /></button>
     </header>
-    {(error || ws.saveError) && <div className="alert" role="alert"><span>{ws.saveError || error}</span>{ws.saveError && <button className="button small" onClick={ws.retry}>Retry save</button>}{error && <button className="icon-button" aria-label="Dismiss error" onClick={() => setError('')}><X size={16} /></button>}</div>}
+    {(error || ws.saveError) && <div className="alert" role="alert"><span>{ws.saveError || error}</span>{ws.saveError && <button className="button small" onClick={ws.conflicted ? () => location.reload() : ws.retry}>{ws.conflicted ? 'Reload saved project' : 'Retry save'}</button>}{error && <button className="icon-button" aria-label="Dismiss error" onClick={() => setError('')}><X size={16} /></button>}</div>}
 
     {importStatus && <p className="alert" role="status">{importStatus}</p>}
     {project ? <>

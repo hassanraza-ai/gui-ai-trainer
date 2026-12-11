@@ -7,16 +7,24 @@ type History = { past: Project[]; future: Project[] };
 type SaveState = 'loading' | 'saving' | 'saved' | 'error';
 const activeKey = 'forge-active-project';
 
+class WorkspaceConflict extends Error {
+  constructor() { super('This project changed in another tab. Reload the project to continue editing the saved copy.'); }
+}
+
+const revisionOf = (project: Project) => project.saveRevision ?? project.updatedAt;
+
 export function useWorkspace() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveState>('loading');
   const [saveError, setSaveError] = useState('');
+  const [conflicted, setConflicted] = useState(false);
   const [historyCounter, setHistoryCounter] = useState(0);
   const histories = useRef(new Map<string, History>()).current;
   const currentProjects = useRef<Project[]>([]);
   const versions = useRef(new Map<string, number>()).current;
   const pending = useRef(Promise.resolve());
+  const committed = useRef(new Map<string, string>()).current;
   const active = projects.find(project => project.id === activeId);
 
   const replace = useCallback((project: Project) => {
@@ -28,6 +36,7 @@ export function useWorkspace() {
     let mounted = true;
     Promise.all([db.projects.orderBy('updatedAt').reverse().toArray(), db.preferences.get('active')]).then(([loaded, saved]) => {
       if (!mounted) return;
+      for (const project of loaded) committed.set(project.id, revisionOf(project));
       const projects = loaded.map(updateDetectorModel);
       currentProjects.current = projects;
       setProjects(projects);
@@ -42,25 +51,34 @@ export function useWorkspace() {
       setSaveState('error');
     });
     return () => { mounted = false; };
-  }, []);
+  }, [committed]);
 
-  const persist = useCallback((project: Project) => {
+  const persist = useCallback((project: Project, creating = false) => {
     const version = (versions.get(project.id) ?? 0) + 1;
     versions.set(project.id, version);
     setSaveState('saving');
     pending.current = pending.current.then(async () => {
       if (versions.get(project.id) !== version) return;
-      await db.projects.put(project);
+      const revision = uid();
+      await db.transaction('rw', db.projects, async () => {
+        const stored = await db.projects.get(project.id);
+        const known = committed.get(project.id);
+        if (!creating && (!stored || revisionOf(stored) !== known)) throw new WorkspaceConflict();
+        await db.projects.put({ ...project, saveRevision: revision });
+      });
+      committed.set(project.id, revision);
       if (versions.get(project.id) === version) {
         setSaveState('saved');
         setSaveError('');
+        setConflicted(false);
       }
     }).catch(error => {
+      setConflicted(error instanceof WorkspaceConflict);
       setSaveError(errorMessage(error));
       setSaveState('error');
     });
     return pending.current;
-  }, [versions]);
+  }, [committed, versions]);
 
   const select = useCallback((id: string | null) => {
     setActiveId(id);
@@ -72,9 +90,9 @@ export function useWorkspace() {
     });
   }, []);
 
-  const save = useCallback((project: Project) => {
+  const save = useCallback((project: Project, creating = false) => {
     replace(project);
-    return persist(project);
+    return persist(project, creating);
   }, [persist, replace]);
 
   const update = useCallback((id: string, apply: Update, record = true) => {
@@ -107,7 +125,7 @@ export function useWorkspace() {
   }
 
   async function add(project: Project) {
-    await save(updateDetectorModel(project));
+    await save(updateDetectorModel(project), true);
     select(project.id);
   }
 
@@ -120,6 +138,7 @@ export function useWorkspace() {
     await pending.current;
     await forgetProject(project);
     histories.delete(project.id);
+    committed.delete(project.id);
     currentProjects.current = currentProjects.current.filter(item => item.id !== project.id);
     setProjects(currentProjects.current);
     if (activeId === project.id) select(null);
@@ -130,18 +149,20 @@ export function useWorkspace() {
     await clearWorkspaceData();
     currentProjects.current = [];
     histories.clear();
+    committed.clear();
     versions.clear();
     setProjects([]);
     try { localStorage.removeItem(activeKey); }
     catch { /* IndexedDB preferences were cleared with the workspace. */ }
     setActiveId(null);
     setSaveError('');
+    setConflicted(false);
     setSaveState('saved');
   }
 
   const history = active && histories.get(active.id);
   return {
-    projects, active, saveState, saveError, select, add, update, duplicate, remove, reset, historyCounter,
+    projects, active, saveState, saveError, conflicted, select, add, update, duplicate, remove, reset, historyCounter,
     canUndo: Boolean(history && history.past.length), canRedo: Boolean(history && history.future.length),
     undo: () => traverse('undo'), redo: () => traverse('redo'),
     retry: () => active && persist(active),
