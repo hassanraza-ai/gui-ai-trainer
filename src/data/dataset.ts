@@ -1,6 +1,6 @@
 import { unzipSync } from 'fflate';
 import Papa from 'papaparse';
-import { isDetection, isRegression, isSegmentation, isPose, makeLabel, uid, type Augment, type Column, type Project, type Sample, type Split } from '../domain';
+import { isDetection, isRegression, isSegmentation, isPose, makeLabel, uid, type Augment, type Column, type DatasetSnapshot, type Project, type Sample, type Split } from '../domain';
 import { digest, getAsset, putAsset } from './db';
 
 const fileLimit = 18 * 1024 ** 2;
@@ -325,11 +325,69 @@ export async function readRow(hash: string): Promise<string[]> {
   return row;
 }
 
+function datasetDefinition(project: Project) {
+  return { task: project.task, target: project.target, labels: project.labels.map(label => [label.id, label.name]), columns: project.columns };
+}
+
+function sampleAnnotations(item: Sample) {
+  return [
+    ...(item.regions ? [item.regions.map(({ labelId, points }) => [labelId, points.map(({ x, y }) => [x, y])])] : []),
+    ...(item.keypoints ? [item.keypoints.map(({ labelId, x, y }) => [labelId, x, y])] : []),
+    ...(item.boxes ? [item.boxes.map(({ labelId, x, y, width, height }) => [labelId, x, y, width, height])] : []),
+  ];
+}
+
 export function datasetHash(project: Project) {
   return digest(JSON.stringify({
-    task: project.task, target: project.target, labels: project.labels.map(label => [label.id, label.name]), columns: project.columns,
-    samples: project.samples.map(item => [item.hash, item.split, [...item.labels].sort(), Boolean(item.excluded), ...(item.regions ? [item.regions.map(({ labelId, points }) => [labelId, points.map(({ x, y }) => [x, y])])] : []), ...(item.keypoints ? [item.keypoints.map(({ labelId, x, y }) => [labelId, x, y])] : []), ...(item.boxes ? [item.boxes.map(({ labelId, x, y, width, height }) => [labelId, x, y, width, height])] : [])]),
+    ...datasetDefinition(project),
+    samples: project.samples.map(item => [item.hash, item.split, [...item.labels].sort(), Boolean(item.excluded), ...sampleAnnotations(item)]),
   }));
+}
+
+export async function snapshotDataset(project: Project, hash: string): Promise<Omit<DatasetSnapshot, 'version'>> {
+  const definitionHash = await digest(JSON.stringify(datasetDefinition(project)));
+  const samples: DatasetSnapshot['samples'] = [];
+  for (let offset = 0; offset < project.samples.length; offset += 100) {
+    const batch = await Promise.all(project.samples.slice(offset, offset + 100).map(async item => ({
+      id: item.id,
+      hash: item.hash,
+      annotationHash: await digest(JSON.stringify([[...item.labels].sort(), ...sampleAnnotations(item)])),
+      split: item.split,
+      excluded: Boolean(item.excluded),
+    })));
+    samples.push(...batch);
+  }
+  return { hash, definitionHash, createdAt: date(), samples };
+}
+
+export function compareDatasetSnapshots(baseline: DatasetSnapshot, current: DatasetSnapshot) {
+  const before = new Map(baseline.samples.map(sample => [sample.id, sample]));
+  const labels = {
+    added: 'Added', removed: 'Removed', sourceChanged: 'Source changed', relabeled: 'Annotations changed',
+    splitChanged: 'Split changed', exclusionChanged: 'Exclusion changed',
+  };
+  const counts = { added: 0, removed: 0, sourceChanged: 0, relabeled: 0, splitChanged: 0, exclusionChanged: 0 };
+  const examples: Array<{ id: string; hash: string; changes: string[] }> = [];
+  let changedExamples = 0;
+  function record(sample: DatasetSnapshot['samples'][number], changes: Array<keyof typeof counts>) {
+    if (!changes.length) return;
+    for (const change of changes) counts[change]++;
+    changedExamples++;
+    if (examples.length < 100) examples.push({ id: sample.id, hash: sample.hash, changes: changes.map(change => labels[change]) });
+  }
+  for (const sample of current.samples) {
+    const previous = before.get(sample.id);
+    if (!previous) { record(sample, ['added']); continue; }
+    before.delete(sample.id);
+    const changes: Array<keyof typeof counts> = [];
+    if (sample.hash !== previous.hash) changes.push('sourceChanged');
+    if (sample.annotationHash !== previous.annotationHash) changes.push('relabeled');
+    if (sample.split !== previous.split) changes.push('splitChanged');
+    if (sample.excluded !== previous.excluded) changes.push('exclusionChanged');
+    record(sample, changes);
+  }
+  for (const sample of before.values()) record(sample, ['removed']);
+  return { counts, labels, examples, changedExamples, definitionChanged: baseline.definitionHash !== current.definitionHash };
 }
 
 export function datasetHealth(project: Project) {

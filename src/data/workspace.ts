@@ -121,7 +121,7 @@ export function useWorkspace() {
     if (!item || !current) return;
     destination.push(current);
     setHistoryCounter(count => count + 1);
-    void save({ ...item, runs: current.runs, shipped: current.shipped, updatedAt: new Date().toISOString() });
+    void save({ ...item, runs: current.runs, datasetSnapshots: current.datasetSnapshots, shipped: current.shipped, updatedAt: new Date().toISOString() });
   }
 
   async function add(project: Project) {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { backboneIds, defaultAugment, defaultConfig, defaultGraph, graphNodes, SCHEMA_VERSION, type Project } from '../domain';
+import { backboneIds, defaultAugment, defaultConfig, defaultGraph, graphNodes, maxDatasetSnapshots, SCHEMA_VERSION, type Project } from '../domain';
 
 const activation = z.enum(['linear', 'relu', 'sigmoid', 'tanh', 'softmax']);
 const key = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
@@ -95,10 +95,17 @@ const test = z.looseObject({
   id: key, name: z.string().max(1000), hash: hash.optional(), mime: z.string().max(100).optional(),
   row: z.array(z.string().max(8192)).max(49).optional(), expected: z.string().max(500),
 });
+const snapshot = z.object({
+  version: whole(1, Number.MAX_SAFE_INTEGER), createdAt: z.string().datetime(), hash, definitionHash: hash,
+  samples: z.array(z.object({ id: key, hash, annotationHash: hash, split, excluded: z.boolean() })).max(10_000)
+    .refine(items => new Set(items.map(item => item.id)).size === items.length, 'Snapshot example IDs must be unique.'),
+});
 const schema = z.looseObject({
   schemaVersion: z.literal(SCHEMA_VERSION), id: key, name: z.string().min(1).max(80), description: z.string().max(500),
   createdAt: z.string().datetime(), updatedAt: z.string().datetime(), task, labels,
   samples: z.array(sample).max(10_000), columns: z.array(column).max(49), target: z.string().max(100),
+  datasetSnapshots: z.array(snapshot).max(maxDatasetSnapshots)
+    .refine(items => items.every((item, index) => !index || item.version > items[index - 1].version), 'Snapshot versions must increase.').optional(),
   model, config, augment, graph, runs: z.array(run).max(200), tests: z.array(test).max(2000),
   assignment: z.object({ code: z.string().regex(/^1~[a-z]+~[0-9]{1,10}$/), seed: whole(0, 2147483600), datasetHash: hash }).optional(),
   archived: z.boolean().optional(), splitLocked: z.boolean(), guided: z.boolean().optional(), shipped: z.boolean().optional(),

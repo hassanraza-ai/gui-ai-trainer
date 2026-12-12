@@ -15,6 +15,7 @@ import { AssetImage, CameraCapture, useObjectUrl } from './media';
 import { TablePreprocessing } from './TablePreprocessing';
 import { BoxEditor } from './BoxEditor';
 import { DetectionDataset } from './DetectionDataset';
+import { DatasetVersions } from './DatasetVersions';
 import { RegionEditor } from './RegionEditor';
 import { PoseEditor } from './PoseEditor';
 import { landmarkNames, poseLimit } from '../pose/points';
@@ -461,6 +462,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
         </ul>
         {image && <button className="button small top-gap" disabled={!project.samples.length} onClick={() => setNearOpen(true)}>Check near-duplicates</button>}
       </section>
+      <DatasetVersions project={project} update={update} log={log} />
     </aside>
     {sample && <InspectSample key={sample.id} project={project} sample={sample} close={() => setInspected('')} update={update} clipboard={boxes} copy={copyBoxes}
       navigation={{ index: inspectionIndex, total: inspectionOrder.length, previous: neighbor(-1), next: neighbor(1) }} />}

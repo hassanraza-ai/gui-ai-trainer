@@ -89,3 +89,42 @@ test('recipe links restore settings without restoring rows or model weights', as
   await tabs.getByRole('button', { name: 'Ship', exact: true }).click();
   await expect(page.getByText('No checkpoint is available yet.')).toBeVisible();
 });
+
+test('compares dataset versions and restores history from a project backup', async ({ page }, testInfo) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: /Flower classifier/ }).click();
+  const tabs = page.getByRole('navigation', { name: 'Editor modes' });
+  const data = tabs.getByRole('button', { name: 'Data', exact: true });
+  await data.click();
+  const versions = page.getByRole('region', { name: 'Dataset versions' });
+  const save = versions.getByRole('button', { name: 'Save dataset version' });
+  await save.click();
+  await expect(versions.getByText(/Latest version v1/)).toBeVisible();
+  await save.click();
+  await expect(versions.getByRole('status')).toContainText('matches v1');
+
+  await page.getByRole('button', { name: /^Inspect / }).first().click();
+  const example = page.getByRole('dialog');
+  await example.getByLabel('Exclude from training and evaluation').check();
+  await example.getByRole('button', { name: 'Close dialog' }).click();
+  await save.click();
+  await expect(versions.getByText(/Latest version v2/)).toBeVisible();
+  const compare = versions.getByRole('list', { name: 'Changes between versions' });
+  await expect(compare.getByRole('listitem').filter({ hasText: 'Exclusion changed' })).toHaveText('Exclusion changed1');
+  await versions.getByText('Changed examples (1)', { exact: true }).click();
+  await expect(versions.getByRole('listitem').filter({ hasText: / · Exclusion changed/ })).toHaveCount(1);
+  await tabs.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(versions.getByText(/Latest version v2/)).toBeVisible();
+  await expect(compare.getByRole('listitem').filter({ hasText: 'Exclusion changed' })).toHaveText('Exclusion changed1');
+
+  await tabs.getByRole('button', { name: 'Ship', exact: true }).click();
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download project (.forja)', exact: true }).click();
+  const backup = testInfo.outputPath('history.forja');
+  await (await pending).saveAs(backup);
+  await page.locator('input[type=file][accept*=".forja"]').setInputFiles(backup);
+  await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();
+  await data.click();
+  await expect(versions.getByText(/Latest version v2/)).toBeVisible();
+  await expect(compare.getByRole('listitem').filter({ hasText: 'Exclusion changed' })).toHaveText('Exclusion changed1');
+});

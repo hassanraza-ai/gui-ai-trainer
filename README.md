@@ -159,6 +159,10 @@ npm run forja -- export --project trained.forja --format onnx
 
 Use `--output` to set a destination. Validation checks the manifest and stored asset hashes, and verifies ONNX conversion for supported checkpoints. ONNX takes preprocessed inputs. Read the checkpoint's `preprocess` manifest for feature order, scaling, and label order.
 
+## Dataset versions
+
+Use **Data → Save dataset version** to record the current dataset hash. Compare any two of the last 12 saved versions for added and removed examples, annotation changes, and split changes. Forge project backups carry the version history, including hashes for examples removed since a snapshot.
+
 ## Mobile authoring
 
 On a narrow screen, the editor keeps mode and undo controls in view while you scroll. Capture an image from **Data → Camera** to open it immediately for annotation. In the image library, **Previous example** and **Next example** keep you in the current search or filter while you label a set of images.

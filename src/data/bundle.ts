@@ -7,6 +7,7 @@ import { parseCheckpoint, parseProject, parseRecipe } from './schema';
 import { cleanText } from '../text/format';
 
 const maximum = 220 * 1024 ** 2;
+const datasetHistoryPath = 'dataset-versions.json';
 const json = (value: unknown) => strToU8(JSON.stringify(value, null, 2));
 
 export function projectAssets(project: Project) {
@@ -24,8 +25,9 @@ export async function exportBundle(project: Project, progress?: (message: string
   checkpoints: (runId: string) => db.checkpoints.where('runId').equals(runId).toArray(),
 }) {
   const entries: Record<string, Uint8Array> = Object.create(null);
-  const { tests, saveRevision: _saveRevision, ...metadata } = project;
+  const { tests, datasetSnapshots, saveRevision: _saveRevision, ...metadata } = project;
   entries['project.json'] = json({ ...metadata, tests: tests.map(({ row: _row, ...test }) => test) });
+  if (datasetSnapshots?.length) entries[datasetHistoryPath] = strToU8(JSON.stringify(datasetSnapshots));
   entries['assets/test-rows.json'] = json(Object.fromEntries(tests.flatMap(test => test.row ? [[test.id, test.row]] : [])));
   const code = project.graph.tableTransform || project.graph.tableExtension || project.runs.some(run =>
     run.preprocess?.kind === 'table' && (run.preprocess.customTransform || run.preprocess.transformExtension));
@@ -88,16 +90,19 @@ export function readBundle(bytes: Uint8Array, modelOnly = false, limit = maximum
   let total = 0;
   let count = 0;
   const entries = unzipSync(bytes, { filter: item => {
-    const safe = /^(project\.json|assets\/([a-f0-9]{64}|test-rows\.json)|runs\/[\w-]{1,128}\/\d{1,3}\/(checkpoint\.json|weights\.bin))$/.test(item.name);
+    const safe = item.name === datasetHistoryPath || /^(project\.json|assets\/([a-f0-9]{64}|test-rows\.json)|runs\/[\w-]{1,128}\/\d{1,3}\/(checkpoint\.json|weights\.bin))$/.test(item.name);
     if (!safe) return false;
+    if (item.name === datasetHistoryPath && item.originalSize > 44 * 1024 ** 2) throw new Error('The dataset version history is too large.');
     total += item.originalSize;
     if (++count > 14_000 || total > limit) throw new Error('The archive expands beyond the allowed size.');
     return true;
   } });
   if (!entries['project.json']) throw new Error('This archive does not contain a Forge project.');
   if (entries['project.json'].length > 20 * 1024 ** 2) throw new Error('The project manifest is too large.');
-  let project = parseProject(JSON.parse(strFromU8(entries['project.json'])));
-  if (modelOnly && (project.samples.length || project.tests.length || project.runs.length !== 1 ||
+  const manifest = JSON.parse(strFromU8(entries['project.json']));
+  const history = entries[datasetHistoryPath];
+  let project = parseProject(history ? { ...manifest, datasetSnapshots: JSON.parse(strFromU8(history)) } : manifest);
+  if (modelOnly && (project.samples.length || project.datasetSnapshots?.length || project.tests.length || project.runs.length !== 1 ||
       !project.runs[0].checkpoint || !project.runs[0].preprocess ||
       Object.keys(entries).some(path => path.startsWith('assets/')))) {
     throw new Error('The repository needs a Forge checkpoint package with one model.');

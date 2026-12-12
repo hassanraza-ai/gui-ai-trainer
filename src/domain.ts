@@ -141,6 +141,14 @@ export interface TestCase {
   row?: string[];
   expected: string;
 }
+export const maxDatasetSnapshots = 12;
+export interface DatasetSnapshot {
+  version: number;
+  createdAt: string;
+  hash: string;
+  definitionHash: string;
+  samples: Array<{ id: string; hash: string; annotationHash: string; split: Split; excluded: boolean }>;
+}
 export interface Project {
   schemaVersion: typeof SCHEMA_VERSION;
   id: string;
@@ -153,6 +161,7 @@ export interface Project {
   task: Task;
   labels: Label[];
   samples: Sample[];
+  datasetSnapshots?: DatasetSnapshot[];
   columns: Column[];
   target: string;
   model: ModelSpec;
