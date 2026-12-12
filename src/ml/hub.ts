@@ -1,5 +1,6 @@
 import { downloadFile, uploadFiles } from '@huggingface/hub';
 import { exportCheckpoint, importBundle } from '../data/bundle';
+import { publishingLicense } from '../data/publishing-license';
 import type { Checkpoint } from '../data/db';
 import type { Project, Run } from '../domain';
 import { completeOnnx, modelCard } from './exports';
@@ -15,12 +16,16 @@ export function modelRepository(raw: string) {
   return { type: 'model' as const, name };
 }
 
-export async function publishModel(repoName: string, accessToken: string, project: Project, run: Run, checkpoint: Checkpoint, signal: AbortSignal) {
+export async function publishModel(repoName: string, accessToken: string, project: Project, run: Run, checkpoint: Checkpoint,
+  licenses: { model: string; dataset: string }, signal: AbortSignal) {
   const repo = modelRepository(repoName);
+  const modelLicense = publishingLicense(licenses.model);
+  const datasetLicense = publishingLicense(licenses.dataset);
   const packaged = exportCheckpoint(project, run, checkpoint);
   const onnx = await completeOnnx(run, checkpoint);
   const content = (bytes: Uint8Array) => new Blob([Uint8Array.from(bytes).buffer], { type: 'application/octet-stream' });
-  const card = modelCard({ ...project, description: '' }, run);
+  const card = modelCard({ ...project, description: '' }, run) +
+    `\n- Model license reported by the publisher: ${modelLicense.name}\n- Training data license reported by the publisher: ${datasetLicense.name}\n`;
   const result = await uploadFiles({
     repo, accessToken, abortSignal: signal, useXet: false, useWebWorkers: false,
     commitTitle: 'Publish Forge checkpoint',

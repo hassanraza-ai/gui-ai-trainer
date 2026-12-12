@@ -93,3 +93,20 @@ test('keeps local training within the mobile budget and leaves Compute Bridge av
   await start.tap();
   await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
 });
+
+test('captures a camera burst and opens the first imported frame for labeling', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'New project', exact: true }).first().tap();
+  const create = page.getByRole('dialog', { name: 'New project' });
+  await create.getByLabel('Project name').fill('Mobile burst photos');
+  await create.getByRole('button', { name: 'Create project' }).tap();
+  await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).tap();
+  await page.getByRole('button', { name: 'Camera', exact: true }).tap();
+  const camera = page.getByRole('dialog', { name: 'Capture examples' });
+  await camera.getByRole('button', { name: 'Capture 5 frames' }).tap();
+  await expect(camera.getByRole('status')).toContainText('of 5 frames');
+  const inspected = page.getByRole('dialog', { name: /^camera-\d+-1\.png$/ });
+  await expect(inspected).toBeVisible();
+  await inspected.getByRole('button', { name: 'Next example' }).tap();
+  await expect(page.getByRole('dialog', { name: /^camera-\d+-[2-5]\.png$/ })).toBeVisible();
+});

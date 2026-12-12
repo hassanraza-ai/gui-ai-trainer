@@ -232,6 +232,15 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     }
   }
 
+  function importCameraFrames(blobs: Blob[]) {
+    setCamera(false);
+    const captureTime = Date.now();
+    void runImport(() => media(blobs.map((blob, index) => ({
+      name: blobs.length === 1 ? `camera-${captureTime}.png` : `camera-${captureTime}-${index + 1}.png`,
+      blob,
+    })), true));
+  }
+
   async function importText(entries: TextExample[]) {
     const data = await storeText(project, entries, index => setBusy(`Importing ${index} / ${entries.length} examples…`));
     if (data.items.length) update(value => ({ ...value, labels: data.labels, samples: [...value.samples, ...data.items] }));
@@ -561,7 +570,9 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       setRecording(false);
       void runImport(() => media([{ blob, name: `microphone-${Date.now()}.wav` }]));
     }} /></Modal>}
-    {camera && <Modal title="Capture examples" close={() => setCamera(false)}><CameraCapture capture={blob => { setCamera(false); void runImport(() => media([{ name: `camera-${Date.now()}.png`, blob }], true)); }} /></Modal>}
+    {camera && <Modal title="Capture examples" close={() => setCamera(false)}>
+      <CameraCapture capture={blob => importCameraFrames([blob])} captureBurst={importCameraFrames} />
+    </Modal>}
     {urlDialog && <Modal title="Import image URL" close={() => setUrlDialog(false)}><form className="form-stack" onSubmit={event => {
       event.preventDefault();
       setUrlDialog(false);

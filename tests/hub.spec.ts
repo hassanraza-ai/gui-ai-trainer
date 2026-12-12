@@ -53,11 +53,17 @@ test('publishes a checkpoint without project data and restores it from the Hub',
   await token.fill('hf_forgeTestToken');
   await expect(push.getByRole('button', { name: 'Publish model' })).toBeDisabled();
   expect(wrote).toHaveLength(0);
+  await expect(push.getByText('A license is unknown.', { exact: false })).toBeVisible();
+  await push.getByLabel('Model license').selectOption('apache-2.0');
+  await push.getByLabel('Training data license').selectOption('cc-by-nc-4.0');
+  await expect(push.getByText(/includes a noncommercial restriction/)).toBeVisible();
   await push.getByRole('checkbox').check();
   await push.getByRole('button', { name: 'Publish model' }).click();
   await expect(push.getByRole('link', { name: 'Open published files on Hugging Face' })).toBeVisible();
   await expect(token).toHaveValue('');
   expect([...received.keys()].sort()).toEqual(['forge/checkpoint.forja', 'forge/model-card.md', 'forge/model.onnx']);
+  expect(strFromU8(received.get('forge/model-card.md')!)).toContain('Model license reported by the publisher: Apache 2.0');
+  expect(strFromU8(received.get('forge/model-card.md')!)).toContain('Training data license reported by the publisher: CC BY-NC 4.0');
   const archived = unzipSync(received.get('forge/checkpoint.forja')!);
   const project = JSON.parse(strFromU8(archived['project.json']));
   expect(project.samples).toEqual([]);

@@ -106,7 +106,7 @@ To attach a standalone model to an existing GitHub Release, download ONNX from *
 
 ### Hugging Face model repositories
 
-Publish the selected checkpoint from **Ship → Publish to Hugging Face** using an existing model repository and a write token. Forge adds the ONNX model, model card, and restorable checkpoint to the repository's `forge/` folder. Training examples, saved test cases, and individual predictions stay in the local project. Tokens are used for the current request and cleared afterwards.
+Publish the selected checkpoint from **Ship → Publish to Hugging Face** using an existing model repository and a write token. Declare the model and training data licenses in the publish dialog. Forge adds the ONNX model, model card, and restorable checkpoint to the repository's `forge/` folder. Training examples, saved test cases, and individual predictions stay in the local project. Tokens are used for the current request and cleared afterwards.
 
 From the workspace, use **Import from Hugging Face** to open the published checkpoint as a local project. Add a read token for private repositories. [Hugging Face access tokens](https://huggingface.co/docs/hub/security-tokens)
 
@@ -174,7 +174,7 @@ In **Data → Dataset splits**, expand **Counts by label** to see how each class
 
 ## Mobile authoring
 
-On a narrow screen, the editor keeps mode and undo controls in view while you scroll. Capture an image from **Data → Camera** to open it immediately for annotation. In the image library, **Previous example** and **Next example** keep you in the current search or filter while you label a set of images.
+On a narrow screen, the editor keeps mode and undo controls in view while you scroll. In **Data → Camera**, capture one image or take a five-frame burst. Forge opens the first imported frame for annotation. In the image library, **Previous example** and **Next example** keep you in the current search or filter while you label a set of images.
 
 Phones and tablets can train a tabular MLP with up to 5,000 rows, 100,000 parameters, and a batch size of 16. Use a desktop or **Train → Compute Bridge** for larger models. AutoML runs on desktop browsers.
 

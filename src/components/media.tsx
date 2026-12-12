@@ -26,13 +26,19 @@ export function AssetImage({ hash, alt, className }: { hash: string; alt: string
   return url ? <img className={className} loading="lazy" src={url} alt={alt} /> : <span className={className} aria-label={alt}><FileImage size={22} /></span>;
 }
 
-export function CameraCapture({ capture, continuous = false }: { capture: (blob: Blob) => void; continuous?: boolean }) {
+export function CameraCapture({ capture, captureBurst, continuous = false }: {
+  capture: (blob: Blob) => void;
+  captureBurst?: (blobs: Blob[]) => void;
+  continuous?: boolean;
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const latestCapture = useRef(capture);
   const acquiredStream = useRef<MediaStream | undefined>(undefined);
+  const burst = useRef<AbortController | null>(null);
   const [error, setError] = useState('');
   const [isReady, setReady] = useState(false);
   const [isLive, setLive] = useState(false);
+  const [frames, setFrames] = useState<number | null>(null);
   useEffect(() => { latestCapture.current = capture; }, [capture]);
   useEffect(() => {
     let alive = true;
@@ -48,21 +54,50 @@ export function CameraCapture({ capture, continuous = false }: { capture: (blob:
     }).catch(() => { if (alive) setError('Camera access failed. Check browser permissions or upload an image.'); });
     return () => {
       alive = false;
+      burst.current?.abort();
       acquiredStream.current?.getTracks().forEach(track => track.stop());
       acquiredStream.current = undefined;
       if (element) element.srcObject = null;
     };
   }, []);
 
-  async function frame() {
+  function readFrame() {
     const element = video.current;
-    if (!element?.videoWidth) return;
+    if (!element?.videoWidth) throw new Error('The camera image is unavailable.');
     const canvas = document.createElement('canvas');
     canvas.width = element.videoWidth;
     canvas.height = element.videoHeight;
     canvas.getContext('2d')?.drawImage(element, 0, 0);
-    try { latestCapture.current(await canvasBlob(canvas)); }
+    return canvasBlob(canvas);
+  }
+
+  async function frame() {
+    if (!video.current?.videoWidth) return;
+    try { latestCapture.current(await readFrame()); }
     catch (cause) { setError(errorMessage(cause)); }
+  }
+
+  async function takeBurst() {
+    if (!captureBurst || burst.current) return;
+    const controller = new AbortController();
+    burst.current = controller;
+    setFrames(0);
+    try {
+      const blobs: Blob[] = [];
+      for (let index = 0; index < 5; index++) {
+        if (index) await new Promise(resolve => setTimeout(resolve, 400));
+        if (controller.signal.aborted) return;
+        blobs.push(await readFrame());
+        if (controller.signal.aborted) return;
+        setFrames(blobs.length);
+      }
+      captureBurst(blobs);
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(errorMessage(cause));
+    } finally {
+      burst.current = null;
+      if (!controller.signal.aborted) setFrames(null);
+    }
   }
 
   useEffect(() => {
@@ -74,9 +109,11 @@ export function CameraCapture({ capture, continuous = false }: { capture: (blob:
   return <div className="camera">
     {error ? <div className="camera-error" role="alert"><VideoOff size={21} /> {error}</div> : <>
       <video ref={video} autoPlay muted playsInline aria-label="Camera preview" onLoadedData={() => setReady(true)} />
-      <div className="row-actions"><button type="button" className="button" disabled={!isReady} onClick={() => { void frame(); }}><Camera size={16} /> Capture frame</button>
+      <div className="row-actions"><button type="button" className="button" disabled={!isReady || frames !== null} onClick={() => { void frame(); }}><Camera size={16} /> Capture frame</button>
+        {captureBurst && <button type="button" className="button" disabled={!isReady || frames !== null} onClick={() => { void takeBurst(); }}>Capture 5 frames</button>}
         {continuous && <button type="button" className="button" disabled={!isReady} aria-pressed={isLive} onClick={() => setLive(value => !value)}>{isLive ? 'Pause live predictions' : 'Start live predictions'}</button>}
       </div>
+      {frames !== null && <small role="status">Captured {frames} of 5 frames</small>}
     </>}
   </div>;
 }
