@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>Optional analytics</title>
+<body style="min-height: 2000px">
+<script>
+// Keep enhanced measurement listeners separate from the app's forms and content.
+const site = '/gui-ai-trainer/';
+const origin = 'https://hassanraza-ai.github.io';
+function start(event) {
+  if (location.origin !== origin || event.origin !== origin || event.source !== parent ||
+      parent === window || parent !== top || event.data !== 'allow-analytics' ||
+      ![site, site + 'index.html'].includes(parent.location.pathname)) return;
+  window.removeEventListener('message', start);
+  const id = 'G-SHWY9FXZK6';
+  window.dataLayer = [];
+  function gtag() { window.dataLayer.push(arguments); }
+  gtag('consent', 'default', {
+    analytics_storage: 'denied',
+    ad_storage: 'denied',
+    ad_user_data: 'denied',
+    ad_personalization: 'denied'
+  });
+  // Report the canonical page even when the tag reads the document directly.
+  history.replaceState(null, '', site);
+  document.title = site.slice(1, -1);
+  gtag('js', new Date());
+  gtag('config', id, {
+    page_location: origin + site,
+    page_title: 'gui-ai-trainer',
+    page_referrer: '',
+    allow_google_signals: false,
+    allow_ad_personalization_signals: false
+  });
+  const script = document.createElement('script');
+  script.src = 'https://www.googletagmanager.com/gtag/js?id=' + id;
+  script.async = true;
+  document.head.append(script);
+}
+window.addEventListener('message', start);
+</script>
+</html>
