@@ -178,6 +178,18 @@ export function projectModelInfo(project: Project, preprocess?: Preprocess) {
 
 }
 
+export function mobileTrainingError(project: Project, preprocess?: Preprocess) {
+  const mlpLayers = ['dense', 'dropout', 'batchnorm', 'activation'];
+  if (!project.task.startsWith('tabular-') || project.model.backbone ||
+      project.model.layers.some(layer => !layer.disabled && !mlpLayers.includes(layer.type))) {
+    return 'On phones and tablets, train a small tabular MLP locally. Use Compute Bridge or a desktop for other models.';
+  }
+  if (project.samples.length > 5000 || projectModelInfo(project, preprocess).params > 100_000) {
+    return 'Mobile training supports up to 5,000 rows and 100,000 model parameters. Use Compute Bridge or a desktop for larger runs.';
+  }
+  if (project.config.batchSize > 16) return 'Set Batch size to 16 or less for mobile training.';
+}
+
 export function headActivation(project: Pick<Project, 'task'>) {
   if (isRegression(project.task) || isDetection(project.task) || isSegmentation(project.task)) return 'linear';
   return isPose(project.task) || project.task === 'image-multilabel' ? 'sigmoid' : 'softmax';

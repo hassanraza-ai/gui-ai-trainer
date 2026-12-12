@@ -3,9 +3,11 @@ import type { Log } from '../App';
 import { db } from '../data/db';
 import { datasetHash, datasetHealth } from '../data/dataset';
 import { defaultAugment, errorMessage, isDetection, isSegmentation, isPose, uid, type Project, type Run, type SearchTrial } from '../domain';
-import { graphError, usesAugmentation } from './spec';
+import { graphError, mobileTrainingError, usesAugmentation } from './spec';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 import { searchCandidates } from './search';
+
+export const mobileSearchError = 'Run AutoML on a desktop. On phones and tablets you can train one small tabular model at a time.';
 
 type Apply = (id: string, apply: (project: Project) => Project, record?: boolean) => void;
 type SearchProgress = { id: string; projectId: string; started: number; total: number; current: number; stopping?: 'canceled' | 'budget' };
@@ -29,6 +31,8 @@ export async function getRunCheckpoint(run: Run) {
 }
 
 export function useTrainingSession(write: Apply, log: Log) {
+  const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const worker = useRef<Worker | null>(null);
   const lock = useRef(false);
   const searchController = useRef<AbortController | null>(null);
@@ -42,6 +46,11 @@ export function useTrainingSession(write: Apply, log: Log) {
 
   async function start(project: Project, requested?: Run, candidate?: TrialInput) {
     if (lock.current || (searchController.current && !candidate)) return;
+    if (mobile) {
+      const input = requested ? { ...project, config: requested.config, model: requested.model } : project;
+      const problem = mobileTrainingError(input, requested?.preprocess);
+      if (problem) { log(problem, 'error'); return; }
+    }
     lock.current = true;
     let run: Run | undefined;
     let activeWorker: Worker | undefined;
@@ -123,7 +132,7 @@ export function useTrainingSession(write: Apply, log: Log) {
         dispose();
       }
       activeWorker.onerror = event => fail(event.message || 'The training worker stopped unexpectedly.');
-      askWorker(activeWorker, { type: 'train', project: { ...input, runs: [], tests: [] }, run, resume: checkpoint });
+      askWorker(activeWorker, { type: 'train', project: { ...input, runs: [], tests: [] }, run, resume: checkpoint, mobile });
       await completion;
     } catch (error) {
       const message = errorMessage(error);
@@ -148,6 +157,7 @@ export function useTrainingSession(write: Apply, log: Log) {
 
   async function startSearch(project: Project, total: number, minutes: number) {
     if (lock.current || searchController.current || isDetection(project.task) || isSegmentation(project.task) || isPose(project.task)) return;
+    if (mobile) { log(mobileSearchError, 'error'); return; }
     const health = datasetHealth(project);
     const problem = graphError(project.graph) ?? (health.split.train < 2 ? 'Add at least two labeled training examples.' :
       !health.split.val ? 'Add labeled validation examples to rank trials.' : health.exactLeaks ? 'Resolve the reported split leak first.' : undefined);
@@ -190,7 +200,7 @@ export function useTrainingSession(write: Apply, log: Log) {
     return () => document.removeEventListener('visibilitychange', hidden);
   }, [context]);
 
-  return { context, message, fraction, backend, start, control, search, startSearch, stopSearch };
+  return { context, message, fraction, backend, mobile, start, control, search, startSearch, stopSearch };
 }
 
 export type TrainingSession = ReturnType<typeof useTrainingSession>;

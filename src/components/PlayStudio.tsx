@@ -6,6 +6,7 @@ import { audioAccept, canonicalClip, importClips } from '../audio/clips';
 import { AudioClip, Microphone } from './AudioClip';
 import { GradCamOverlay } from './GradCamOverlay';
 import { DetectedObjects } from './DetectedObjects';
+import { DemoRecording } from './DemoRecording';
 import { MaskOverlay } from './MaskOverlay';
 import { encodedImage, importImages, readRow } from '../data/dataset';
 import { errorMessage, isRegression, type Project, type Run, type TestCase, uid } from '../domain';
@@ -259,6 +260,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
       <section className="panel padding">
         <div className="section-title"><div><h2>{demo ? project.name : 'Model input'}</h2><p>{image ? 'Upload an image, try an example or use your camera.' : audio ? 'Upload a clip, try an example, or listen through your microphone.' : text ? 'Enter text or try an example. MiniLM uses the first 126 WordPieces.' : 'Enter feature values and see what the model predicts.'}</p></div>
           <button className="button small" onClick={() => setDemo(value => !value)}>{demo ? <Minimize size={15} /> : <Maximize size={15} />}{demo ? 'Exit demo' : 'Demo mode'}</button></div>
+        {demo && <DemoRecording name={project.name} />}
         {image ? <>
           <input type="file" hidden ref={file} accept="image/jpeg,image/png,image/webp,image/gif,image/bmp" onChange={event => {
             const chosen = event.target.files?.[0];

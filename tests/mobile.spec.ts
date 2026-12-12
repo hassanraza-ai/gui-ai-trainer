@@ -1,7 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { devices, expect, test } from '@playwright/test';
 
 test.use({
   hasTouch: true, isMobile: true, viewport: { width: 360, height: 740 }, permissions: ['camera'],
+  userAgent: devices['iPhone 13'].userAgent,
   launchOptions: {
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
@@ -58,4 +59,37 @@ test('authors a camera example and navigates a filtered batch on a narrow touchs
   await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test('keeps local training within the mobile budget and leaves Compute Bridge available', async ({ page }) => {
+  await page.goto('./');
+  const train = page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Train', exact: true });
+  const start = page.getByRole('button', { name: 'Train model', exact: true });
+  await page.getByRole('button', { name: /Shape sorter/ }).tap();
+  await train.tap();
+  await expect(start).toBeDisabled();
+  await expect(page.getByRole('status').filter({ hasText: 'train a small tabular MLP locally' })).toBeVisible();
+  await train.blur();
+  await page.keyboard.press('r');
+  await expect(page.getByRole('alert')).toContainText('train a small tabular MLP locally');
+  await page.getByRole('button', { name: 'Dismiss error' }).tap();
+  await expect(page.getByRole('button', { name: 'Compute Bridge', exact: true })).toBeEnabled();
+
+  await page.getByRole('button', { name: 'Forge workspace' }).tap();
+  await page.getByRole('button', { name: /Energy estimator/ }).tap();
+  await train.tap();
+  const batch = page.getByRole('spinbutton', { name: 'Batch size', exact: true });
+  await batch.fill('32');
+  await batch.press('Tab');
+  await expect(start).toBeDisabled();
+  await expect(page.getByText('Set Batch size to 16 or less for mobile training.', { exact: true })).toBeVisible();
+  await batch.fill('16');
+  await batch.press('Tab');
+  const epochs = page.getByRole('spinbutton', { name: 'Epochs', exact: true });
+  await epochs.fill('1');
+  await epochs.press('Tab');
+  await page.getByText('Advanced settings', { exact: true }).tap();
+  await page.getByRole('combobox', { name: 'Backend', exact: true }).selectOption('cpu');
+  await start.tap();
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
 });

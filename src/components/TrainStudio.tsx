@@ -4,8 +4,8 @@ import { Activity, ArrowRight, Cloud, Cpu, Gauge, Pause, Play, Square, Timer } f
 import { Empty, type Log, type UpdateProject } from '../App';
 import { datasetHealth } from '../data/dataset';
 import { formatBytes, isDetection, isRegression, isSegmentation, isPose, type Epoch, type Project, type Run, type TrainConfig } from '../domain';
-import type { TrainingSession } from '../ml/session';
-import { graphError, memoryLimit, projectModelInfo } from '../ml/spec';
+import { mobileSearchError, type TrainingSession } from '../ml/session';
+import { graphError, memoryLimit, mobileTrainingError, projectModelInfo } from '../ml/spec';
 import { MetricsChart } from './MetricsChart';
 import { NumberField } from './ModelBuilder';
 import { AssetImage } from './media';
@@ -75,7 +75,8 @@ export default function TrainStudio({ project, update, log, training, next, data
   const config = project.config;
   const health = datasetHealth(project);
   const estimate = projectModelInfo(project);
-  const blocked = graphError(project.graph) ?? (health.split.train < 2 ? (isDetection(project.task) ? 'Review at least two training images and draw a box for each class.' : 'Add at least two labeled training examples.') : estimate.error) ??
+  const mobileBlocked = training.mobile ? mobileTrainingError(project) : undefined;
+  const blocked = mobileBlocked ?? graphError(project.graph) ?? (health.split.train < 2 ? (isDetection(project.task) ? 'Review at least two training images and draw a box for each class.' : 'Add at least two labeled training examples.') : estimate.error) ??
     (estimate.memory > memoryLimit ? 'Reduce the batch size or model width to fit the training budget.' : undefined);
   const spatial = isDetection(project.task) || isSegmentation(project.task) || isPose(project.task);
   const regression = isRegression(run?.task ?? project.task);
@@ -90,6 +91,7 @@ export default function TrainStudio({ project, update, log, training, next, data
   ] : [{ label: 'Learning rate', color: '--purple', values: metrics.map(item => item.learningRate) }];
   const runningElsewhere = Boolean((training.context && !active) || (training.search && !search));
   const recoverable = run && !training.context && !training.search && ['running', 'paused', 'failed', 'stopped'].includes(run.status) && (run.checkpoint ?? 0) < run.config.epochs;
+  const resumeBlocked = recoverable && training.mobile ? mobileTrainingError({ ...project, model: run.model, config: run.config }, run.preprocess) : undefined;
   const remaining = active && run && latest ? ((1 - training.fraction) * run.config.epochs * latest.seconds) : undefined;
 
   function writeConfig(changes: Partial<TrainConfig>) {
@@ -110,17 +112,18 @@ export default function TrainStudio({ project, update, log, training, next, data
             <button className="button danger" disabled={active.status === 'stopping'} onClick={() => training.control('stop')}><Square size={15} /> {active.status === 'stopping' ? 'Stopping…' : 'Stop and keep best'}</button>
           </> : <>
             <button className="button primary" disabled={Boolean(blocked) || runningElsewhere} onClick={() => { setSelection(''); void training.start(project); }}><Play size={16} /> Train model</button>
-            {recoverable && <button className="button" onClick={() => { void training.start(project, run); }}>{run.checkpoint ? `Resume from epoch ${run.checkpoint}` : 'Restart interrupted run'}</button>}
+            {recoverable && <button className="button" disabled={Boolean(resumeBlocked)} onClick={() => { void training.start(project, run); }}>{run.checkpoint ? `Resume from epoch ${run.checkpoint}` : 'Restart interrupted run'}</button>}
           </>)}
           {!active && !search && <button className="button" onClick={() => setBridge(true)}><Cloud size={16} /> Compute Bridge</button>}
           {run?.checkpoint && <button className="button" onClick={next}>Evaluate checkpoint <ArrowRight size={15} /></button>}
         </div>
         {active && <><progress className="training-progress" value={training.fraction} max={1} aria-label="Training progress" /><div className="status-meta" role="status">{training.message}{remaining !== undefined && <span><Timer size={14} /> {remaining.toFixed(0)} s estimated left</span>}</div></>}
         {runningElsewhere && <p className="muted top-gap">A model is training in another project.</p>}
-        {blocked && !active && <p className="negative top-gap" role="status">{blocked} {health.split.train < 2 && <button className="text-button" onClick={data}>Open Data <ArrowRight size={14} /></button>}</p>}
+        {blocked && !active && <p className="negative top-gap" role="status">{blocked} {!mobileBlocked && health.split.train < 2 && <button className="text-button" onClick={data}>Open Data <ArrowRight size={14} /></button>}</p>}
+        {resumeBlocked && resumeBlocked !== blocked && <p className="negative top-gap" role="status">{resumeBlocked}</p>}
         {run?.error && <p className="negative top-gap">{run.error}</p>}
       </section>
-      {!spatial && <AutoML project={project} training={training} update={update} blocked={blocked ?? (!health.split.val ? 'Add labeled validation examples to rank trials.' : undefined)} />}
+      {!spatial && <AutoML project={project} training={training} update={update} blocked={training.mobile ? mobileSearchError : blocked ?? (!health.split.val ? 'Add labeled validation examples to rank trials.' : undefined)} />}
       <div className="stat-tiles">
         {[
           { name: 'Epoch', value: run ? `${latest?.epoch ?? 0}/${run.config.epochs}` : '—' },

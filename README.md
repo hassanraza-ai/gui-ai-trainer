@@ -163,9 +163,13 @@ Use `--output` to set a destination. Validation checks the manifest and stored a
 
 On a narrow screen, the editor keeps mode and undo controls in view while you scroll. Capture an image from **Data → Camera** to open it immediately for annotation. In the image library, **Previous example** and **Next example** keep you in the current search or filter while you label a set of images.
 
+Phones and tablets can train a tabular MLP with up to 5,000 rows, 100,000 parameters, and a batch size of 16. Use a desktop or **Train → Compute Bridge** for larger models. AutoML runs on desktop browsers.
+
 ## Browser support
 
 The training worker tries TensorFlow.js WebGL and falls back to CPU. Camera access and durable storage require a secure context such as HTTPS or localhost. The production site caches the editor and worker for offline use after the first successful load. Export backups for important projects because browser storage can be cleared or evicted.
+
+In a desktop browser with screen capture, open **Play → Demo mode → Record demo** and select the Forge tab. The recording stops after 30 seconds or when you stop sharing. Download the silent clip before leaving Demo mode.
 
 ## Development
 

@@ -158,6 +158,59 @@ test('an image template trains and saves checkpoints', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Evaluate checkpoint' })).toBeVisible();
 });
 
+test('records a silent demo and downloads the clip locally', async ({ page }) => {
+  await page.addInitScript(() => {
+    let attempts = 0;
+    Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {
+      value: async (options: DisplayMediaStreamOptions) => {
+        if (options.audio !== false) throw new Error('Demo capture must request video only.');
+        if (!attempts++) throw new DOMException('Test picker canceled', 'NotAllowedError');
+        const canvas = document.createElement('canvas');
+        canvas.width = 160;
+        canvas.height = 90;
+        const context = canvas.getContext('2d')!;
+        const stream = canvas.captureStream(20);
+        const [track] = stream.getVideoTracks();
+        let frames = 0;
+        const timer = setInterval(() => {
+          context.fillStyle = frames++ % 2 ? 'red' : 'blue';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          document.documentElement.dataset.demoFrames = String(frames);
+        }, 50);
+        const stop = track.stop.bind(track);
+        track.stop = () => {
+          clearInterval(timer);
+          stop();
+          document.documentElement.dataset.demoTrack = track.readyState;
+        };
+        return stream;
+      },
+    });
+  });
+  await openTemplate(page, 'Flower classifier');
+  await configureTraining(page, 1);
+  await page.getByRole('button', { name: 'Train model' }).click();
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Play', exact: true }).click();
+  await page.getByRole('button', { name: 'Demo mode' }).click();
+  const record = page.getByRole('button', { name: 'Record demo', exact: true });
+  await record.click();
+  await expect(page.getByRole('alert')).toContainText('Screen sharing was canceled or denied.');
+  await record.click();
+  await expect(page.getByRole('status').filter({ hasText: 'Recording video for up to 30 seconds.' })).toBeVisible();
+  await expect.poll(async () => Number(await page.locator('html').getAttribute('data-demo-frames'))).toBeGreaterThan(1);
+  await page.getByRole('button', { name: 'Stop recording' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-demo-track', 'ended');
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download recording' }).click();
+  const clip = await pending;
+  expect(clip.suggestedFilename()).toBe('flower-classifier-demo.webm');
+  const { readFile } = await import('node:fs/promises');
+  const bytes = await readFile(await clip.path());
+  expect(bytes.subarray(0, 4).toString('hex')).toBe('1a45dfa3');
+  expect(bytes.length).toBeGreaterThan(100);
+});
+
 test('a tabular run restores model and optimizer after reload', async ({ page }) => {
   await openTemplate(page, 'Flower classifier');
   await configureTraining(page, 20);

@@ -9,7 +9,7 @@ import { buildModel, layers, loadModel, restoreTrainingModel, saveModel, setBack
 import { backboneNames } from './backbones';
 import type { Extractor } from './backbone-runtime';
 import type { TextEncoderSession } from '../text/minilm';
-import { elements } from './spec';
+import { elements, mobileTrainingError } from './spec';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 import { gradCam } from './grad-cam';
 import type { DetectorExtractor } from '../detection/spatial';
@@ -135,7 +135,7 @@ async function releaseEncoders(encoders: Encoders | undefined) {
   await (encoders?.image?.release() ?? encoders?.text?.release() ?? encoders?.detector?.release());
 }
 
-async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu = false) {
+async function train(project: Project, run: Run, checkpoint?: Checkpoint, mobile = false, useCpu = false) {
   const backend = await setBackend(useCpu ? 'cpu' : run.config.backend);
   send({ type: 'state', status: 'running', message: `Preparing on TensorFlow.js ${backend === 'cpu' ? 'CPU' : 'WebGL'}`, backend });
   const aug = run.augment;
@@ -145,6 +145,10 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
     const prepared = await prepare(project, aug, message => send({ type: 'progress', message }), () => stopped, checkpoint?.progress?.preprocess ?? run.preprocess, encoders)
       .finally(() => releaseEncoders(encoders));
     const { preprocess, shape, samples, useAugment } = prepared;
+    if (mobile) {
+      const problem = mobileTrainingError(project, preprocess);
+      if (problem) throw new Error(problem);
+    }
     model = checkpoint ? await restoreTrainingModel(checkpoint, run) : buildModel(run.model, shape, outputSize(run.task, run.labels), run.task, run.config);
     const config = run.config;
     const detection = preprocess.kind === 'detection';
@@ -211,7 +215,7 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, useCpu
     const latest = (await db.checkpoints.where('runId').equals(run.id).sortBy('epoch')).at(-1) ?? checkpoint;
     send({ type: 'state', status: paused ? 'paused' : 'running', message: 'WebGL failed. Continuing on CPU.', backend: 'cpu' });
     if (latest?.progress) send({ type: 'restore', epoch: latest.epoch, metrics: latest.progress.metrics, bestEpoch: latest.progress.bestEpoch, preprocess: latest.progress.preprocess });
-    await train(project, run, latest, true);
+    await train(project, run, latest, mobile, true);
   } finally {
     model?.optimizer?.dispose();
     model?.dispose();
@@ -311,7 +315,7 @@ scope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
       stopped = false;
       paused = false;
       training = true;
-      void train(request.project, request.run, request.resume).catch(error => {
+      void train(request.project, request.run, request.resume, request.mobile).catch(error => {
         if (stopped) send({ type: 'finish', status: 'stopped', message: 'Training stopped.', predictions: [] });
         else send({ type: 'error', message: errorMessage(error) });
       }).finally(() => { training = false; });
