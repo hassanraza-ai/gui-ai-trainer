@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createTeamService } from '../services/team/service';
-import { applyReview, reviewBatch } from '../src/data/dataset-review';
-import { createProject, makeLabel } from '../src/domain';
+import { applyReview, reviewBatch, type ReviewAnnotation } from '../src/data/dataset-review';
+import { createProject, makeLabel, type Task } from '../src/domain';
 
 test('team service enforces membership, invitation, origin and recipe quotas', async () => {
   const database = new DatabaseSync(':memory:');
@@ -138,5 +138,59 @@ test('team service enforces membership, invitation, origin and recipe quotas', a
     assert.deepEqual(await (await call('/workspaces', 'viewer')).json(), { workspaces: [], recipeLimit: 1 });
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM recipes').get()!.count, 0);
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM review_samples').get()!.count, 0);
+  } finally { database.close(); }
+});
+
+test('spatial reviews merge separate annotations and reject stale edits to the same item', async () => {
+  const database = new DatabaseSync(':memory:');
+  const origin = 'https://forge.example.test';
+  const proxyKey = 'test-proxy-secret-not-used-for-deployment';
+  const service = createTeamService({ database, origin, proxyKey, recipeLimit: 3 });
+  async function call(path: string, method = 'GET', body?: unknown) {
+    return service(new Request(origin + '/api/team' + path, {
+      method, body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Forge-Subject': 'owner', 'X-Forge-Proxy-Key': proxyKey },
+    }));
+  }
+  try {
+    const { id } = await (await call('/workspaces', 'POST', { name: 'Spatial review' })).json();
+    const workspace = '/workspaces/' + id;
+    const tasks = ['object-detection', 'image-segmentation', 'image-pose'] satisfies Task[];
+    for (const task of tasks) {
+      const project = createProject(task, task);
+      const [first, second] = [makeLabel('first', 0), makeLabel('second', 1)];
+      project.labels = [first, second];
+      const { id: recipe } = await (await call(workspace + '/recipes', 'POST', { ...project, version: 1 })).json();
+      const review = workspace + '/reviews/' + recipe;
+      const hash = '2'.repeat(64);
+      const make = (index: number, x: number): ReviewAnnotation => {
+        const labelId = index === 1 ? first.id : second.id;
+        const id = String(index);
+        if (task === 'object-detection') return { kind: 'boxes', items: [{ id, labelId, x, y: 0.2, width: 0.1, height: 0.1 }] };
+        if (task === 'image-pose') return { kind: 'keypoints', items: [{ labelId, x, y: 0.2 }] };
+        return { kind: 'regions', items: [{ id, labelId, points: [{ x, y: 0.2 }, { x: x + 0.1, y: 0.2 }, { x, y: 0.3 }] }] };
+      };
+      const base = make(1, 0.2);
+      const empty = { hash, name: 'image.png', labels: [], split: 'train' as const };
+      const patch = (before: ReviewAnnotation | null, value: ReviewAnnotation) =>
+        call(review, 'PATCH', { key: 'annotation', hash, before, value });
+      assert.equal((await call(review, 'POST', { samples: [{ ...empty, annotation: base }] })).status, 200);
+      assert.deepEqual(await (await call(review + '?since=1')).json(), { revision: 1 });
+      assert.equal((await patch(base, make(1, 0.3))).status, 200);
+      const added = make(2, 0.5);
+      const next = { kind: base.kind, items: [...base.items, ...added.items] };
+      const merged = await (await call(review, 'PATCH', { key: 'annotation', hash, before: base, value: next })).json();
+      assert.deepEqual(merged.sample.annotation.items, [...make(1, 0.3).items, ...added.items]);
+      assert.equal((await patch(base, make(1, 0.6))).status, 409);
+      assert.equal((await call(review, 'PATCH', { hash, key: 'labels', before: [], value: [first.id] })).status, 400);
+      const local = { ...project, labels: [makeLabel('first', 0), makeLabel('second', 1)], samples: [{
+        ...empty, id: 'local', mime: 'image/png', bytes: 20, addedAt: new Date().toISOString(),
+      }] };
+      const stored = await (await call(review)).json();
+      const applied = applyReview(local, project, reviewBatch.parse(stored).samples);
+      assert.deepEqual(applied.samples[0].labels, local.labels.map(label => label.id));
+      assert.equal((await call(workspace + '/recipes/' + recipe, 'DELETE')).status, 204);
+    }
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM review_annotations').get()!.count, 0);
   } finally { database.close(); }
 });

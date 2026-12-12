@@ -1,14 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { createTeamService } from '../services/team/service';
 
-test('shares a recipe with a team and restores a local copy', async ({ page }) => {
-  test.skip(process.env.FORGE_TEST_TEAMS !== '1', 'The hosted team editor is enabled in its own build.');
+async function teamFixture(page: Page, initialSubject = '') {
   const database = new DatabaseSync(':memory:');
   const proxyKey = 'test-proxy-secret-not-used-for-deployment';
   const origin = 'http://127.0.0.1:4173';
   const service = createTeamService({ database, origin, proxyKey, recipeLimit: 1 });
-  let subject = '';
+  let subject = initialSubject;
   await page.route('**/api/team/**', async route => {
     const incoming = route.request();
     const headers = new Headers(incoming.headers());
@@ -21,11 +20,17 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await route.fulfill({ status: result.status, headers: Object.fromEntries(result.headers), body: Buffer.from(await result.arrayBuffer()) });
   });
 
+  return { database, signIn: (name: string) => { subject = name; } };
+}
+
+test('shares a recipe with a team and restores a local copy', async ({ page }) => {
+  test.skip(process.env.FORGE_TEST_TEAMS !== '1', 'The hosted team editor is enabled in its own build.');
+  const { database, signIn } = await teamFixture(page);
   try {
     await page.goto('./?team=1');
     const modal = page.getByRole('dialog', { name: 'Team workspaces' });
     await expect(modal.getByRole('link', { name: 'Sign in with SSO' })).toHaveAttribute('href', '/oauth2/start?rd=%2F%3Fteam%3D1');
-    subject = 'owner';
+    signIn('owner');
     await modal.getByRole('button', { name: 'Close dialog' }).click();
     await page.getByRole('button', { name: 'Team workspaces' }).click();
     await modal.getByLabel('Workspace name').fill('Education Lab');
@@ -76,7 +81,7 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await expect(example.getByRole('combobox', { name: 'Split', exact: true })).toHaveValue(nextSplit);
     await example.getByRole('button', { name: 'Close dialog' }).click();
 
-    subject = 'viewer';
+    signIn('viewer');
     await page.getByRole('button', { name: 'Forge workspace' }).click();
     await page.getByRole('button', { name: 'Team workspaces' }).click();
     await modal.getByLabel('Invite code', { exact: true }).fill(code);
@@ -102,5 +107,61 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await expect(page.getByRole('heading', { name: 'Team flower model' })).toBeVisible();
     await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'This dataset is empty' })).toBeVisible();
+  } finally { database.close(); }
+});
+
+test('draws shared boxes on a local image and applies them to the dataset', async ({ page }) => {
+  test.skip(process.env.FORGE_TEST_TEAMS !== '1', 'The hosted team editor is enabled in its own build.');
+  const { database } = await teamFixture(page, 'owner');
+  try {
+    await page.goto('./');
+    await page.getByRole('button', { name: 'Team workspaces', exact: true }).click();
+    const team = page.getByRole('dialog', { name: 'Team workspaces' });
+    await team.getByLabel('Workspace name').fill('Vision Lab');
+    await team.getByRole('button', { name: 'Create workspace' }).click();
+    await expect(team.getByRole('combobox', { name: 'Workspace' })).toContainText('Vision Lab');
+    await team.getByRole('button', { name: 'Close dialog' }).click();
+    await page.getByRole('button', { name: 'New project', exact: true }).click();
+    const create = page.getByRole('dialog', { name: 'New project' });
+    await create.getByLabel('Project name').fill('Shared detection');
+    await create.getByLabel('Task').selectOption('object-detection');
+    await create.getByRole('button', { name: 'Create project' }).click();
+    await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).click();
+    await page.getByRole('textbox', { name: 'New label name' }).fill('Valve');
+    await page.getByRole('button', { name: 'Add label' }).click();
+    const image = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 120;
+      canvas.getContext('2d')!.fillRect(30, 25, 60, 45);
+      return canvas.toDataURL('image/png').split(',')[1];
+    });
+    const choose = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Choose files' }).click();
+    await (await choose).setFiles({ name: 'scene.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') });
+    await expect(page.getByRole('button', { name: 'Inspect scene.png' })).toBeVisible();
+    await page.getByRole('button', { name: 'Search commands' }).click();
+    await page.getByRole('dialog', { name: 'Search commands' }).getByRole('button', { name: 'Team workspaces' }).click();
+    await team.getByRole('button', { name: 'Share current project recipe' }).click();
+    await team.getByRole('button', { name: 'Shared settings' }).click();
+    await team.getByText('Shared dataset review', { exact: true }).click();
+    const review = team.getByRole('region', { name: 'Shared dataset review' });
+    await review.getByRole('button', { name: 'Publish annotations and splits' }).click();
+    await review.getByRole('button', { name: 'Edit annotations for scene.png' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Shared annotations · scene.png' });
+    const frame = dialog.getByRole('group', { name: 'Box drawing area' });
+    await expect(frame.getByRole('img')).toBeVisible();
+    const rect = (await frame.boundingBox())!;
+    await page.mouse.move(rect.x + rect.width * 0.1, rect.y + rect.height * 0.2);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width * 0.6, rect.y + rect.height * 0.7, { steps: 4 });
+    await page.mouse.up();
+    await dialog.getByRole('button', { name: 'Save shared annotations' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(review.getByRole('row', { name: /^scene.png/ })).toContainText('1 boxes');
+    await review.getByRole('button', { name: 'Apply to local project' }).click();
+    await team.getByRole('button', { name: 'Close dialog' }).click();
+    await page.getByRole('button', { name: 'Inspect scene.png' }).click();
+    await expect(page.getByRole('button', { name: 'Select box 1, Valve' })).toBeVisible();
   } finally { database.close(); }
 });

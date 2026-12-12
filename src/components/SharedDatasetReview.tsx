@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import { applyReview, publishReview, reviewLimit, type ReviewPatch, type ReviewRecipe, type ReviewSample } from '../data/dataset-review';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { annotationKind, applyReview, publishReview, reviewLimit, type ReviewPatch, type ReviewRecipe, type ReviewSample } from '../data/dataset-review';
 import { errorMessage, isRegression, splitNames, type Project } from '../domain';
 import type { UpdateProject } from '../App';
 
 type RequestTeam = <T>(path: string, method?: string, value?: unknown) => Promise<T>;
 const pageSize = 15;
+const SpatialReview = lazy(() => import('./SharedSpatialReview'));
+const itemNames = { boxes: 'boxes', regions: 'regions', keypoints: 'landmarks' };
 
 export default function SharedDatasetReview({ path, recipe, project, update, readOnly, request }: {
   path: string; recipe: ReviewRecipe; project?: Project; update: UpdateProject; readOnly: boolean; request: RequestTeam;
@@ -17,9 +19,15 @@ export default function SharedDatasetReview({ path, recipe, project, update, rea
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [status, setStatus] = useState('');
+  const [selected, setSelected] = useState<ReviewSample>();
+  const [spatialProblem, setSpatialProblem] = useState('');
+  const savedRevision = useRef<number>(undefined);
   const changing = useRef(false);
   const revision = useRef(0);
   const local = project?.task === recipe.task ? project : undefined;
+  const localAssets = useMemo(() => new Map(local?.samples.filter(sample => !sample.excluded).map(sample => [sample.hash, sample])), [local?.samples]);
+  const kind = annotationKind(recipe.task);
+  const localImage = selected && localAssets.get(selected.hash);
 
   useEffect(() => {
     if (!open) return;
@@ -30,8 +38,11 @@ export default function SharedDatasetReview({ path, recipe, project, update, rea
       fetching = true;
       const start = revision.current;
       try {
-        const result = await request<{ samples: ReviewSample[] }>(path);
-        if (active && start === revision.current) setSamples(result.samples);
+        const result = await request<{ samples?: ReviewSample[]; revision: number }>(`${path}?since=${savedRevision.current ?? ''}`);
+        if (active && start === revision.current) {
+          if (result.samples) setSamples(result.samples);
+          savedRevision.current = result.revision;
+        }
       } catch (error) {
         if (active && start === revision.current) setProblem(errorMessage(error));
       } finally {
@@ -45,7 +56,7 @@ export default function SharedDatasetReview({ path, recipe, project, update, rea
     return () => { active = false; window.clearInterval(interval); };
   }, [open, path, request]);
 
-  async function change(operation: () => Promise<void>) {
+  async function change(operation: () => Promise<void>, onError = setProblem) {
     if (changing.current) return;
     changing.current = true;
     revision.current++;
@@ -53,28 +64,30 @@ export default function SharedDatasetReview({ path, recipe, project, update, rea
     setProblem('');
     setStatus('');
     try { await operation(); }
-    catch (error) { setProblem(errorMessage(error)); }
+    catch (error) { onError(errorMessage(error)); }
     finally { changing.current = false; setBusy(false); }
   }
 
+  async function patchSample(patch: ReviewPatch) {
+    const { sample } = await request<{ sample: ReviewSample }>(path, 'PATCH', patch);
+    setSamples(items => items.map(item => item.hash === sample.hash ? sample : item));
+  }
+
   function edit(patch: ReviewPatch) {
-    void change(async () => {
-      const { sample } = await request<{ sample: ReviewSample }>(path, 'PATCH', patch);
-      setSamples(items => items.map(item => item.hash === sample.hash ? sample : item));
-    });
+    void change(() => patchSample(patch));
   }
 
   const visible = samples.filter(sample => sample.name.toLowerCase().includes(filter.trim().toLowerCase()));
   const pages = Math.max(1, Math.ceil(visible.length / pageSize));
   const current = Math.min(page, pages);
-  const matches = local && samples.some(sample => local.samples.some(item => item.hash === sample.hash && !item.excluded));
+  const matches = samples.some(sample => localAssets.has(sample.hash));
 
   return <details onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>Shared dataset review</summary>
     {open && <section className="form-stack top-gap" aria-label="Shared dataset review">
-      <p className="muted">Review filenames, labels and splits. Example files and checkpoints remain on each member’s device.</p>
+      <p className="muted">Review filenames, labels, annotations and splits. Example files and checkpoints remain on each member’s device.</p>
       <div className="row-actions">
-        {!readOnly && !!local?.samples.length && <button className="button small" disabled={busy} onClick={() => {
+        {!readOnly && local && localAssets.size > 0 && <button className="button small" disabled={busy} onClick={() => {
           void change(async () => {
             const published = publishReview(local, recipe);
             if (published.length > reviewLimit) throw new Error(`Select a project with at most ${reviewLimit} examples for shared review.`);
@@ -82,7 +95,7 @@ export default function SharedDatasetReview({ path, recipe, project, update, rea
             setSamples((await request<{ samples: ReviewSample[] }>(path)).samples);
             setStatus(`${added} ${added === 1 ? 'example' : 'examples'} added to review.`);
           });
-        }}>Publish labels and splits</button>}
+        }}>{kind ? 'Publish annotations and splits' : 'Publish labels and splits'}</button>}
         {matches && <button className="button small" disabled={busy} onClick={() => {
           update(value => applyReview(value, recipe, samples));
           setStatus('Applied the review to matching local examples.');
@@ -91,11 +104,17 @@ export default function SharedDatasetReview({ path, recipe, project, update, rea
       {loading ? <small role="status">Opening dataset review…</small> : !samples.length ? <small className="muted">This review is empty.</small> : <>
         <label>Search review<input type="search" value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }} /></label>
         <div className="table-wrap"><table aria-label="Review examples">
-          <thead><tr><th scope="col">Example</th>{!isRegression(recipe.task) && <th scope="col">Labels</th>}<th scope="col">Split</th></tr></thead>
+          <thead><tr><th scope="col">Example</th>{!isRegression(recipe.task) && <th scope="col">{kind ? 'Annotations' : 'Labels'}</th>}<th scope="col">Split</th></tr></thead>
           <tbody>{visible.slice((current - 1) * pageSize, current * pageSize).map(sample => <tr key={sample.hash}>
             <th scope="row">{sample.name}</th>
             {!isRegression(recipe.task) && <td>
-              {readOnly ? recipe.labels.filter(label => sample.labels.includes(label.id)).map(label => label.name).join(', ') || 'Unlabeled'
+              {kind ? <div className="row-actions">
+                <span>{sample.annotation ? `${sample.annotation.items.length} ${itemNames[kind]}` : 'Unreviewed'}</span>
+                {localAssets.has(sample.hash) && <button className="button small" disabled={busy}
+                  aria-label={`${readOnly ? 'View' : 'Edit'} annotations for ${sample.name}`} onClick={() => {
+                    setSelected(sample); setSpatialProblem('');
+                  }}>{readOnly ? 'View' : 'Edit'}</button>}
+              </div> : readOnly ? recipe.labels.filter(label => sample.labels.includes(label.id)).map(label => label.name).join(', ') || 'Unlabeled'
                 : recipe.task === 'image-multilabel' ? <details><summary>{sample.labels.length} labels</summary>
                   {recipe.labels.map(label => <label className="checkline" key={label.id}>
                     <input type="checkbox" checked={sample.labels.includes(label.id)} disabled={busy} onChange={event => edit({
@@ -125,5 +144,16 @@ export default function SharedDatasetReview({ path, recipe, project, update, rea
       {status && <small role="status">{status}</small>}
       {problem && <small role="alert" className="negative">{problem}</small>}
     </section>}
+    {selected && kind && localImage && <Suspense fallback={<small role="status">Opening annotations…</small>}>
+      <SpatialReview shared={selected} local={localImage} labels={recipe.labels} kind={kind} readOnly={readOnly} busy={busy}
+        problem={spatialProblem} close={() => setSelected(undefined)} save={annotation => {
+          setSpatialProblem('');
+          void change(async () => {
+            await patchSample({ hash: selected.hash, key: 'annotation', before: selected.annotation ?? null, value: annotation });
+            setSelected(undefined);
+            setStatus('Shared annotations saved.');
+          }, setSpatialProblem);
+        }} />
+    </Suspense>}
   </details>;
 }

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { supportsDatasetReview } from '../data/dataset-review';
 import SharedDatasetReview from './SharedDatasetReview';
 import type { UpdateProject } from '../App';
 import { ModelLayerStack, NumberField } from './ModelLayerStack';
@@ -160,7 +159,7 @@ function SharedSettings({ path, role, close, project, update }: {
         </div>}
       </fieldset>
     </details>}
-    {recipe && supportsDatasetReview(recipe.task) && <SharedDatasetReview path={path.replace('/recipes/', '/reviews/')}
+    {recipe && <SharedDatasetReview path={path.replace('/recipes/', '/reviews/')}
       recipe={recipe} project={project} update={update} readOnly={role === 'viewer'} request={request} />}
     {problem && <small className="negative" role="alert">{problem}</small>}
   </section>;

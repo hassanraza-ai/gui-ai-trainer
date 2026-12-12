@@ -61,16 +61,18 @@ const preprocess = z.discriminatedUnion('kind', [
   z.looseObject({ kind: z.literal('table'), features: z.array(feature).min(1).max(48), inputSize: whole(1, 1024), customTransform: codeTransform.optional(), transformExtension: pinnedExtension.optional(),
     target: z.looseObject({ mean: finite, scale: finite.positive() }).optional() }),
 ]);
-const box = z.looseObject({
+export const boxAnnotation = z.looseObject({
   id: key, labelId: key, x: decimal(0, 1), y: decimal(0, 1),
   width: decimal(0, 1).positive(), height: decimal(0, 1).positive(),
 }).refine(value => value.x + value.width <= 1 + 1e-9 && value.y + value.height <= 1 + 1e-9, 'Boxes must fit inside the image.');
+export const landmarkAnnotation = z.object({ labelId: key, x: decimal(0, 1), y: decimal(0, 1) });
+export const regionAnnotation = z.object({ id: key, labelId: key,
+  points: z.array(z.object({ x: decimal(0, 1), y: decimal(0, 1) })).min(3).max(200),
+});
 const sample = z.looseObject({
-  boxes: z.array(box).max(300).optional(),
-  keypoints: z.array(z.object({ labelId: key, x: decimal(0, 1), y: decimal(0, 1) })).max(24).optional(),
-  regions: z.array(z.object({ id: key, labelId: key,
-    points: z.array(z.object({ x: decimal(0, 1), y: decimal(0, 1) })).min(3).max(200),
-  })).max(80).optional(),
+  boxes: z.array(boxAnnotation).max(300).optional(),
+  keypoints: z.array(landmarkAnnotation).max(24).optional(),
+  regions: z.array(regionAnnotation).max(80).optional(),
   id: key, hash, name: z.string().min(1).max(1000), mime: z.string().max(100), bytes: whole(0, 18 * 1024 ** 2),
   labels: z.array(key).max(128), split, excluded: z.boolean().optional(), addedAt: z.string().datetime(),
   width: whole(1, 36_000_000).optional(), height: whole(1, 36_000_000).optional(),

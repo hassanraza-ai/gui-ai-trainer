@@ -5,22 +5,22 @@ import { AssetImage } from './media';
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
-export function PoseEditor({ sample, labels, save }: { sample: Sample; labels: Label[]; save: (points: PosePoint[]) => void }) {
+export function PoseEditor({ sample, labels, save, readOnly = false }: { sample: Sample; labels: Label[]; save: (points: PosePoint[]) => void; readOnly?: boolean }) {
   const [selected, setSelected] = useState('');
   const points = sample.keypoints ?? [];
   const label = labels.find(item => item.id === selected) ?? labels[0];
   const existing = points.find(point => point.labelId === label?.id);
 
   function place(point: Point) {
-    if (!label) return;
+    if (readOnly || !label) return;
     save([...points.filter(item => item.labelId !== label.id), { labelId: label.id, ...point }]);
   }
 
   return <section className="form-stack" aria-label="Pose landmark editor">
-    <label>Landmark<select aria-label="Landmark" value={label?.id ?? ''} onChange={event => setSelected(event.target.value)}>
+    {!readOnly && <label>Landmark<select aria-label="Landmark" value={label?.id ?? ''} onChange={event => setSelected(event.target.value)}>
       {!labels.length && <option value="">Add a landmark in Data</option>}
       {labels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-    </select></label>
+    </select></label>}
     <div className="box-frame pose-editor" role="group" aria-label="Landmark placement area" onClick={event => {
       const frame = event.currentTarget.getBoundingClientRect();
       if (frame.width && frame.height) place({ x: clamp((event.clientX - frame.left) / frame.width), y: clamp((event.clientY - frame.top) / frame.height) });
@@ -29,7 +29,7 @@ export function PoseEditor({ sample, labels, save }: { sample: Sample; labels: L
       <PoseOverlay labels={labels} points={points} />
     </div>
     <small role="status">{points.length} of {labels.length} landmarks placed. Leave hidden landmarks unmarked.</small>
-    {label && <form key={`${label.id}/${existing?.x}/${existing?.y}`} className="form-stack" onSubmit={event => {
+    {label && !readOnly && <form key={`${label.id}/${existing?.x}/${existing?.y}`} className="form-stack" onSubmit={event => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       place({ x: clamp(Number(data.get('x')) / 100), y: clamp(Number(data.get('y')) / 100) });

@@ -1,9 +1,10 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { reviewBatch, reviewLimit, reviewPatch, reviewSample, supportsDatasetReview } from '../../src/data/dataset-review';
+import { annotationKind, reviewAnnotation, reviewBatch, reviewBytes, reviewLimit, reviewPatch, reviewSample, type ReviewAnnotation } from '../../src/data/dataset-review';
 import { model, parseRecipe } from '../../src/data/schema';
 
+import { AnnotationConflict, mergeAnnotations } from './annotation-merge';
 import { mergeModel, ModelConflict } from './model-merge';
 
 export type MarketplaceHandler = (request: Request, path: string, subject: string) => Promise<Response>;
@@ -87,6 +88,14 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
       hash TEXT NOT NULL, name TEXT NOT NULL, labels TEXT NOT NULL,
       split TEXT NOT NULL CHECK (split IN ('train', 'val', 'test')),
       PRIMARY KEY (recipe, hash)
+    );
+    CREATE TABLE IF NOT EXISTS review_revisions (
+      recipe TEXT PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE, revision INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS review_annotations (
+      recipe TEXT NOT NULL, hash TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (recipe, hash),
+      FOREIGN KEY (recipe, hash) REFERENCES review_samples(recipe, hash) ON DELETE CASCADE
     );
     CREATE TABLE IF NOT EXISTS invites (
       hash TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -200,45 +209,99 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
         const stored = database.prepare('SELECT data FROM recipes WHERE workspace = ? AND id = ?').get(workspace, item);
         if (!stored) throw new TeamError(404, 'Recipe not found.');
         const recipe = recipeData(JSON.parse(String(stored.data)));
-        if (!supportsDatasetReview(recipe.task)) throw new TeamError(400, 'This dataset task does not use shared label and split review.');
+        const kind = annotationKind(recipe.task);
+        const allowedLabels = new Set(recipe.labels.map(label => label.id));
         const canonicalLabels = (labels: string[]) => {
           const selected = recipe.labels.filter(label => labels.includes(label.id)).map(label => label.id);
-          if (labels.length !== selected.length || (recipe.task !== 'image-multilabel' && labels.length > 1)) {
+          if ((kind && labels.length) || labels.length !== selected.length || (recipe.task !== 'image-multilabel' && labels.length > 1)) {
             throw new TeamError(400, 'Choose labels defined in this shared recipe.');
           }
           return JSON.stringify(selected);
         };
-        const parseRow = (row: Record<string, unknown>) => reviewSample.parse({ ...row, labels: JSON.parse(String(row.labels)) });
+        function validateAnnotation(annotation: ReviewAnnotation) {
+          if (kind !== annotation.kind || annotation.items.some(shape => !allowedLabels.has(shape.labelId))) {
+            throw new TeamError(400, 'Use annotations and labels defined for this shared recipe.');
+          }
+          return annotation;
+        }
+        function writeAnnotation(hash: string, annotation: ReviewAnnotation) {
+          database.prepare(`INSERT INTO review_annotations VALUES (?, ?, ?)
+            ON CONFLICT(recipe, hash) DO UPDATE SET value = excluded.value`).run(item, hash, JSON.stringify(annotation));
+        }
+        function bumpReviewRevision() {
+          database.prepare(`INSERT INTO review_revisions VALUES (?, 1)
+            ON CONFLICT(recipe) DO UPDATE SET revision = revision + 1`).run(item);
+        }
+        function checkAnnotationBudget() {
+          const row = database.prepare('SELECT SUM(length(CAST(value AS BLOB))) AS bytes FROM review_annotations WHERE recipe = ?').get(item);
+          if (Number(row?.bytes) > reviewBytes) throw new TeamError(409, 'This review exceeds its shared annotation storage limit.');
+        }
+        const parseRow = (row: Record<string, unknown>) => reviewSample.parse({
+          ...row, labels: JSON.parse(String(row.labels)), annotation: row.annotation ? JSON.parse(String(row.annotation)) : undefined,
+        });
+        const reviewRows = `SELECT s.hash, s.name, s.labels, s.split, a.value AS annotation
+          FROM review_samples s LEFT JOIN review_annotations a ON s.recipe = a.recipe AND s.hash = a.hash
+          WHERE s.recipe = ?`;
         if (method === 'GET') {
-          const rows = database.prepare('SELECT hash, name, labels, split FROM review_samples WHERE recipe = ? ORDER BY name, hash').all(item);
-          return json({ samples: rows.map(parseRow) });
+          const since = new URL(request.url).searchParams.get('since');
+          const revision = Number(database.prepare('SELECT revision FROM review_revisions WHERE recipe = ?').get(item)?.revision ?? 0);
+          if (since === String(revision)) return json({ revision });
+          const rows = database.prepare(`${reviewRows} ORDER BY s.name, s.hash`).all(item);
+          return json({ samples: rows.map(parseRow), ...(since === null ? {} : { revision }) });
         }
         if (method === 'POST') {
-          const { samples } = reviewBatch.parse(await body(request, 512 * 1024));
+          const { samples } = reviewBatch.parse(await body(request, reviewBytes + 512 * 1024));
           return transaction(() => {
             requireRole(workspace, subject, 'editor');
             if (!database.prepare('SELECT 1 FROM recipes WHERE workspace = ? AND id = ?').get(workspace, item)) throw new TeamError(404, 'Recipe not found.');
             const statement = database.prepare('INSERT OR IGNORE INTO review_samples VALUES (?, ?, ?, ?, ?)');
             let added = 0;
-            for (const sample of samples) added += Number(statement.run(item, sample.hash, sample.name, canonicalLabels(sample.labels), sample.split).changes);
+            for (const sample of samples) {
+              const annotation = sample.annotation && validateAnnotation(sample.annotation);
+              const inserted = Number(statement.run(item, sample.hash, sample.name, canonicalLabels(sample.labels), sample.split).changes);
+              added += inserted;
+              if (inserted && annotation) writeAnnotation(sample.hash, annotation);
+            }
             const total = Number(database.prepare('SELECT COUNT(*) AS total FROM review_samples WHERE recipe = ?').get(item)!.total);
             if (total > reviewLimit) throw new TeamError(409, `A shared review supports up to ${reviewLimit} examples.`);
+            checkAnnotationBudget();
+            if (added) bumpReviewRevision();
             return json({ added, total });
           });
         }
-        const patch = reviewPatch.parse(await body(request));
+        const patch = reviewPatch.parse(await body(request, reviewBytes));
         return transaction(() => {
           requireRole(workspace, subject, 'editor');
-          const row = database.prepare('SELECT hash, name, labels, split FROM review_samples WHERE recipe = ? AND hash = ?').get(item, patch.hash);
+          const row = database.prepare(`${reviewRows} AND s.hash = ?`).get(item, patch.hash);
           if (!row) throw new TeamError(404, 'Review example not found.');
+          if (patch.key === 'annotation') {
+            const sample = parseRow(row);
+            if (patch.before) validateAnnotation(patch.before);
+            const proposed = validateAnnotation(patch.value);
+            try {
+              const annotation = reviewAnnotation.parse(mergeAnnotations(patch.before, proposed, sample.annotation));
+              if (JSON.stringify(annotation) !== row.annotation) {
+                writeAnnotation(patch.hash, annotation);
+                checkAnnotationBudget();
+                bumpReviewRevision();
+              }
+              return json({ sample: { ...sample, annotation } });
+            } catch (error) {
+              if (error instanceof AnnotationConflict) return json({ error: error.message, sample }, 409);
+              throw error;
+            }
+          }
           const current = row[patch.key];
           const before = patch.key === 'labels' ? canonicalLabels(patch.before) : patch.before;
           const next = patch.key === 'labels' ? canonicalLabels(patch.value) : patch.value;
           if (current !== before && current !== next) {
             return json({ error: 'Another editor changed this field.', sample: parseRow(row) }, 409);
           }
-          if (patch.key === 'labels') database.prepare('UPDATE review_samples SET labels = ? WHERE recipe = ? AND hash = ?').run(next, item, patch.hash);
-          else database.prepare('UPDATE review_samples SET split = ? WHERE recipe = ? AND hash = ?').run(next, item, patch.hash);
+          if (current !== next) {
+            if (patch.key === 'labels') database.prepare('UPDATE review_samples SET labels = ? WHERE recipe = ? AND hash = ?').run(next, item, patch.hash);
+            else database.prepare('UPDATE review_samples SET split = ? WHERE recipe = ? AND hash = ?').run(next, item, patch.hash);
+            bumpReviewRevision();
+          }
           return json({ sample: parseRow({ ...row, [patch.key]: next }) });
         });
       }

@@ -30,7 +30,7 @@ location /api/team/ {
     proxy_set_header X-Forge-Proxy-Key "REPLACE_WITH_THE_TEAM_PROXY_SECRET";
     proxy_set_header Cookie "";
     proxy_set_header Authorization "";
-    client_max_body_size 96k;
+    client_max_body_size 3m;
     proxy_pass http://127.0.0.1:8787;
 }
 

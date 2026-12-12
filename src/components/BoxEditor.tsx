@@ -11,9 +11,9 @@ function placement(box: Bounds) {
   return { left: fraction(box.x), top: fraction(box.y), width: fraction(box.width), height: fraction(box.height) };
 }
 
-export function BoxEditor({ sample, labels, save, clipboard, copy }: {
+export function BoxEditor({ sample, labels, save, clipboard, copy, readOnly = false }: {
   sample: Sample; labels: Label[]; save: (boxes: BoxAnnotation[]) => void;
-  clipboard: BoxAnnotation[] | undefined; copy: (boxes: BoxAnnotation[]) => void;
+  clipboard: BoxAnnotation[] | undefined; copy: (boxes: BoxAnnotation[]) => void; readOnly?: boolean;
 }) {
   const boxes = sample.boxes ?? [];
   const [labelId, setLabelId] = useState('');
@@ -30,7 +30,7 @@ export function BoxEditor({ sample, labels, save, clipboard, copy }: {
   }
 
   function begin(event: PointerEvent, box?: BoxAnnotation, side?: 'topLeft' | 'bottomRight') {
-    if (event.button !== 0 || !label || (!box && boxes.length >= 300)) return;
+    if (readOnly || event.button !== 0 || !label || (!box && boxes.length >= 300)) return;
     event.preventDefault();
     event.stopPropagation();
     frame.current!.setPointerCapture(event.pointerId);
@@ -54,7 +54,7 @@ export function BoxEditor({ sample, labels, save, clipboard, copy }: {
   }
 
   return <section className="form-stack" aria-label="Bounding box editor">
-    <div className="row-actions">
+    {!readOnly && <div className="row-actions">
       <label>Box class<select value={label?.id ?? ''} onChange={event => setLabelId(event.target.value)}>
         {!labels.length && <option value="">Add a class in Data</option>}
         {labels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -64,7 +64,7 @@ export function BoxEditor({ sample, labels, save, clipboard, copy }: {
         if (clipboard) save([...boxes, ...clipboard.filter(box => labels.some(item => item.id === box.labelId)).map(box => ({ ...box, id: uid() }))]);
       }}>Paste boxes</button>
       <button className="button small" disabled={boxes.length > 0 || sample.boxes !== undefined} onClick={() => save([])}>Mark as background</button>
-    </div>
+    </div>}
     <div className="box-frame" ref={frame} tabIndex={0} role="group" aria-label="Box drawing area"
       onPointerDown={event => begin(event)} onPointerMove={event => { if (drag) setDrag({ ...drag, now: point(event) }); }}
       onPointerUp={complete} onPointerCancel={() => setDrag(undefined)}
@@ -78,14 +78,14 @@ export function BoxEditor({ sample, labels, save, clipboard, copy }: {
         const current = box.id === active?.id;
         return <div className="box-outline" key={box.id} style={{ ...placement(drag?.id === box.id && draft ? draft : box), borderColor: name?.color }}>
           <button className="box-name" onPointerDown={event => event.stopPropagation()} onClick={() => setSelected(box.id)} aria-label={`Select box ${index + 1}, ${name?.name}`} aria-pressed={current}>{name?.name}</button>
-          {current && <><span className="box-corner nw" onPointerDown={event => begin(event, box, 'topLeft')} />
+          {current && !readOnly && <><span className="box-corner nw" onPointerDown={event => begin(event, box, 'topLeft')} />
             <span className="box-corner se" onPointerDown={event => begin(event, box, 'bottomRight')} /></>}
         </div>;
       })}
       {draft && !drag?.id && <span className="box-outline" style={{ ...placement(draft), borderColor: label?.color }} />}
     </div>
-    <small>{labels.length ? 'Drag to draw a box. Use 1–9 to choose a class. Select a box to resize its corners or edit its coordinates.' : 'Close this image and add a class in Data to draw boxes.'}</small>
-    {active && <fieldset className="form-stack"><legend>Selected box</legend>
+    {!readOnly && <small>{labels.length ? 'Drag to draw a box. Use 1–9 to choose a class. Select a box to resize its corners or edit its coordinates.' : 'Close this image and add a class in Data to draw boxes.'}</small>}
+    {active && !readOnly && <fieldset className="form-stack"><legend>Selected box</legend>
       <label>Assigned class<select value={active.labelId} onChange={event => save(boxes.map(box => box.id === active.id ? { ...box, labelId: event.target.value } : box))}>
         {labels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>

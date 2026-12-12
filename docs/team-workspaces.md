@@ -6,7 +6,7 @@ Shared recipe settings refresh while the panel is open. The panel shows how many
 
 Expand **Shared dataset review** to publish filenames, asset hashes, label assignments, and splits for up to 500 examples in a supported project. Editors can update labels and splits. Separate fields can be changed concurrently. Publishing again adds new examples and preserves reviews already saved.
 
-To apply the review, open a project with matching local assets, then select **Apply to local project**. Forge matches examples by content hash and labels by name. Locked test splits and excluded examples stay unchanged. The review supports classification and regression datasets. Example files and checkpoint weights stay local.
+To apply the review, open a project with matching local assets, then select **Apply to local project**. Forge matches examples by content hash and labels by name. Locked test splits and excluded examples stay unchanged. Review also supports detection boxes, segmentation regions, and pose landmarks. Open a shared example to draw on a matching local image. Changes to separate annotations merge. If another member edits the same annotation, reopen the example before trying again. Example files and checkpoint weights stay local.
 
 ## Hosting
 
