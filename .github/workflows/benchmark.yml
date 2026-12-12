@@ -1,0 +1,31 @@
+name: Measure Forge training performance
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  browser-benchmark:
+    runs-on: ubuntu-latest
+    env:
+      FORGE_BENCHMARK: '1'
+      RAYON_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- tests/benchmark.spec.ts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: forge-benchmark
+          path: test-results/**/forge-benchmark.json
+          if-no-files-found: error
