@@ -21,6 +21,16 @@ import { PoseOverlay } from './PoseOverlay';
 
 type Input = Blob | Record<string, string>;
 type Result = Extract<WorkerResponse, { type: 'prediction' }>;
+type TestOutcome = { label: string; passed: boolean };
+type TestResults = {
+  current: string;
+  baseline?: string;
+  outcomes: Record<string, TestOutcome>;
+  baselineOutcomes: Record<string, TestOutcome>;
+};
+
+const checkpointKey = (run?: Run) => run ? `${run.id}/${run.bestEpoch ?? run.checkpoint}` : undefined;
+const sortedLabels = (value: string) => value.split(',').map(part => part.trim().toLowerCase()).sort().join(',');
 
 function asLabel(run: Run, values: number[]) {
   if (isRegression(run.task)) return values[0].toFixed(3);
@@ -58,9 +68,11 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   const [demo, setDemo] = useState(false);
   const [working, setWorking] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [testsCompleted, setTestsCompleted] = useState(0);
   const [save, setSave] = useState(false);
   const [expected, setExpected] = useState('');
-  const [testResults, setTestResults] = useState<Record<string, { label: string; passed: boolean }>>({});
+  const [testBaselineId, setTestBaselineId] = useState('');
+  const [testResults, setTestResults] = useState<TestResults>();
   const [tolerance, setTolerance] = useState(1);
   const [localError, setLocalError] = useState('');
   const [adding, setAdding] = useState(false);
@@ -77,6 +89,10 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
   const imageUrl = useObjectUrl(image && input instanceof Blob ? input : undefined);
   const runsAvailable = run?.id;
   const checkpointEpoch = run?.bestEpoch ?? run?.checkpoint;
+  const testBaselines = runs.filter(item => item.id !== run?.id && item.task === run?.task && item.preprocess?.kind === run?.preprocess?.kind);
+  const testBaseline = testBaselines.find(item => item.id === testBaselineId);
+  const results = testResults?.current === checkpointKey(run) &&
+    testResults?.baseline === checkpointKey(testBaseline) ? testResults : undefined;
   const heat = explanation?.runId === run?.id && explanation?.epoch === checkpointEpoch ? explanation : undefined;
   const canExplain = imagePrep && !imagePrep.backbone && !run?.model.backbone &&
     run?.model.layers.some(layer => !layer.disabled && (layer.type === 'conv' || layer.type === 'depthwise'));
@@ -236,16 +252,32 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
     setCamera(false);
     setMicrophone(false);
     setLocalError('');
-    const outcomes: typeof testResults = {};
-    try {
+    setTestResults(undefined);
+    setTestsCompleted(0);
+    let completed = 0;
+    const current = checkpointKey(run)!;
+    const baseline = checkpointKey(testBaseline);
+    const total = project.tests.length * (baseline ? 2 : 1);
+    async function runTests(checkpoint: Run) {
+      const results: Record<string, TestOutcome> = {};
       for (const item of project.tests) {
-        const raw = item.hash ? await getAsset(item.hash) : rowValues(project, item.row ?? []);
-        const outcome = await predict(raw, run);
-        const label = asLabel(run, outcome.values);
-        const sorted = (value: string) => value.split(',').map(part => part.trim().toLowerCase()).sort().join(',');
-        outcomes[item.id] = { label, passed: isRegression(run.task) ? Math.abs(outcome.values[0] - Number(item.expected)) <= tolerance : sorted(label) === sorted(item.expected) };
-        setTestResults({ ...outcomes });
+        const input = item.hash ? await getAsset(item.hash) : rowValues(project, item.row ?? []);
+        const outcome = await predict(input, checkpoint);
+        const label = asLabel(checkpoint, outcome.values);
+        const passed = isRegression(checkpoint.task)
+          ? Math.abs(outcome.values[0] - Number(item.expected)) <= tolerance
+          : sortedLabels(label) === sortedLabels(item.expected);
+        results[item.id] = { label, passed };
+        completed++;
+        if (completed % 5 === 0 || completed === total) setTestsCompleted(completed);
       }
+      return results;
+    }
+    try {
+      const outcomes = await runTests(run);
+      if (testBaseline) setTestResults({ current, baseline, outcomes, baselineOutcomes: {} });
+      const baselineOutcomes = testBaseline ? await runTests(testBaseline) : {};
+      setTestResults({ current, baseline, outcomes, baselineOutcomes });
     } catch (error) { setLocalError(errorMessage(error)); }
     finally { liveBusy.current = false; setTesting(false); }
   }
@@ -333,12 +365,33 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
       </section>
       {!demo && !spatial && <section className="panel padding">
         <div className="section-title"><div><h2>Saved test cases</h2><p>Check whether a checkpoint still predicts the expected outputs.</p></div><button className="button" disabled={!project.tests.length || working || testing} onClick={() => { void testAll(); }}><FlaskConical size={16} /> {testing ? 'Running tests…' : 'Run all'}</button></div>
-        {regression && <label className="field top-gap">Numeric tolerance<input type="number" min={0} step="any" value={tolerance} onChange={event => setTolerance(Math.max(0, Number(event.target.value)))} /></label>}
+        {testing && <progress className="training-progress" aria-label="Test predictions completed" value={testsCompleted} max={project.tests.length * (testBaseline ? 2 : 1)} />}
+        {testBaselines.length > 0 && <label className="field top-gap">Compare tests with<select disabled={testing} value={testBaseline?.id ?? ''} onChange={event => {
+          setTestBaselineId(event.target.value);
+          setTestResults(undefined);
+        }}>
+          <option value="">Run selected checkpoint</option>
+          {testBaselines.map(item => <option value={item.id} key={item.id}>{item.name} · Epoch {item.bestEpoch ?? item.checkpoint}</option>)}
+        </select></label>}
+        {regression && <label className="field top-gap">Numeric tolerance<input type="number" min={0} step="any" value={tolerance} disabled={testing} onChange={event => {
+          setTolerance(Math.max(0, Number(event.target.value)));
+          setTestResults(undefined);
+        }} /></label>}
         {!project.tests.length ? <p className="muted">Try an example and save it as a test case.</p> :
-          <div className="test-list">{project.tests.map(item => <div className="project-row" key={item.id}><div><strong>{item.name}</strong><p className="muted">Expected {item.expected}{testResults[item.id] && ` · Returned ${testResults[item.id].label || 'no labels'}`}</p></div>
-            <div className="row-actions">{testResults[item.id] && <span className={testResults[item.id].passed ? 'tag positive' : 'tag negative'}>{testResults[item.id].passed ? 'Pass' : 'Fail'}</span>}
+          <div className="test-list">{project.tests.map(item => {
+            const current = results?.outcomes[item.id];
+            const baseline = results?.baselineOutcomes[item.id];
+            const change = current && baseline && (current.passed !== baseline.passed ? current.passed ? 'Fixed' : 'Regression' :
+              sortedLabels(current.label) !== sortedLabels(baseline.label) ? 'Output changed' : 'Same output');
+            return <div className="project-row" key={item.id}><div><strong>{item.name}</strong>
+              <p className="muted">Expected {item.expected}{current && ` · Returned ${current.label || 'no labels'}`}</p>
+              {baseline && <p className="muted">{testBaseline?.name} returned {baseline.label || 'no labels'} · {baseline.passed ? 'Pass' : 'Fail'}</p>}
+            </div>
+            <div className="row-actions">{current && <span className={current.passed ? 'tag positive' : 'tag negative'}>{current.passed ? 'Pass' : 'Fail'}</span>}
+              {change && <span className="tag">{change}</span>}
               <button className="icon-button" aria-label={`Remove ${item.name} test`} disabled={testing} onClick={() => update(value => ({ ...value, tests: value.tests.filter(test => test.id !== item.id) }))}><Trash2 size={16} /></button></div>
-          </div>)}</div>}
+          </div>;
+          })}</div>}
       </section>}
     </div>
     <aside className="flow-stack">
@@ -368,7 +421,7 @@ export default function PlayStudio({ project, update, log, next, train }: { proj
         </div>}
       </section>
       {!demo && <section className="panel padding form-stack"><h2>Checkpoint</h2>
-        <label>Trained run<select disabled={working || testing || explaining || camera || microphone} value={run.id} onChange={event => { setRunId(event.target.value); setResult(undefined); setExplanation(undefined); setTestResults({}); setInput(undefined); setTimeline([]); }}>
+        <label>Trained run<select disabled={working || testing || explaining || camera || microphone} value={run.id} onChange={event => { setRunId(event.target.value); setResult(undefined); setExplanation(undefined); setTestResults(undefined); setInput(undefined); setTimeline([]); }}>
           {runs.map(item => <option value={item.id} key={item.id}>{item.name} · Epoch {item.bestEpoch ?? item.checkpoint}</option>)}
         </select></label>
         <button className="button" onClick={next}>Export model <ArrowRight size={15} /></button>

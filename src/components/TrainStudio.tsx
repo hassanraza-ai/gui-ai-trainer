@@ -76,6 +76,8 @@ export default function TrainStudio({ project, update, log, training, next, data
   const health = datasetHealth(project);
   const estimate = projectModelInfo(project);
   const mobileBlocked = training.mobile ? mobileTrainingError(project) : undefined;
+  const smallerBatch = !active && !search && config.batchSize > 1 &&
+    (estimate.memory > memoryLimit || /out of memory|training budget|memory budget|allocation failed|array buffer allocation/i.test(run?.error ?? ''));
   const blocked = mobileBlocked ?? graphError(project.graph) ?? (health.split.train < 2 ? (isDetection(project.task) ? 'Review at least two training images and draw a box for each class.' : 'Add at least two labeled training examples.') : estimate.error) ??
     (estimate.memory > memoryLimit ? 'Reduce the batch size or model width to fit the training budget.' : undefined);
   const spatial = isDetection(project.task) || isSegmentation(project.task) || isPose(project.task);
@@ -123,6 +125,9 @@ export default function TrainStudio({ project, update, log, training, next, data
         {blocked && !active && <p className="negative top-gap" role="status">{blocked} {!mobileBlocked && health.split.train < 2 && <button className="text-button" onClick={data}>Open Data <ArrowRight size={14} /></button>}</p>}
         {resumeBlocked && resumeBlocked !== blocked && <p className="negative top-gap" role="status">{resumeBlocked}</p>}
         {run?.error && <p className="negative top-gap">{run.error}</p>}
+        {smallerBatch && <button className="button small top-gap" onClick={() => writeConfig({ batchSize: Math.floor(config.batchSize / 2) })}>
+          Set batch size to {Math.floor(config.batchSize / 2)}
+        </button>}
       </section>
       {!spatial && <AutoML project={project} training={training} update={update} blocked={training.mobile ? mobileSearchError : blocked ?? (!health.split.val ? 'Add labeled validation examples to rank trials.' : undefined)} />}
       <div className="stat-tiles">

@@ -229,6 +229,17 @@ test('forks learned weights into a separate run with new training settings', asy
   await expect(completed).toBeVisible({ timeout: 60_000 });
 
   const modes = page.getByRole('navigation', { name: 'Editor modes' });
+  await modes.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.getByRole('button', { name: 'Try an example' }).click();
+  await page.getByRole('button', { name: 'Save as test' }).click();
+  await page.getByRole('button', { name: 'Save test case', exact: true }).click();
+  const comparison = page.getByLabel('Compare tests with');
+  const parentOption = comparison.getByRole('option', { name: /^Run 01 · Epoch/ });
+  await comparison.selectOption(await parentOption.getAttribute('value') ?? '');
+  await page.getByRole('button', { name: 'Run all', exact: true }).click();
+  await expect(page.getByText('Same output', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Run 01 returned/)).toContainText('Pass');
+
   await modes.getByRole('button', { name: 'Ship', exact: true }).click();
   const saved = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download project (.forja)', exact: true }).click();

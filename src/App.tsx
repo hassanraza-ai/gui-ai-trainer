@@ -126,8 +126,10 @@ export function App() {
   const [query, setQuery] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(false);
+  const [logLevel, setLogLevel] = useState('all');
   const [showArchive, setShowArchive] = useState(false);
   const [logs, setLogs] = useState<{ message: string; level: string; at: string }[]>([]);
+  const visibleLogs = logLevel === 'all' ? logs : logs.filter(entry => entry.level === logLevel);
   const [error, setError] = useState('');
   const [remove, setRemove] = useState<Project>();
   const [clearData, setClearData] = useState(false);
@@ -383,8 +385,15 @@ export function App() {
     </main>}
 
     {project && consoleOpen && <section className="console-panel" aria-label="Console">
-      <div className="section-label">Activity log</div>
-      {logs.length ? logs.map((entry, index) => <div key={index} className={`log-line ${entry.level}`}><time>{entry.at}</time>{entry.message}</div>) : <p className="muted">Project events will appear here.</p>}
+      <div className="section-title">
+        <h2 className="section-label">Activity log</h2>
+        <select className="compact-select" aria-label="Log level" value={logLevel} onChange={event => setLogLevel(event.target.value)}>
+          <option value="all">All levels</option><option value="info">Information</option><option value="success">Success</option><option value="error">Errors</option>
+        </select>
+      </div>
+      {visibleLogs.length ? visibleLogs.map((entry, index) => <div key={index} className={`log-line ${entry.level}`}>
+        <time>{entry.at}</time><span>{entry.message}</span>
+      </div>) : <p className="muted">{logs.length ? 'No entries match this level.' : 'Project events will appear here.'}</p>}
     </section>}
     <footer className="statusbar">
       <div><HardDrive size={14} /> <span>On this device</span></div>

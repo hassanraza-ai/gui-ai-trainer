@@ -38,6 +38,16 @@ test('CSV and JSONL imports align columns and reject duplicate or malformed rows
   await (await malformed).setFiles({ name: 'invalid.jsonl', mimeType: 'application/jsonl', buffer: Buffer.from('{"x":7,"color":["pink"],"label":"A"}\n') });
   await expect(page.getByRole('alert')).toContainText('Column “color” on line 1');
   await page.getByRole('button', { name: 'Dismiss error' }).click();
+  await page.getByRole('button', { name: 'Console', exact: true }).click();
+  const console = page.getByRole('region', { name: 'Console' });
+  const level = console.getByLabel('Log level');
+  await level.selectOption('error');
+  await expect(console.getByText(/Column “color” on line 1/)).toBeVisible();
+  await expect(console.getByText(/6 rows imported/)).toHaveCount(0);
+  await level.selectOption('info');
+  await expect(console.getByText(/6 rows imported/)).toBeVisible();
+  await expect(console.getByText(/Column “color” on line 1/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Console', exact: true }).click();
   await expect(page.getByText(/^6 examples · Target/)).toBeVisible();
   const jsonLines = page.waitForEvent('filechooser');
   await choose.click();
