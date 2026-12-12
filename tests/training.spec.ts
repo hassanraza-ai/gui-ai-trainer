@@ -121,6 +121,14 @@ test('Play explains an image prediction and clears the overlay for a new input',
   await configureTraining(page, 3);
   await page.getByRole('button', { name: 'Train model' }).click();
   await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Evaluate checkpoint' }).click();
+  const inspector = page.getByRole('region', { name: 'Convolution filters' });
+  await inspector.getByRole('button', { name: 'Show learned filters' }).click();
+  const kernel = inspector.getByRole('table', { name: 'Learned kernel weights' });
+  await expect(kernel.getByRole('cell')).toHaveCount(9);
+  const original = await kernel.innerText();
+  await inspector.getByRole('combobox', { name: 'Filter', exact: true }).selectOption('1');
+  await expect(kernel).not.toHaveText(original);
   await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Play', exact: true }).click();
   await page.getByRole('button', { name: 'Try an example' }).click();
   await page.getByRole('button', { name: 'Show Grad-CAM' }).click();
@@ -244,6 +252,15 @@ test('comparison pairs validation and held-out results from two checkpoints', as
   await boundary.getByRole('button', { name: 'Plot decision boundary' }).click();
   await expect(boundary.getByRole('img', { name: /decision boundary grid/ })).toBeVisible();
   await expect(boundary.getByRole('list', { name: 'Grid cells by predicted class' }).getByRole('listitem')).toHaveCount(3);
+
+  const landscape = page.getByRole('region', { name: 'Loss landscape' });
+  await landscape.getByText('Advanced loss landscape').click();
+  await landscape.getByRole('button', { name: 'Plot validation loss' }).click();
+  await expect(landscape.getByRole('img', { name: 'Validation loss landscape' })).toBeVisible();
+  const [lowest, checkpointLoss, highest] = (await landscape.locator('dd').allTextContents()).map(Number);
+  expect(lowest).toBeLessThan(highest);
+  expect(checkpointLoss).toBeGreaterThanOrEqual(lowest);
+  expect(checkpointLoss).toBeLessThanOrEqual(highest);
 
   const evaluate = page.getByRole('button', { name: 'Evaluate test split' });
   await evaluate.click();

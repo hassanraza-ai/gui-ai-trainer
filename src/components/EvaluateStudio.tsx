@@ -1,3 +1,4 @@
+import { definitions } from '../data/glossary';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChartNoAxesCombined, Download, FlaskConical, Printer } from 'lucide-react';
 import Papa from 'papaparse';
@@ -23,6 +24,8 @@ const percent = (value: number) => `${(100 * value).toFixed(1)}%`;
 const fixed = (value: number | null) => value === null ? '—' : value.toFixed(3);
 
 const DecisionBoundary = lazy(() => import('./DecisionBoundary'));
+const FilterInspector = lazy(() => import('./FilterInspector'));
+const LossLandscape = lazy(() => import('./LossLandscape'));
 
 function stats(run: Run, predictions: Prediction[], threshold: number) {
   if (isPose(run.task)) {
@@ -167,19 +170,26 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
     <div className="flow-stack">
       <section className="panel padding">
         <div className="section-title"><div><h2>Evaluation summary</h2><p>{run.evaluatedOn === 'test' ? 'Held-out test split' : run.evaluatedOn === 'val' ? 'Validation split' : run.evaluatedOn === 'train' ? 'Training split' : 'Latest epoch preview'} · Checkpoint {best} · {examples.length} examples</p></div><button className="button primary" onClick={next}>Open Play <ArrowRight size={16} /></button></div>
-        {!examples.length ? <p className="muted">Predictions will appear when this checkpoint has been evaluated.</p> : <div className="stat-tiles">{stats(run, examples, threshold).map(item => <div className="panel stat-tile" key={item.label}><small>{item.label}</small><strong>{item.value}</strong></div>)}</div>}
+        {!examples.length ? <p className="muted">Predictions will appear when this checkpoint has been evaluated.</p> : <div className="stat-tiles">{stats(run, examples, threshold).map(item => <div className="panel stat-tile" key={item.label}><small title={definitions[item.label]}>{item.label}</small><strong>{item.value}</strong></div>)}</div>}
         {accuracy && examples.length > 0 && <div className="row-actions top-gap">
           {!multi && <span className="tag">Top-3 {percent(accuracy.topThree)}</span>}
           <span className="tag">Micro F1 {percent(accuracy.microF1)}</span><span className="tag">Weighted F1 {percent(accuracy.weightedF1)}</span>
           {!multi && <span className="tag">Calibration error {percent(accuracy.calibration)}</span>}
         </div>}
       </section>
+      {run.model.layers.some(layer => !layer.disabled && (layer.type === 'conv' || layer.type === 'depthwise')) &&
+        <Suspense fallback={<p role="status">Opening convolution filters…</p>}>
+          <FilterInspector key={`${run.id}:${best}`} run={run} />
+        </Suspense>}
       {comparison && <RunComparison run={run} baseline={comparison} group={group} threshold={threshold} />}
       {run.task === 'tabular-classification' && run.preprocess?.kind === 'table' &&
         run.preprocess.features.filter(feature => feature.kind === 'number').length >= 2 &&
         <Suspense fallback={<p role="status">Opening decision boundary…</p>}>
           <DecisionBoundary key={`${run.id}:${best}`} run={run} />
         </Suspense>}
+      {run.preprocess?.kind === 'table' && <Suspense fallback={<p role="status">Opening loss landscape…</p>}>
+        <LossLandscape key={`${run.id}:${best}`} project={project} run={run} />
+      </Suspense>}
       {run.preprocess?.kind === 'table' && <section className="panel padding form-stack" aria-label="Feature importance">
         <div className="section-title"><div><h2>Feature importance</h2><p>Measure how each shuffled column affects this checkpoint on validation rows.</p></div></div>
         <button className="button small" disabled={!!busy || !project.samples.some(sample => sample.split === 'val' && !sample.excluded)}
@@ -249,7 +259,7 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
         </section>}
         <section className="panel padding">
           <div className="section-title"><h2>Per-class metrics</h2><select className="compact-select" aria-label="Sort classes" value={labelSort} onChange={event => setLabelSort(event.target.value as typeof labelSort)}><option value="name">Class name</option><option value="support">Support</option><option value="recall">Lowest recall</option></select></div>
-          <div className="table-wrap"><table><thead><tr>{['Class', 'Examples', 'Precision', 'Recall', 'F1', ...(multi ? ['False positives', 'False negatives'] : [])].map(item => <th key={item} scope="col">{item}</th>)}</tr></thead><tbody>
+          <div className="table-wrap"><table><thead><tr>{['Class', 'Examples', 'Precision', 'Recall', 'F1', ...(multi ? ['False positives', 'False negatives'] : [])].map(item => <th key={item} scope="col" title={definitions[item]}>{item}</th>)}</tr></thead><tbody>
             {accuracy.perClass.map((item, index) => ({ ...item, label: run.labels[index] })).sort((a, b) => labelSort === 'support' ? b.support - a.support : labelSort === 'recall' ? a.recall - b.recall : a.label.name.localeCompare(b.label.name)).map(item =>
               <tr key={item.label.id}><th scope="row">{item.label.name}</th><td>{item.support}</td><td>{percent(item.precision)}</td><td>{percent(item.recall)}</td><td>{percent(item.f1)}</td>{multi && <><td>{item.falsePositive}</td><td>{item.falseNegative}</td></>}</tr>)}
           </tbody></table></div>

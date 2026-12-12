@@ -5,10 +5,12 @@ The browser baseline uses small trainable CNNs and MLPs. Seven locally generated
 | Area | Verification |
 | --- | --- |
 | Image training | Chromium trains Shape sorter and restores the project and checkpoint after reload. Chrome also completed the 12-epoch default template in 26 seconds with software-rendered WebGL, reaching 83.3% validation accuracy on the synthetic dataset. |
+| Model inspection | Chromium plots decision boundaries, measures permutation importance, inspects trained convolution kernels, and plots a tabular checkpoint’s validation loss landscape. |
+| Classroom | A browser test imports a student result, saves a grade, restores it after reload, and downloads the gradebook. |
 | Tabular training | Chromium pauses an MLP run, reloads the editor, and resumes from a checkpoint with optimizer state. |
 | Browser LoRA | Chromium software WebGPU trains the TinyStories-1M output adapter, reduces validation loss, and restores the exported adapter for text generation. |
 | Forge CLI | Node tests train from a CSV and labeled image folders, verify backed-up assets, and export a trained checkpoint to ONNX. |
-| Extensions and code nodes | Chromium verifies a curated importer and exporter, plus training and prediction with a sandboxed table transform restored from backup. Runtime tests cover network isolation and execution limits. |
+| Extensions and code nodes | Chromium verifies a curated importer and exporter, plus training and prediction with a sandboxed table transform restored from backup. The browser also trains with a version-pinned extension node and verifies that a checkpoint requires the installed release. Runtime tests cover network isolation and execution limits. |
 | Portable exports | Six original layer configurations and both transfer learning presets are compared to ONNX Runtime Web. CI checks the ONNX schema and executes the exported PyTorch packages. |
 | Pretrained transfer learning | Pinned timm sources match the ONNX extractors in the backbone build. Chromium trains a MobileNetV3-Small head, exports an ONNX model, and predicts offline with the cached backbone. On an Intel Core i5-4570, the synthetic 72-image test took 5.9 seconds for MobileNetV3-Small and 11.5 seconds for EfficientNet-Lite0, including local asset loading and three training epochs. |
 | Core workflow | Browser coverage includes image evaluation, model inference, test cases, a runnable static playground export, backup and restore, and offline inference. |
@@ -23,7 +25,7 @@ The browser baseline uses small trainable CNNs and MLPs. Seven locally generated
 
 The public application includes the local editor, training and evaluation, exports, notebook Compute Bridge, Hugging Face integrations, the grid-world lab, and classroom assignments. The optional hosted build adds team workspaces and paid template listings. Its code and deployment files are in this repository. [Team deployment](team-workspaces.md) · [Marketplace deployment](marketplace.md)
 
-Production SSO, Stripe Connect payments, and paid cloud GPU jobs need configured provider accounts and acceptance runs. The WebGPU prototype has not met the plan's real-hardware evidence gate. Browser WebGPU LoRA adapts the TinyStories output projection. Compute Bridge adapts SmolLM2 attention projections with PEFT. Full multiplayer editing across the model and dataset remains open. The registry supports declarative templates, signed tabular importers and run exporters. Project-local code nodes support tabular preprocessing. The hosted editor synchronizes selected recipe settings. [Runtime comparison](webgpu-spike.md) · [Plugin API](extensions.md) · [Collaboration spike](collaboration-spike.md)
+Production SSO, Stripe Connect payments, and paid cloud GPU jobs need configured provider accounts and acceptance runs. The WebGPU prototype has not met the plan's real-hardware evidence gate. Browser WebGPU LoRA adapts the TinyStories output projection. Compute Bridge adapts SmolLM2 attention projections with PEFT. Full multiplayer editing across the model and dataset remains open. The registry supports declarative templates, signed tabular importers, run exporters, and version-pinned preprocessing nodes. Project-local code nodes support tabular preprocessing. The hosted editor synchronizes selected recipe settings. [Runtime comparison](webgpu-spike.md) · [Plugin API](extensions.md) · [Collaboration spike](collaboration-spike.md)
 
 ## Release follow-up
 

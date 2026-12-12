@@ -366,3 +366,6 @@ select.compact-select { width: auto; max-width: 100%; }
 .boundary-x { grid-column: 2; }
 .boundary-label { display: inline-flex; align-items: center; gap: 8px; }
 .boundary-label > span { width: 12px; height: 12px; border-radius: 3px; }
+
+.kernel-table { width: auto; }
+.kernel-table td { min-width: 3.8em; text-align: center; font-variant-numeric: tabular-nums; }

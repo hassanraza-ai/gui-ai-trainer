@@ -343,6 +343,12 @@ scope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
       )).then(report => send({ type: 'boundary', report }))
         .catch(error => send({ type: 'error', message: errorMessage(error) }));
       break;
+    case 'landscape':
+      void import('./loss-landscape').then(({ lossLandscape }) => lossLandscape(
+        request.project, request.run, request.checkpoint,
+      )).then(report => send({ type: 'landscape', report }))
+        .catch(error => send({ type: 'error', message: errorMessage(error) }));
+      break;
     case 'score':
       void score(request).catch(error => send({ type: 'error', message: errorMessage(error) }));
       break;

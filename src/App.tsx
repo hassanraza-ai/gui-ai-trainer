@@ -255,6 +255,7 @@ export function App() {
     { name: 'Forge extensions', icon: Box, action: () => setDialog('extensions') },
     { name: 'Workspace home', icon: House, action: () => { close(); goHome(); } },
     { name: 'Settings', icon: Settings2, action: () => setDialog('settings') },
+    { name: 'Glossary', icon: CircleHelp, action: () => setDialog('glossary') },
     { name: 'Keyboard shortcuts', icon: CircleHelp, action: () => setDialog('help') },
     ...project ? modes.map(item => ({ name: `Go to ${modeLabels[item]}`, icon: modeIcons[item], action: () => { close(); show(item); } })) : [],
   ].filter(command => command.name.toLowerCase().includes(query.toLowerCase()));
@@ -369,6 +370,7 @@ export function App() {
         <button className="text-button" onClick={() => setDialog('lora')}>LoRA fine-tuning</button>
         <button className="text-button" onClick={() => setDialog('lessons')}>Guided lessons</button>
         <button className="text-button" onClick={() => setDialog('guide')}>Guide</button>
+        <button className="text-button" onClick={() => setDialog('glossary')}>Glossary</button>
         <button className="text-button" onClick={() => setDialog('privacy')}>Privacy</button>
         <button className="text-button" onClick={() => setDialog('terms')}>Terms</button>
         <a href="https://github.com/hassanraza-ai/gui-ai-trainer/issues">Feedback</a>
@@ -425,7 +427,7 @@ export function App() {
         }}>{resetting ? 'Clearing…' : 'Clear local workspace'}</button></div>
     </Modal>}
     {dialog === 'help' && <Modal title="Keyboard shortcuts" close={close}><dl className="shortcuts"><div><dt>Search commands</dt><dd><kbd>Ctrl / ⌘ K</kbd></dd></div><div><dt>Undo or redo edits</dt><dd><kbd>Ctrl / ⌘ Z</kbd> <kbd>Shift</kbd></dd></div><div><dt>Switch editor modes</dt><dd><kbd>1 – 6</kbd></dd></div><div><dt>Start training</dt><dd><kbd>R</kbd></dd></div><div><dt>Pause or resume training</dt><dd><kbd>Space</kbd></dd></div><div><dt>Show shortcuts</dt><dd><kbd>?</kbd></dd></div></dl></Modal>}
-    {(dialog === 'guide' || dialog === 'privacy' || dialog === 'terms') && <Modal title={helpPages[dialog].title} close={close}>
+    {(dialog === 'guide' || dialog === 'glossary' || dialog === 'privacy' || dialog === 'terms') && <Modal title={helpPages[dialog].title} close={close}>
       <p className="muted">{helpPages[dialog].description}</p>
       <div className="flow-stack top-gap">{helpPages[dialog].sections.map(([heading, body]) => <section className="help-section" key={heading}><h3>{heading}</h3><p>{body}</p></section>)}</div>
     </Modal>}

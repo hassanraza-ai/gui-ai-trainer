@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { errorMessage, type Run } from '../domain';
-import type { BoundaryReport, WorkerResponse } from '../ml/protocol';
-import { askWorker, getRunCheckpoint, newModelWorker } from '../ml/session';
+import { analyzeCheckpoint } from '../ml/analysis-session';
+import type { BoundaryReport } from '../ml/protocol';
 
 const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4 });
 
@@ -44,34 +44,26 @@ export default function DecisionBoundary({ run }: { run: Run }) {
   const [report, setReport] = useState<BoundaryReport>();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
-  const worker = useRef<Worker | null>(null);
-  useEffect(() => () => { worker.current?.terminate(); worker.current = null; }, []);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
 
   async function plot() {
-    if (worker.current) return;
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
     setFailure('');
     setReport(undefined);
-    let instance: Worker;
-    try { instance = newModelWorker(); }
-    catch (error) { setFailure(errorMessage(error)); return; }
-    worker.current = instance;
     setBusy(true);
-    function finish() {
-      if (worker.current !== instance) return;
-      worker.current = null;
-      instance.terminate();
-      setBusy(false);
-    }
     try {
-      const checkpoint = await getRunCheckpoint(run);
-      if (worker.current !== instance) return;
-      instance.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
-        if (data.type === 'boundary') { setReport(data.report); finish(); }
-        if (data.type === 'error') { setFailure(data.message); finish(); }
-      };
-      instance.onerror = () => { setFailure('The decision boundary worker stopped.'); finish(); };
-      askWorker(instance, { type: 'boundary', run, checkpoint, x, y });
-    } catch (error) { finish(); setFailure(errorMessage(error)); }
+      const analysis = await analyzeCheckpoint(run, checkpoint => ({
+        type: 'boundary', checkpoint, run, x, y,
+      }), controller.signal);
+      if (analysis.type === 'boundary') setReport(analysis.report);
+    } catch (error) { if (!controller.signal.aborted) setFailure(errorMessage(error)); }
+    finally {
+      active.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
   }
 
   return <section className="panel padding form-stack" aria-label="Decision boundary">

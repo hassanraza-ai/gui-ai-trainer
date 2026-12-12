@@ -1,3 +1,4 @@
+import { definitions } from '../data/glossary';
 import { lazy, Suspense, useState } from 'react';
 import { Activity, ArrowRight, Cloud, Cpu, Gauge, Pause, Play, Square, Timer } from 'lucide-react';
 import { Empty, type Log, type UpdateProject } from '../App';
@@ -26,7 +27,7 @@ function metricValue(value: number | null | undefined, ratio = false) {
 }
 
 function MetricTable({ metrics, scoreName, regression }: { metrics: Epoch[]; scoreName: string; regression: boolean }) {
-  return <div className="table-wrap"><table><thead><tr>{['Epoch', 'Loss', 'Val loss', scoreName, `Val ${scoreName}`, 'Examples/s', 'Learning rate'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+  return <div className="table-wrap"><table><thead><tr>{['Epoch', 'Loss', 'Val loss', scoreName, `Val ${scoreName}`, 'Examples/s', 'Learning rate'].map(label => <th key={label} scope="col" title={definitions[label]}>{label}</th>)}</tr></thead>
     <tbody>{metrics.slice().reverse().map(metric => <tr key={metric.epoch}><td>{metric.epoch}</td><td>{metricValue(metric.loss)}</td><td>{metricValue(metric.valLoss)}</td><td>{metricValue(metric.score, !regression)}</td><td>{metricValue(metric.valScore, !regression)}</td><td>{metric.samplesPerSecond.toFixed(0)}</td><td>{metric.learningRate.toPrecision(3)}</td></tr>)}</tbody></table></div>;
 }
 

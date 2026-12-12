@@ -1,0 +1,17 @@
+export const definitions: Readonly<Record<string, string>> = {
+  'Checkpoint': 'A saved set of model weights from a training run.',
+  'Epoch': 'One pass through the training examples.',
+  'Batch size': 'The number of examples processed before one optimizer update.',
+  'Learning rate': 'How strongly each optimizer update changes the trainable weights.',
+  'Loss': 'The error the optimizer tries to minimize.',
+  'Val loss': 'Loss measured on validation examples that did not update the weights.',
+  'Accuracy': 'The proportion of examples the classifier predicted correctly.',
+  'Precision': 'Among predictions of a class, the fraction that belong to that class.',
+  'Recall': 'Among examples of a class, the fraction the classifier found.',
+  'F1': 'The harmonic mean of precision and recall.',
+  'MAE': 'The average absolute difference between predicted and actual values.',
+  'RMSE': 'The square root of the average squared prediction error.',
+  'IoU': 'The intersection of predicted and expected regions divided by their union.',
+  'Dice': 'Twice the intersection of two masks divided by the sum of their areas.',
+  'Examples/s': 'How many training examples the selected backend processes per second.',
+};

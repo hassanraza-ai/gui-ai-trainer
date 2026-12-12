@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, CheckCircle2, Circle, X } from 'lucide-react';
+import { definitions } from '../data/glossary';
 import { modeLabels, type Mode, type Project } from '../domain';
 
 export function Guide({ project, show, dismiss }: { project: Project; show: (mode: Mode) => void; dismiss: () => void }) {
@@ -34,19 +35,24 @@ export const helpPages = {
     title: 'Forge guide',
     description: 'Train and export a model in your browser.',
     sections: [
-      ['Start', 'Choose one of the five sample projects or start a blank image or tabular project. Sample data is generated locally.'],
+      ['Start', 'Choose a sample project or start with a blank project. Sample data is generated locally.'],
       ['Data', 'Import labeled folders, ZIP archives, webcam frames, or a CSV. Review the labels, create training and validation splits, and reserve a test split before training.'],
       ['Design and Train', 'Choose a preset or edit the layer stack. Start a run and watch the learning curves. Forge keeps each run’s latest checkpoint and three best checkpoints.'],
       ['Evaluate and Play', 'Check the confusion matrix or residuals. Try a camera frame, an uploaded image, or editable table features. Save examples to compare model versions.'],
       ['Ship', 'Download model files, a project backup, or a recipe link that includes project settings and labels.'],
     ],
   },
+  glossary: {
+    title: 'Glossary',
+    description: 'Terms used when designing, training, and evaluating a Forge model.',
+    sections: Object.entries(definitions),
+  },
   privacy: {
     title: 'Privacy',
     description: 'How Forge handles workspace data.',
     sections: [
-      ['Local workspace', 'Projects, images, table rows, and checkpoints are stored in the current browser profile. Forge does not send those files to a training or analytics server. Backups are generated and downloaded on this device.'],
-      ['Network access', 'The site host receives normal requests for application files. If you choose to import an image by URL, your browser contacts the image host. A shared recipe reveals its settings and label names to recipients.'],
+      ['Local workspace', 'Projects, images, table rows, and checkpoints are stored in the current browser profile. The local workflow trains on this device and creates backups here.'],
+      ['Network access', 'The site host receives normal requests for application files. Image URLs and dataset imports contact their hosts. When you choose a remote training or publishing option, Forge shows what data or artifacts the provider will receive. Shared recipes reveal their settings and label names to recipients.'],
       ['Permissions and retention', 'Camera and microphone access starts when you use the corresponding capture or live prediction tool. Deleting a project removes its local record and checkpoints. Clearing site data removes the remaining local workspace and cached application files.'],
     ],
   },

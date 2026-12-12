@@ -9,6 +9,8 @@ export type BoundaryReport = {
   x: string; y: string; rangeX: [number, number]; rangeY: [number, number]; steps: number; cells: number[];
 };
 
+export type LossLandscapeReport = { steps: number; radius: number; values: number[]; samples: number; kernel: string };
+
 export type Heatmap = { width: number; height: number; values: Float32Array };
 
 export type WorkerRequest =
@@ -19,6 +21,7 @@ export type WorkerRequest =
   | { type: 'predict'; id: number; run: Run; input: Blob | Record<string, string>; checkpoint: Checkpoint; explainClass?: number }
   | { type: 'importance'; project: Project; run: Run; checkpoint: Checkpoint }
   | { type: 'boundary'; run: Run; checkpoint: Checkpoint; x: string; y: string }
+  | { type: 'landscape'; project: Project; run: Run; checkpoint: Checkpoint }
   | { type: 'score'; project: Project; run: Run; checkpoint: Checkpoint };
 
 export type WorkerResponse =
@@ -31,5 +34,6 @@ export type WorkerResponse =
   | { type: 'error'; message: string; id?: number }
   | { type: 'prediction'; id: number; values: number[]; milliseconds: number; backend: string; heatmap?: Heatmap; objects?: Prediction['objects']; mask?: number[] }
   | { type: 'boundary'; report: BoundaryReport }
+  | { type: 'landscape'; report: LossLandscapeReport }
   | { type: 'score'; predictions: Prediction[] }
   | { type: 'importance'; report: FeatureImportance };
