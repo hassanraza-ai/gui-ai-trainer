@@ -1350,7 +1350,7 @@ forja validate --project ./project.json
 - **Local-first:** datasets, models, and metrics stay in the browser by default.
 - **Local training:** users can train models without an account or a dataset upload.
 - **Explicit consent for cloud:** the Compute Bridge shows exactly what will be sent and where; default is off.
-- **Optional usage analytics:** disclose the provider and events before asking users to opt in. Exclude dataset content, labels, file names, prompts, and model weights.
+- **Page measurement:** the GitHub Pages site uses cookieless Google Analytics by default. The Analytics control saves an opt-out across these sites in this browser. Ask before collecting additional usage events. Exclude dataset content, labels, file names, prompts, and model weights.
 - **Crash reports:** opt-in; scrub URLs and file paths; no screenshots by default.
 - **Data export/delete:** "Export all data" and "Delete all local data" in settings; deleting is immediate and verified.
 
@@ -1412,7 +1412,7 @@ X-Content-Type-Options: nosniff
 
 - Terms of Service and Acceptable Use Policy (no illegal content, no non-consensual imagery, no medical/legal advice claims).
 - Because v1 is local and serverless, the operator does not receive user content; still publish a clear privacy policy.
-- GDPR/CCPA: no personal data collected by default; if telemetry is added, provide a lawful basis and deletion.
+- GDPR/CCPA: document the lawful basis and deletion process for analytics. Google receives the page path, device information and IP address.
 - Export control / sanctions: not applicable to a local tool, but model licenses may have restrictions; surface them.
 - GitHub Pages ToS: not for commercial SaaS; see §8.9.
 
@@ -1480,7 +1480,7 @@ X-Content-Type-Options: nosniff
 
 ### 13.7 Telemetry and error reporting
 
-- **Opt-in** at first run, off by default.
+- **App events and error reports** require opt-in. See section 12.1 for hosted page measurement.
 - Events: app opened, template chosen, training started/completed/failed, export format, backend, device class (not exact model), error code.
 - Never: dataset content, labels, file names, prompts, model weights, IP addresses (or truncate/anonymize).
 - Document the analytics provider, the data it receives, and how long it retains that data.
@@ -1719,7 +1719,7 @@ The goal of the first 10 days is not a polished product. It is to **retire the t
 | 7 | Compute Bridge | Colab / Modal / both | Colab first | ML eng | Phase 1 |
 | 8 | Mobile | None / play-only / full | Play-only in v1 | Design | Phase 1 |
 | 9 | Plugin API | Now / v2 / never | v2 | Eng | Phase 2 |
-| 10 | Telemetry | None / opt-in / opt-out | Opt-in only | Product | Phase 1 |
+| 10 | Telemetry | None / opt-in / opt-out | Opt-out for hosted page measurement, opt-in for app events | Product | Phase 1 |
 | 11 | Graph vs. wizard default | Graph first / wizard first | Wizard first, graph as advanced | Design | Phase 0 |
 | 12 | Marketplace | Curated / open / none | Curated in v2 | Product | Phase 3 |
 

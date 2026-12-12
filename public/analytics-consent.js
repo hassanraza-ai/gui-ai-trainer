@@ -1,4 +1,3 @@
-// Load analytics only for this page visit, after an adult explicitly opts in.
 (() => {
   const site = '/gui-ai-trainer/';
   if (window !== window.top || location.protocol !== 'https:' || !location.hostname.endsWith('.github.io') ||
@@ -21,57 +20,88 @@
     </style>
     <button id="toggle" aria-expanded="false" aria-controls="choices">Analytics</button>
     <section id="choices" aria-label="Analytics preferences" hidden>
-      <strong>Optional analytics for adults</strong>
-      <p>Help improve this site by letting Google Analytics measure this visit.
-      Google receives device information, your IP address and the site name. Analytics cookies and
+      <strong>Cookieless page measurement</strong>
+      <p>When on, Google Analytics automatically counts page visits. Google receives
+      the page path, device information and your IP address. Analytics cookies and
       advertising features are disabled.</p>
-      <p>If you’re under 18, keep analytics off. You can change your choice here at any time.
-      Permission ends when this page reloads.</p>
+      <p id="status">Turning this off stops future measurement across these GitHub Pages
+      sites in this browser. Your choice is saved locally.</p>
       <p><a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noreferrer">How Google uses data</a></p>
-      <button id="off">Keep off</button>
-      <button id="on">I’m 18+ and agree</button>
+      <button id="action">Turn off</button>
     </section>`;
   document.body.append(host);
 
+  const key = 'pages.analytics.disabled';
   const toggle = root.getElementById('toggle');
   const choices = root.getElementById('choices');
-  const off = root.getElementById('off');
-  const on = root.getElementById('on');
+  const action = root.getElementById('action');
+  const status = root.getElementById('status');
+  const privateMode = navigator.globalPrivacyControl === true || navigator.doNotTrack === '1';
   let frame;
+
   function show(open) {
     choices.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
-    if (open) off.focus();
-    else toggle.focus();
+    if (!open) toggle.focus();
+    else if (!action.hidden) action.focus();
   }
   toggle.onclick = () => show(choices.hidden);
   root.addEventListener('keydown', event => {
     if (event.key === 'Escape') show(false);
   });
-  on.onclick = () => {
-    if (frame) return;
-    frame = document.createElement('iframe');
-    frame.hidden = true;
-    frame.referrerPolicy = 'no-referrer';
-    frame.src = site + 'analytics.html';
-    frame.onload = () => frame?.contentWindow.postMessage('allow-analytics', location.origin);
-    root.append(frame);
-    toggle.textContent = 'Analytics on';
-    off.textContent = 'Turn off';
-    on.hidden = true;
-    show(false);
-  };
-  function stop() {
-    if (!frame) return;
-    frame.remove();
-    frame = null;
-    toggle.textContent = 'Analytics';
-    off.textContent = 'Keep off';
-    on.hidden = false;
+
+  function update(enabled) {
+    if (enabled && !frame) {
+      const visit = document.createElement('iframe');
+      visit.hidden = true;
+      visit.referrerPolicy = 'no-referrer';
+      visit.src = site + 'analytics.html';
+      visit.onload = () => {
+        if (visit === frame) visit.contentWindow.postMessage('allow-analytics', location.origin);
+      };
+      frame = visit;
+      root.append(visit);
+    } else if (!enabled && frame) {
+      frame.remove();
+      frame = null;
+    }
+    toggle.textContent = enabled ? 'Analytics on' : 'Analytics off';
+    action.textContent = enabled ? 'Turn off' : 'Turn on';
   }
-  off.onclick = () => {
-    stop();
+
+  function sync() {
+    let enabled = false;
+    try {
+      enabled = localStorage.getItem(key) !== '1';
+    } catch {
+      status.textContent = 'Storage is unavailable. Analytics stays off.';
+      action.hidden = true;
+    }
+    if (privateMode) {
+      status.textContent = 'Your browser privacy settings keep analytics off.';
+      action.hidden = true;
+    }
+    update(enabled && !privateMode);
+  }
+  action.onclick = () => {
+    const enabled = !frame;
+    try {
+      if (enabled) localStorage.removeItem(key);
+      else localStorage.setItem(key, '1');
+    } catch {
+      update(false);
+      status.textContent = 'Analytics is off for this page. Your browser could not save the choice.';
+      action.hidden = true;
+      return;
+    }
+    update(enabled);
     show(false);
   };
-  window.addEventListener('pagehide', stop);
+  window.addEventListener('storage', event => {
+    if (event.key === key || event.key === null) sync();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) sync();
+  });
+  sync();
 })();
