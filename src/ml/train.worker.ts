@@ -336,6 +336,12 @@ scope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
       )).then(report => send({ type: 'importance', report }))
         .catch(error => send({ type: 'error', message: errorMessage(error) }));
       break;
+    case 'boundary':
+      void import('./boundary').then(({ decisionBoundary }) => decisionBoundary(
+        request.run, request.checkpoint, request.x, request.y,
+      )).then(report => send({ type: 'boundary', report }))
+        .catch(error => send({ type: 'error', message: errorMessage(error) }));
+      break;
     case 'score':
       void score(request).catch(error => send({ type: 'error', message: errorMessage(error) }));
       break;

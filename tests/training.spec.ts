@@ -239,6 +239,12 @@ test('comparison pairs validation and held-out results from two checkpoints', as
   await expect(importance.getByRole('row', { name: /^petal_width/ })).toContainText(/-?\d+\.\d pp/);
   await expect(importance.getByRole('row')).toHaveCount(4);
 
+  const boundary = page.getByRole('region', { name: 'Decision boundary' });
+  await boundary.getByLabel('Horizontal feature').selectOption('stem_length');
+  await boundary.getByRole('button', { name: 'Plot decision boundary' }).click();
+  await expect(boundary.getByRole('img', { name: /decision boundary grid/ })).toBeVisible();
+  await expect(boundary.getByRole('list', { name: 'Grid cells by predicted class' }).getByRole('listitem')).toHaveCount(3);
+
   const evaluate = page.getByRole('button', { name: 'Evaluate test split' });
   await evaluate.click();
   await expect(report).toContainText('Evaluate both checkpoints on the same split');

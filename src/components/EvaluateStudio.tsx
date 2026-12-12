@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChartNoAxesCombined, Download, FlaskConical, Printer } from 'lucide-react';
 import Papa from 'papaparse';
 import { Empty, type Log, type UpdateProject } from '../App';
@@ -21,6 +21,8 @@ import { poseMetrics } from '../pose/points';
 
 const percent = (value: number) => `${(100 * value).toFixed(1)}%`;
 const fixed = (value: number | null) => value === null ? '—' : value.toFixed(3);
+
+const DecisionBoundary = lazy(() => import('./DecisionBoundary'));
 
 function stats(run: Run, predictions: Prediction[], threshold: number) {
   if (isPose(run.task)) {
@@ -173,6 +175,11 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
         </div>}
       </section>
       {comparison && <RunComparison run={run} baseline={comparison} group={group} threshold={threshold} />}
+      {run.task === 'tabular-classification' && run.preprocess?.kind === 'table' &&
+        run.preprocess.features.filter(feature => feature.kind === 'number').length >= 2 &&
+        <Suspense fallback={<p role="status">Opening decision boundary…</p>}>
+          <DecisionBoundary key={`${run.id}:${best}`} run={run} />
+        </Suspense>}
       {run.preprocess?.kind === 'table' && <section className="panel padding form-stack" aria-label="Feature importance">
         <div className="section-title"><div><h2>Feature importance</h2><p>Measure how each shuffled column affects this checkpoint on validation rows.</p></div></div>
         <button className="button small" disabled={!!busy || !project.samples.some(sample => sample.split === 'val' && !sample.excluded)}

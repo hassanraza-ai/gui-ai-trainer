@@ -5,6 +5,10 @@ import type { ExternalWeight } from '../bridge/results';
 
 export type FeatureImportance = { baseline: number; samples: number; features: Array<{ name: string; change: number }> };
 
+export type BoundaryReport = {
+  x: string; y: string; rangeX: [number, number]; rangeY: [number, number]; steps: number; cells: number[];
+};
+
 export type Heatmap = { width: number; height: number; values: Float32Array };
 
 export type WorkerRequest =
@@ -14,6 +18,7 @@ export type WorkerRequest =
   | { type: 'pause' | 'resume' | 'stop' }
   | { type: 'predict'; id: number; run: Run; input: Blob | Record<string, string>; checkpoint: Checkpoint; explainClass?: number }
   | { type: 'importance'; project: Project; run: Run; checkpoint: Checkpoint }
+  | { type: 'boundary'; run: Run; checkpoint: Checkpoint; x: string; y: string }
   | { type: 'score'; project: Project; run: Run; checkpoint: Checkpoint };
 
 export type WorkerResponse =
@@ -25,5 +30,6 @@ export type WorkerResponse =
   | { type: 'finish'; status: 'completed' | 'stopped'; message: string; predictions: Prediction[]; evaluatedOn?: 'train' | 'val' }
   | { type: 'error'; message: string; id?: number }
   | { type: 'prediction'; id: number; values: number[]; milliseconds: number; backend: string; heatmap?: Heatmap; objects?: Prediction['objects']; mask?: number[] }
+  | { type: 'boundary'; report: BoundaryReport }
   | { type: 'score'; predictions: Prediction[] }
   | { type: 'importance'; report: FeatureImportance };

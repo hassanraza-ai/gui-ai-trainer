@@ -356,3 +356,13 @@ select.compact-select { width: auto; max-width: 100%; }
 .lesson-quiz label { display: flex; align-items: center; gap: 7px; min-height: 27px; }
 .lesson-matrices { display: flex; flex-wrap: wrap; gap: 14px; }
 .lesson-matrices td { text-align: center; min-width: 2em; }
+
+.boundary-figure { display: grid; gap: 10px; margin: 0; max-width: 400px; }
+.boundary-figure figcaption { font-weight: 600; }
+.boundary-plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px; }
+.boundary-plot canvas { width: 100%; aspect-ratio: 1; image-rendering: pixelated; border: 1px solid var(--line); }
+.boundary-scale { display: flex; justify-content: space-between; margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; color: var(--muted); }
+.boundary-y { flex-direction: column; text-align: right; }
+.boundary-x { grid-column: 2; }
+.boundary-label { display: inline-flex; align-items: center; gap: 8px; }
+.boundary-label > span { width: 12px; height: 12px; border-radius: 3px; }
