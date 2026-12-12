@@ -139,6 +139,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   const [textLabel, setTextLabel] = useState('');
   const files = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
+  const library = useRef<HTMLElement>(null);
   const busyRef = useRef(false);
   const [busy, setBusy] = useState('');
   const [result, setResult] = useState('');
@@ -166,10 +167,28 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   const [percent, setPercent] = useState({ train: 70, val: 15 });
   const [strategy, setStrategy] = useState<'stratified' | 'random' | 'grouped' | 'temporal'>('stratified');
   const health = useMemo(() => datasetHealth(project), [project]);
+  const classSplits = useMemo(() => {
+    const totals = new Map(project.labels.map(label => [label.id, { train: 0, val: 0, test: 0 }]));
+    for (const sample of health.labeled) {
+      for (const label of new Set(sample.labels)) {
+        const counts = totals.get(label);
+        if (counts) counts[sample.split]++;
+      }
+    }
+    return totals;
+  }, [project.labels, health]);
+  const outliers = useMemo(() => new Set(health.unusual.map(item => item.id)), [health.unusual]);
   const pairs = useMemo(() => nearOpen ? similarImages(project.samples) : [], [nearOpen, project.samples]);
   const augmentSample = project.samples.find(sample => !sample.excluded);
   const sample = project.samples.find(item => item.id === inspected);
-  const filtered = project.samples.filter(item => (filter === 'all' || (filter === 'unlabeled' ? (detection ? !item.boxes : segmentation ? !item.regions : pose ? !item.keypoints?.length : !item.labels.length) : item.split === filter)) && (item.name.toLowerCase().includes(query.toLowerCase()) || project.labels.some(label => item.labels.includes(label.id) && label.name.toLowerCase().includes(query.toLowerCase()))));
+  const search = query.toLowerCase();
+  const filtered = project.samples.filter(item => {
+    const unlabeled = detection ? !item.boxes : segmentation ? !item.regions : pose ? !item.keypoints?.length : !item.labels.length;
+    const inFilter = filter === 'all' || item.split === filter ||
+      (filter === 'unlabeled' && unlabeled) || (filter === 'unusual' && outliers.has(item.id));
+    return inFilter && (item.name.toLowerCase().includes(search) ||
+      project.labels.some(label => item.labels.includes(label.id) && label.name.toLowerCase().includes(search)));
+  });
   const inspectionIndex = inspectionOrder.indexOf(inspected);
   const neighbor = (offset: number) => {
     const id = inspectionOrder[inspectionIndex + offset];
@@ -406,11 +425,11 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
         {issues.length > 0 && <details className="top-gap"><summary>Review unreadable files</summary><ul className="issues">{issues.slice(0, 100).map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
       </section>
 
-      <section className="panel padding">
+      <section className="panel padding" ref={library}>
         <div className="section-title"><div><h2>{image ? 'Image library' : audio ? 'Audio library' : text ? 'Text library' : 'Dataset rows'}</h2><p>{project.samples.length} {project.samples.length === 1 ? 'example' : 'examples'}{detection && ` · ${project.samples.reduce((count, item) => count + (item.boxes?.length ?? 0), 0)} boxes`}{project.target && ` · Target: ${project.target}`}</p></div><button className="button small" onClick={next}>Model design <ArrowRight size={15} /></button></div>
         {!project.samples.length ? <Empty icon={<Images size={25} />} title="This dataset is empty" description={pose ? 'Import images of one subject to annotate landmarks.' : segmentation ? 'Import images to annotate regions.' : detection ? 'Import images or an annotated detection archive.' : image ? 'Import labeled folders or use the sample images to get started.' : audio ? 'Record or import labeled clips, or use the sample tones.' : text ? 'Add labeled text or use the sample topics.' : 'Import a table with features and a target you want to predict.'} /> : <>
           <div className="filters"><label className="search-field"><Search size={16} /><input aria-label="Search examples" placeholder="Search examples…" value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} /></label>
-            <select aria-label="Filter examples" value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }}><option value="all">All examples</option>{splitOptions.map(split => <option key={split} value={split}>{splitNames[split]}</option>)}{!isRegression(project.task) && <option value="unlabeled">Unlabeled</option>}</select>
+            <select aria-label="Filter examples" value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }}><option value="all">All examples</option>{splitOptions.map(split => <option key={split} value={split}>{splitNames[split]}</option>)}{!isRegression(project.task) && <option value="unlabeled">Unlabeled</option>}{image && <option value="unusual">Unusual image sizes</option>}</select>
             <button className="button small" onClick={() => setSelected(selected.size ? new Set() : new Set(displayed.map(item => item.id)))}>{selected.size ? 'Clear selection' : 'Select page'}</button>
           </div>
           {selected.size > 0 && <div className="bulk-actions row-actions">
@@ -469,6 +488,13 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       <section className="panel padding">
         <div className="section-title"><h2>Dataset splits</h2><SplitIcon size={17} /></div>
         <div className="split-counts">{splitOptions.map(split => <div key={split}><strong>{health.split[split]}</strong><small>{splitNames[split]}</small></div>)}</div>
+        {project.labels.length > 0 && <details className="top-gap"><summary>{pose ? 'Counts by landmark' : 'Counts by label'}</summary>
+          <div className="table-wrap"><table aria-label="Labeled examples by split"><thead><tr>
+            <th scope="col">{pose ? 'Landmark' : 'Label'}</th>{splitOptions.map(split => <th scope="col" key={split}>{splitNames[split]}</th>)}
+          </tr></thead><tbody>{project.labels.map(label => <tr key={label.id}>
+            <th scope="row">{label.name}</th>{splitOptions.map(split => <td key={split}>{classSplits.get(label.id)?.[split] ?? 0}</td>)}
+          </tr>)}</tbody></table></div>
+        </details>}
         <div className="form-stack top-gap">
           <label>Split strategy<select value={strategy} onChange={event => setStrategy(event.target.value as typeof strategy)}>
             <option value="stratified">Stratified</option><option value="random">Random</option><option value="grouped">Grouped by source folder</option><option value="temporal">Import order</option>
@@ -485,7 +511,12 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
         <div className="section-title"><h2>Dataset health</h2><Flag size={17} /></div>
         <ul className="health-list">
           <li><span>Unlabeled</span><strong>{health.unlabeled}</strong></li>
-          {image && <li><span>Unusual image sizes</span><strong>{health.unusual.length}</strong></li>}
+          {image && <li>{health.unusual.length ? <button className="text-button" onClick={() => {
+            setFilter('unusual');
+            setQuery('');
+            setPage(1);
+            library.current?.scrollIntoView({ block: 'start' });
+          }}>Review unusual image sizes</button> : <span>Unusual image sizes</span>}<strong>{health.unusual.length}</strong></li>}
           <li><span>Exact split leaks</span><strong>{health.exactLeaks}</strong></li>
           <li><span>Class balance</span><strong className={health.imbalanced ? 'negative' : ''}>{health.imbalanced ? 'Imbalanced' : 'OK'}</strong></li>
         </ul>
@@ -545,8 +576,17 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     }}><label>Image URL<input type="url" required autoFocus value={url} placeholder="https://…" onChange={event => setUrl(event.target.value)} /></label><p className="muted">Forge downloads the image directly from its host.</p><button type="submit" className="button primary">Import image</button></form></Modal>}
     {nearOpen && <Modal title="Possible near-duplicates" close={() => setNearOpen(false)}><div className="flow-stack">
       <p className="muted">Review visually similar images with different labels or splits. Pairs can be legitimate variations.</p>
-      {!pairs.length && <p>No matching pairs found.</p>}
-      {pairs.map(([a, b]) => <div className="duplicate-pair" key={`${a.id}-${b.id}`}>{[a, b].map(item => <button className="button ghost" key={item.id} onClick={() => { setNearOpen(false); setInspected(item.id); }}><AssetImage hash={item.hash} alt="" /><span>{item.name} · {splitNames[item.split]}</span></button>)}</div>)}
+      {!pairs.length && <p role="status">No matching pairs found.</p>}
+      {pairs.map(([a, b]) => <div className="form-stack" key={`${a.id}-${b.id}`}>
+        <small>{[a.split !== b.split && 'Different splits', [...a.labels].sort().join() !== [...b.labels].sort().join() && 'Different labels'].filter(Boolean).join(' · ')}</small>
+        <div className="duplicate-pair">{[a, b].map(item => <div className="form-stack" key={item.id}>
+          <button className="button ghost" onClick={() => { setNearOpen(false); inspect(item.id, [a.id, b.id]); }}>
+            <AssetImage hash={item.hash} alt="" /><span>{item.name} · {splitNames[item.split]}</span>
+          </button>
+          <button className="button small" aria-label={`Exclude ${item.name}`} onClick={() =>
+            update(value => ({ ...value, samples: value.samples.map(sample => sample.id === item.id ? { ...sample, excluded: true } : sample) }))}>Exclude</button>
+        </div>)}</div>
+      </div>)}
     </div></Modal>}
   </div>;
 }

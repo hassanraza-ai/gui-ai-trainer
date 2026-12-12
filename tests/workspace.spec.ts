@@ -70,6 +70,49 @@ test('imports compressed Parquet in a worker and lets the user pick the target',
   await expect(page.getByRole('meter', { name: 'B', exact: true })).toHaveAttribute('aria-valuenow', '1');
 });
 
+test('reviews unusual images and resolves a near-duplicate across splits', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Project name' }).fill('Image health');
+  await page.getByRole('button', { name: 'Create project' }).click();
+  await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).click();
+  await page.getByRole('textbox', { name: 'New label name' }).fill('Field');
+  await page.getByRole('button', { name: 'Add label' }).click();
+  await page.getByLabel('Label new images').selectOption('Field');
+  const images = await page.evaluate(() => [16, 90].map(width => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = 90;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = 'green';
+    context.fillRect(0, 0, width, 90);
+    return canvas.toDataURL().split(',')[1];
+  }));
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose files', exact: true }).click();
+  await (await chooser).setFiles(images.map((data, index) => ({
+    name: index ? 'field.png' : 'wide-crop.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64'),
+  })));
+  await page.getByRole('button', { name: 'Review unusual image sizes' }).click();
+  await expect(page.getByLabel('Filter examples')).toHaveValue('unusual');
+  await expect(page.getByRole('button', { name: 'Inspect field.png' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Inspect wide-crop.png' }).click();
+  const inspect = page.getByRole('dialog', { name: 'wide-crop.png' });
+  await inspect.getByRole('combobox', { name: 'Split', exact: true }).selectOption('test');
+  await inspect.getByRole('button', { name: 'Close dialog' }).click();
+
+  await page.getByText('Counts by label', { exact: true }).click();
+  const row = page.getByRole('table', { name: 'Labeled examples by split' }).getByRole('row', { name: /Field/ });
+  await expect(row.getByRole('cell')).toHaveText(['1', '0', '1']);
+  await page.getByRole('button', { name: 'Check near-duplicates' }).click();
+  const duplicates = page.getByRole('dialog', { name: 'Possible near-duplicates' });
+  await expect(duplicates.getByText('Different splits')).toBeVisible();
+  await duplicates.getByRole('button', { name: 'Exclude field.png' }).click();
+  await expect(duplicates.getByText('No matching pairs found.')).toBeVisible();
+  await duplicates.getByRole('button', { name: 'Close dialog' }).click();
+  await expect(row.getByRole('cell')).toHaveText(['0', '0', '1']);
+});
+
 test('imports and labels 500 images from class folders in one ZIP', async ({ page }) => {
   const { zipSync } = await import('fflate');
   const entries = await page.evaluate(() => {

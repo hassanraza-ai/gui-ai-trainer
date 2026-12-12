@@ -446,6 +446,7 @@ export function similarImages(samples: Sample[], limit = 20) {
   const dedup = new Set<string>();
   const pairs: [Sample, Sample][] = [];
   const relevant = samples.filter(item => !item.excluded && /^[a-f0-9]{16}$/.test(item.fingerprint ?? ''));
+  const labelKeys = new Map(relevant.map(item => [item.id, [...item.labels].sort().join()]));
   for (const sample of relevant) {
     const bits = sample.fingerprint!;
     for (let offset = 0; offset < 16; offset += 4) {
@@ -453,7 +454,7 @@ export function similarImages(samples: Sample[], limit = 20) {
       const candidates = bands.get(key) ?? [];
       for (const item of candidates.slice(-200)) {
         if (item.id === sample.id || item.hash === sample.hash || dedup.has(`${item.id}:${sample.id}`)) continue;
-        if (item.split === sample.split && item.labels.join() === sample.labels.join()) continue;
+        if (item.split === sample.split && labelKeys.get(item.id) === labelKeys.get(sample.id)) continue;
         let distance = 0;
         for (let index = 0; index < 16 && distance <= 2; index++) {
           let diff = Number.parseInt(bits[index], 16) ^ Number.parseInt(item.fingerprint![index], 16);

@@ -210,7 +210,9 @@ fieldset { border: 1px solid var(--line); border-radius: 6px; }
 .augmentation-preview img { width: 100%; border-radius: 4px; }
 .inspect-image { max-height: 280px; max-width: 100%; width: 100%; object-fit: contain; background: var(--bg); border-radius: 8px; }
 .camera { display: grid; gap: 10px; }.camera video { width: 100%; max-height: 385px; border-radius: 8px; background: var(--bg); }.camera-error { display: flex; align-items: center; gap: 9px; color: var(--red); }
-.duplicate-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }.duplicate-pair button { display: grid; }.duplicate-pair img { width: 50px; aspect-ratio: 1; object-fit: cover; margin-inline: auto; }
+.duplicate-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.duplicate-pair .ghost { display: grid; overflow-wrap: anywhere; white-space: normal; }
+.duplicate-pair img { width: min(100%, 150px); aspect-ratio: 1; object-fit: contain; margin-inline: auto; }
 @media (max-width: 1050px) { .studio-grid { grid-template-columns: minmax(0, 1fr) minmax(205px, 240px); } }
 @media (max-width: 665px) { .studio-grid { grid-template-columns: minmax(0, 1fr); } }
 dialog.modal { margin: auto; }
@@ -269,6 +271,11 @@ select.compact-select { width: auto; max-width: 100%; }
 .histogram > div { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .histogram span { width: min(80%, 40px); min-height: 2px; background: var(--blue); border-radius: 4px 4px 0 0; }
 .histogram small { font-size: .69rem; }.histogram strong { font: .75rem ui-monospace, monospace; }
+.calibration-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; max-width: 260px; color: var(--muted); font-size: .78rem; }
+.calibration-y { writing-mode: vertical-rl; rotate: 180deg; }
+.calibration-x { grid-column: 2; text-align: center; }
+.calibration-plot { position: relative; aspect-ratio: 1; margin: 5px; border: 1px solid var(--line); background: linear-gradient(135deg, transparent calc(50% - 1px), var(--muted) 50%, transparent calc(50% + 1px)); }
+.calibration-plot > span { position: absolute; translate: -50% 50%; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); outline: 1px solid var(--bg); }
 @media print {
   .topbar, .modebar, .outliner, .statusbar, .report-controls, .evaluate-studio button, .alert, .console-panel { display: none !important; }
   body, .panel, .editor { color: #000; background: #fff; }.editor.with-sidebar, .evaluate-studio { display: block; }.evaluate-studio .panel { border-color: #ddd; break-inside: avoid; }.evaluate-studio :is(p,small,th) { color: #333; }
