@@ -122,7 +122,7 @@ ML tooling has the opposite shape today: notebooks, scripts, and cloud dashboard
 
 ### 2.3 Product principles
 
-1. **Local-first, private by default.** Data never leaves the device unless the user explicitly chooses a cloud compute path.
+1. **Local-first, private by default.** Training data stays on the device unless the user explicitly chooses a cloud compute path.
 2. **No-code first, code optional.** The GUI covers 90% of users; a "Show code" / "Eject to Python" path covers the rest without locking them in.
 3. **Progressive disclosure.** A first-time user sees three buttons. An expert can open the graph, the layer stack, the optimizer, and the raw config.
 4. **Deterministic and reproducible.** Seeds, dataset hashes, and run manifests so a result can be recreated.
@@ -1348,9 +1348,9 @@ forja validate --project ./project.json
 ### 12.1 Privacy posture
 
 - **Local-first:** datasets, models, and metrics stay in the browser by default.
-- **No account, no upload:** v1 has no backend and no user data collection.
+- **Local training:** users can train models without an account or a dataset upload.
 - **Explicit consent for cloud:** the Compute Bridge shows exactly what will be sent and where; default is off.
-- **Telemetry:** opt-in only, anonymous, aggregated; never include dataset content, labels, file names, or model weights. Use a self-hosted Plausible/Umami instance or none.
+- **Optional usage analytics:** disclose the provider and events before asking users to opt in. Exclude dataset content, labels, file names, prompts, and model weights.
 - **Crash reports:** opt-in; scrub URLs and file paths; no screenshots by default.
 - **Data export/delete:** "Export all data" and "Delete all local data" in settings; deleting is immediate and verified.
 
@@ -1483,7 +1483,7 @@ X-Content-Type-Options: nosniff
 - **Opt-in** at first run, off by default.
 - Events: app opened, template chosen, training started/completed/failed, export format, backend, device class (not exact model), error code.
 - Never: dataset content, labels, file names, prompts, model weights, IP addresses (or truncate/anonymize).
-- Use a self-hosted endpoint or a privacy-friendly provider; document retention.
+- Document the analytics provider, the data it receives, and how long it retains that data.
 - Error boundaries with "copy diagnostics" (browser, backend, stack, recent logs) — user decides whether to share.
 
 ---
