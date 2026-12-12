@@ -96,6 +96,8 @@ Use **Ship → Publish a GitHub experiment** to record an architecture, settings
 
 Use **Import a GitHub experiment** from the workspace to open the saved settings as a new local project. To version a small dataset and its checkpoints with the experiment, select **Include a full project backup** before publishing. The branch receives a `forge/project.forja` backup of up to 32 MB. To recover its examples and weights, choose **Restore dataset and checkpoints** during import. [GitHub Git blob API](https://docs.github.com/en/rest/git/blobs)
 
+For a larger backup, install Git LFS and run `npm run forja -- lfs-stage --project trained.forja --repo /path/to/your/checkout`. The command verifies the archive and stages `forge/lfs-project.forja` with its attributes. Commit and push the staged files on your experiment branch. On another checkout, use `git lfs pull` and open the materialized backup with **Import project**. [Configure Git LFS on GitHub](https://docs.github.com/en/repositories/working-with-files/managing-large-files/configuring-git-large-file-storage)
+
 ### Hugging Face model repositories
 
 Publish the selected checkpoint from **Ship → Publish to Hugging Face** using an existing model repository and a write token. Forge adds the ONNX model, model card, and restorable checkpoint to the repository's `forge/` folder. Training examples, saved test cases, and individual predictions stay in the local project. Tokens are used for the current request and cleared afterwards.

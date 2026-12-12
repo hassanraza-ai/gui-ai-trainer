@@ -53,7 +53,7 @@ export function GitHubDialog(props: Props) {
       </label>
       <p>{push ? 'GitHub receives the project settings and run measurements in forge/project.json on a new branch.' : 'Copy saved project settings from forge/project.json into a new local project.'}</p>
       <label className="checkline"><input type="checkbox" checked={backup} disabled={busy} onChange={event => setBackup(event.target.checked)} /> {push ? 'Include a full project backup' : 'Restore dataset and checkpoints'}</label>
-      {push && backup && <small>GitHub receives a backup of up to 32 MB with your examples, test cases, and checkpoints. Anyone who can read the branch can download it.</small>}
+      {push && backup && <small>GitHub receives a backup of up to 32 MB with your examples, test cases, and checkpoints. Anyone who can read the branch can download it. <a href="https://github.com/hassanraza-ai/gui-ai-trainer/tree/main#github-experiments">Use Git LFS for larger backups</a>.</small>}
       {push && <label className="checkline"><input type="checkbox" checked={draft} disabled={busy} onChange={event => setDraft(event.target.checked)} /> Open a draft pull request</label>}
       <button className="button primary" disabled={busy}>{push ? 'Publish experiment' : 'Import experiment'}</button>
       {busy && <p className="muted" role="status">{push ? 'Publishing the experiment…' : 'Downloading the experiment…'}</p>}

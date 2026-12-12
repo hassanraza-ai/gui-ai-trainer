@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -70,5 +70,46 @@ test('the CLI trains from image folders and stores the labels and image inputs',
     assert.equal(project.samples.length, 8);
     assert.equal(project.runs[0].preprocess?.kind, 'image');
     assert.match(forja('validate', '--project', backup), /8 verified assets, 1 CLI ONNX exports validated/);
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
+const gitAvailable = spawnSync('git', ['lfs', 'version'], { stdio: 'ignore' }).status === 0;
+
+test('the CLI stages a large backup as a Git LFS pointer and Git restores its bytes', { skip: !gitAvailable }, async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'forge-cli-lfs-'));
+  const local = join(folder, 'experiment');
+  const remote = join(folder, 'storage.git');
+  const restored = join(folder, 'restored');
+  const archive = 'forge/lfs-project.forja';
+  const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], {
+    timeout: 45_000, encoding: 'utf8', stdio: 'pipe',
+  }).trim();
+  try {
+    await mkdir(local);
+    git(local, 'init', '--initial-branch=main', '--template=');
+    git(folder, 'init', '--bare', '--initial-branch=main', '--template=', remote);
+    const manifest = join(folder, 'project.json');
+    const backupPath = join(folder, 'large.forja');
+    forja('init', 'Large test project', '--output', manifest);
+    const backup = zipSync({
+      'project.json': new Uint8Array(await readFile(manifest)),
+      'README.md': new Uint8Array(33 * 1024 ** 2),
+    }, { level: 0 });
+    await writeFile(backupPath, backup);
+    assert.match(forja('lfs-stage', '--project', backupPath, '--repo', local), /Staged forge\/lfs-project\.forja with Git LFS/);
+    assert.match(git(local, 'show', `:${archive}`), /^version https:\/\/git-lfs.github.com\/spec\/v1\noid sha256:[a-f0-9]{64}\nsize 3\d{7}$/);
+    git(local, '-c', 'user.name=Forge fixture', '-c', 'user.email=forge@example.invalid', 'commit', '-m', 'Store an LFS backup');
+    await writeFile(join(local, archive), 'working change');
+    assert.throws(() => forja('lfs-stage', '--project', backupPath, '--repo', local), /Commit or move existing changes/);
+    assert.equal(await readFile(join(local, archive), 'utf8'), 'working change');
+
+    git(local, 'remote', 'add', 'origin', remote);
+    git(local, 'push', 'origin', 'main');
+    git(folder, 'clone', remote, restored);
+    git(restored, 'lfs', 'install', '--local');
+    git(restored, 'lfs', 'pull');
+    const recovered = await readFile(join(restored, archive));
+    assert.ok(recovered.equals(Buffer.from(backup)));
+    assert.match(forja('validate', '--project', join(restored, archive)), /Valid project Large test project/);
   } finally { await rm(folder, { recursive: true, force: true }); }
 });

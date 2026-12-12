@@ -7,6 +7,7 @@ import { createProject, errorMessage, outputSize } from '../src/domain';
 import { inspectModel, runInput } from '../src/ml/spec';
 import { toOnnx } from '../src/ml/onnx';
 import { addDataset, loadProject, verifiedAssets } from './cli/data';
+import { stageLfsBackup } from './cli/lfs';
 import { supportedTasks, train } from './cli/train';
 
 const usage = `Forge CLI
@@ -14,6 +15,7 @@ const usage = `Forge CLI
   forja train --project project.json --data ./images [--epochs 15] [--output trained.forja]
   forja train --project trained.forja [--epochs 15] [--output retrained.forja]
   forja validate --project trained.forja
+  forja lfs-stage --project trained.forja --repo ./experiment
   forja export --project trained.forja --format onnx [--output model.onnx]
 
 Image folders contain one PNG/JPEG subfolder per label. Tabular projects take a CSV.`;
@@ -21,9 +23,9 @@ Image folders contain one PNG/JPEG subfolder per label. Tabular projects take a 
 async function main(argv: string[]) {
   const [command, ...args] = argv;
   if (!command || command === '--help' || args.includes('--help')) { console.log(usage); return; }
-  if (!['init', 'train', 'validate', 'export'].includes(command)) throw new Error(`Unknown command: ${command}\n${usage}`);
+  if (!['init', 'train', 'validate', 'export', 'lfs-stage'].includes(command)) throw new Error(`Unknown command: ${command}\n${usage}`);
   const strings = ['output', ...(command === 'init' ? ['task', 'target'] : ['project']),
-    ...(command === 'train' ? ['data', 'target', 'epochs'] : command === 'export' ? ['format'] : [])];
+    ...(command === 'train' ? ['data', 'target', 'epochs'] : command === 'export' ? ['format'] : command === 'lfs-stage' ? ['repo'] : [])];
   const { values, positionals } = parseArgs({
     args, allowPositionals: command === 'init', options: Object.fromEntries(strings.map(name => [name, { type: 'string' }])),
   });
@@ -36,6 +38,13 @@ async function main(argv: string[]) {
     const output = values.output ?? 'project.json';
     await writeFile(output, JSON.stringify(project, null, 2) + '\n', { flag: 'wx' });
     console.log(`Created ${output}`);
+    return;
+  }
+
+  if (command === 'lfs-stage') {
+    if (!values.project || !values.repo) throw new Error('Pass --project and --repo to stage a Forge backup in Git LFS.');
+    const archive = await stageLfsBackup(values.project, values.repo);
+    console.log(`Staged ${archive} with Git LFS in ${values.repo}`);
     return;
   }
 
