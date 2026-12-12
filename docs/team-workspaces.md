@@ -8,6 +8,8 @@ Expand **Shared dataset review** to publish filenames, asset hashes, label assig
 
 To apply the review, open a project with matching local assets, then select **Apply to local project**. Forge matches examples by content hash and labels by name. Locked test splits and excluded examples stay unchanged. Review also supports detection boxes, segmentation regions, and pose landmarks. Open a shared example to draw on a matching local image. Changes to separate annotations merge. If another member edits the same annotation, reopen the example before trying again. Example files and checkpoint weights stay local.
 
+Open **Run reviews** from shared recipe settings to publish an immutable checkpoint summary from the local project. The summary contains the run and model names, checkpoint epoch, creation time, and metrics. Workspace members can open the review link and comment. Authors can remove their comments, and owners can moderate the thread.
+
 ## Hosting
 
 Build Forge with Node.js 24 or newer and `VITE_FORGE_TEAMS=1 npm run build`. Serve `dist/` at the root of an HTTPS host with a reverse proxy. The hosted build expects the team API under `/api/team/` and the sign-in proxy under `/oauth2/`. Use a separate host for the commercial service. [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)

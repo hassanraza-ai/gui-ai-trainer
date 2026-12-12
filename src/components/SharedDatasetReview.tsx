@@ -6,7 +6,13 @@ import type { UpdateProject } from '../App';
 type RequestTeam = <T>(path: string, method?: string, value?: unknown) => Promise<T>;
 const pageSize = 15;
 const SpatialReview = lazy(() => import('./SharedSpatialReview'));
-const itemNames = { boxes: 'boxes', regions: 'regions', keypoints: 'landmarks' };
+const itemNames = { boxes: 'box', regions: 'region', keypoints: 'landmark' };
+function annotationCount(annotation: ReviewSample['annotation'], kind: keyof typeof itemNames) {
+  if (!annotation) return 'Unreviewed';
+  const count = annotation.items.length;
+  const plural = count === 1 ? '' : kind === 'boxes' ? 'es' : 's';
+  return `${count} ${itemNames[kind]}${plural}`;
+}
 
 export default function SharedDatasetReview({ path, recipe, project, update, readOnly, request }: {
   path: string; recipe: ReviewRecipe; project?: Project; update: UpdateProject; readOnly: boolean; request: RequestTeam;
@@ -109,7 +115,7 @@ export default function SharedDatasetReview({ path, recipe, project, update, rea
             <th scope="row">{sample.name}</th>
             {!isRegression(recipe.task) && <td>
               {kind ? <div className="row-actions">
-                <span>{sample.annotation ? `${sample.annotation.items.length} ${itemNames[kind]}` : 'Unreviewed'}</span>
+                <span>{annotationCount(sample.annotation, kind)}</span>
                 {localAssets.has(sample.hash) && <button className="button small" disabled={busy}
                   aria-label={`${readOnly ? 'View' : 'Edit'} annotations for ${sample.name}`} onClick={() => {
                     setSelected(sample); setSpatialProblem('');

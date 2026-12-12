@@ -117,6 +117,7 @@ export function App() {
   const ws = useWorkspace();
   const project = ws.active;
   const [mode, setMode] = useState<Mode>('design');
+  const [teamReview, setTeamReview] = useState<{ workspace: string; run: string }>();
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem('forge-theme');
     return saved === 'light' || saved === 'contrast' ? saved : 'dark';
@@ -148,7 +149,11 @@ export function App() {
   useEffect(() => {
     const url = new URL(location.href);
     if (teamsEnabled && url.searchParams.has('team')) {
-      url.searchParams.delete('team');
+      const workspace = url.searchParams.get('workspace');
+      const run = url.searchParams.get('run');
+      const id = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/;
+      if (workspace && run && id.test(workspace) && id.test(run)) setTeamReview({ workspace, run });
+      for (const key of ['team', 'workspace', 'run']) url.searchParams.delete(key);
       setDialog('team');
     } else if (marketplaceEnabled && url.searchParams.has('marketplace')) {
       url.searchParams.delete('marketplace');
@@ -441,7 +446,7 @@ export function App() {
       <Marketplace close={close} />
     </Suspense>}
     {dialog === 'team' && <Suspense fallback={<p role="status">Opening team workspaces…</p>}>
-      <TeamWorkspaces project={project} update={update} close={close} open={async imported => {
+      <TeamWorkspaces project={project} update={update} review={teamReview} close={() => { setTeamReview(undefined); close(); }} open={async imported => {
         await ws.add(imported);
         close();
         show('design');

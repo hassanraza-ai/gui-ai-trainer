@@ -371,3 +371,7 @@ select.compact-select { width: auto; max-width: 100%; }
 .kernel-table td { min-width: 3.8em; text-align: center; font-variant-numeric: tabular-nums; }
 
 .layer-fieldset { min-width: 0; margin: 0; border: 0; padding: 0; }
+
+.review-comments { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.review-comments p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-comments time { font-size: 0.8rem; color: var(--muted); }

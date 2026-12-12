@@ -18,7 +18,7 @@ The browser baseline uses small trainable CNNs and MLPs. Seven locally generated
 | Compute Bridge | CI executes Colab and Kaggle notebook cells with simulated file controls and mounts. Real CPU jobs return checkpoints to Forge for classification, regression, detection, segmentation, and pose. A browser fixture checks Hugging Face Jobs consent, private uploads, revision pinning, and reconnect. |
 | Language models | CI trains a PEFT adapter on the pinned SmolLM2 base and converts the merged result to Q8_0 GGUF. |
 | Spatial vision | Chromium trains and exports detection, segmentation, and single-subject pose checkpoints. The segmentation test also runs the exported static playground. |
-| Hosted options | The optional team and marketplace build covers roles, quotas, shared settings, model architecture edits, label and split review, live recipe presence, catalog access, and installation. Service tests verify Stripe signature handling and the configured revenue split without making a payment. |
+| Hosted options | The optional team and marketplace build covers roles, quotas, shared settings, model architecture edits, spatial annotations, label and split review, run review links and comments, live recipe presence, catalog access, and installation. Service tests verify Stripe signature handling and the configured revenue split without making a payment. |
 | Workspace | Browser coverage includes the command palette, CSV import, a ZIP with 500 labeled images, the landing page accessibility scan, and a small-screen layout. |
 
 ## Roadmap status

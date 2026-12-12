@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { annotationKind, reviewAnnotation, reviewBatch, reviewBytes, reviewLimit, reviewPatch, reviewSample, type ReviewAnnotation } from '../../src/data/dataset-review';
+import { commentText, reviewId, runReview } from '../../src/data/run-review';
 import { model, parseRecipe } from '../../src/data/schema';
 
 import { AnnotationConflict, mergeAnnotations } from './annotation-merge';
@@ -97,6 +98,16 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
       PRIMARY KEY (recipe, hash),
       FOREIGN KEY (recipe, hash) REFERENCES review_samples(recipe, hash) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS shared_runs (
+      id TEXT PRIMARY KEY, recipe TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+      source TEXT NOT NULL, value TEXT NOT NULL, UNIQUE(recipe, source)
+    );
+    CREATE INDEX IF NOT EXISTS shared_runs_by_recipe ON shared_runs(recipe);
+    CREATE TABLE IF NOT EXISTS run_comments (
+      id TEXT PRIMARY KEY, run TEXT NOT NULL REFERENCES shared_runs(id) ON DELETE CASCADE,
+      author TEXT NOT NULL, text TEXT NOT NULL, created TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS comments_by_run ON run_comments(run, created, id);
     CREATE TABLE IF NOT EXISTS invites (
       hash TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
       role TEXT NOT NULL CHECK (role IN ('editor', 'viewer')), expires INTEGER NOT NULL
@@ -202,6 +213,61 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
           if (count >= recipeLimit) throw new TeamError(409, 'This workspace has reached its recipe quota.');
           database.prepare('INSERT INTO recipes VALUES (?, ?, ?, ?, ?)').run(recipeId, workspace, recipe.name, JSON.stringify(recipe), created);
           return json({ id: recipeId, name: recipe.name, created }, 201);
+        });
+      }
+      if (resource === 'runs' && id.test(item ?? '') && ['GET', 'POST'].includes(method)) {
+        requireRole(workspace, subject, method === 'POST' ? 'editor' : 'viewer');
+        if (!database.prepare('SELECT 1 FROM recipes WHERE workspace = ? AND id = ?').get(workspace, item)) throw new TeamError(404, 'Recipe not found.');
+        if (method === 'GET') {
+          const rows = database.prepare('SELECT id, value FROM shared_runs WHERE recipe = ? ORDER BY rowid DESC').all(item);
+          return json({ runs: rows.map(row => ({ id: row.id, ...runReview.parse(JSON.parse(String(row.value))) })) });
+        }
+        const { source, summary } = z.strictObject({ source: z.string().regex(/^[a-zA-Z0-9_-]{1,128}:\d{1,3}$/), summary: runReview }).parse(await body(request));
+        return transaction(() => {
+          requireRole(workspace, subject, 'editor');
+          if (!database.prepare('SELECT 1 FROM recipes WHERE workspace = ? AND id = ?').get(workspace, item)) throw new TeamError(404, 'Recipe not found.');
+          const serialized = JSON.stringify(summary);
+          const existing = database.prepare('SELECT id, value FROM shared_runs WHERE recipe = ? AND source = ?').get(item, source);
+          if (existing) {
+            if (existing.value === serialized) return json({ id: existing.id });
+            throw new TeamError(409, 'This checkpoint review already has a published summary. Share a new run.');
+          }
+          const count = Number(database.prepare('SELECT COUNT(*) AS total FROM shared_runs WHERE recipe = ?').get(item)?.total);
+          if (count >= 100) throw new TeamError(409, 'This recipe has 100 shared runs.');
+          const runId = randomUUID();
+          database.prepare('INSERT INTO shared_runs VALUES (?, ?, ?, ?)').run(runId, item, source, serialized);
+          return json({ id: runId }, 201);
+        });
+      }
+      if (resource === 'comments' && id.test(item ?? '') && ['GET', 'POST', 'DELETE'].includes(method)) {
+        const role = requireRole(workspace, subject);
+        const getRun = () => database.prepare(`SELECT sr.id, sr.recipe, sr.value FROM shared_runs sr
+          JOIN recipes r ON r.id = sr.recipe WHERE r.workspace = ? AND sr.id = ?`).get(workspace, item);
+        const run = getRun();
+        if (!run) throw new TeamError(404, 'Run review not found.');
+        if (method === 'GET') {
+          const rows = database.prepare('SELECT id, author, text, created FROM run_comments WHERE run = ? ORDER BY created, id').all(item);
+          return json({ run: { id: run.id, ...runReview.parse(JSON.parse(String(run.value))) },
+            comments: rows.map(row => ({ ...row, canDelete: role === 'owner' || row.author === subject })) });
+        }
+        const incoming = await body(request);
+        return transaction(() => {
+          const currentRole = requireRole(workspace, subject);
+          if (!getRun()) throw new TeamError(404, 'Run review not found.');
+          if (method === 'DELETE') {
+            const { id: comment } = z.strictObject({ id: reviewId }).parse(incoming);
+            const removed = currentRole === 'owner'
+              ? database.prepare('DELETE FROM run_comments WHERE run = ? AND id = ?').run(item, comment)
+              : database.prepare('DELETE FROM run_comments WHERE run = ? AND id = ? AND author = ?').run(item, comment, subject);
+            if (!removed.changes) throw new TeamError(404, 'Comment not found.');
+            return new Response(null, { status: 204, headers });
+          }
+          const { text } = z.strictObject({ text: commentText }).parse(incoming);
+          const count = Number(database.prepare('SELECT COUNT(*) AS total FROM run_comments WHERE run = ?').get(item)?.total);
+          if (count >= 200) throw new TeamError(409, 'This run review has 200 comments.');
+          const comment = { id: randomUUID(), author: subject, text, created: new Date().toISOString(), canDelete: true };
+          database.prepare('INSERT INTO run_comments VALUES (?, ?, ?, ?, ?)').run(comment.id, item, subject, text, comment.created);
+          return json(comment, 201);
         });
       }
       if (resource === 'reviews' && id.test(item ?? '') && ['GET', 'POST', 'PATCH'].includes(method)) {

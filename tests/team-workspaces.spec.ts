@@ -39,6 +39,15 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await modal.getByRole('button', { name: 'Close dialog' }).click();
     await page.getByRole('button', { name: /Flower classifier/ }).click();
     await expect(page.getByRole('navigation', { name: 'Editor modes' })).toBeVisible();
+    const modes = page.getByRole('navigation', { name: 'Editor modes' });
+    await modes.getByRole('button', { name: 'Train', exact: true }).click();
+    const epochs = page.getByRole('spinbutton', { name: 'Epochs', exact: true });
+    await epochs.fill('1');
+    await epochs.press('Tab');
+    await page.getByText('Advanced settings', { exact: true }).click();
+    await page.getByRole('combobox', { name: 'Backend', exact: true }).selectOption('cpu');
+    await page.getByRole('button', { name: 'Train model' }).click();
+    await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
     await page.getByRole('button', { name: 'Search commands' }).click();
     await page.getByRole('dialog', { name: 'Search commands' }).getByRole('button', { name: 'Team workspaces' }).click();
     await modal.getByRole('button', { name: 'Share current project recipe' }).click();
@@ -70,6 +79,14 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await expect(split).toHaveValue(nextSplit);
     await review.getByRole('button', { name: 'Apply to local project' }).click();
     await expect(review.getByText('Applied the review to matching local examples.')).toBeVisible();
+    await settings.getByText('Run reviews', { exact: true }).click();
+    await settings.getByRole('button', { name: 'Share checkpoint summary' }).click();
+    const thread = page.getByRole('region', { name: 'Run review', exact: true });
+    await expect(thread.getByText('Training loss', { exact: true })).toBeVisible();
+    await thread.getByLabel('Comment', { exact: true }).fill('Review the validation examples.');
+    await thread.getByRole('button', { name: 'Post comment' }).click();
+    await expect(thread.getByText('Review the validation examples.')).toBeVisible();
+    const reviewLink = await thread.getByLabel('Review link').inputValue();
     await modal.getByRole('button', { name: 'Create one-time invite' }).click();
     const code = await modal.getByLabel('Invite code expires in 24 hours').inputValue();
     expect(code).toMatch(/^[a-f0-9]{48}$/);
@@ -107,6 +124,12 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await expect(page.getByRole('heading', { name: 'Team flower model' })).toBeVisible();
     await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'This dataset is empty' })).toBeVisible();
+    await page.goto(reviewLink);
+    await expect(thread.getByText('Review the validation examples.')).toBeVisible();
+    await expect(thread.getByRole('button', { name: 'Remove comment', exact: true })).toHaveCount(0);
+    await thread.getByLabel('Comment', { exact: true }).fill('I checked the held-out split.');
+    await thread.getByRole('button', { name: 'Post comment' }).click();
+    await expect(thread.getByText('I checked the held-out split.')).toBeVisible();
   } finally { database.close(); }
 });
 
@@ -158,7 +181,7 @@ test('draws shared boxes on a local image and applies them to the dataset', asyn
     await page.mouse.up();
     await dialog.getByRole('button', { name: 'Save shared annotations' }).click();
     await expect(dialog).toBeHidden();
-    await expect(review.getByRole('row', { name: /^scene.png/ })).toContainText('1 boxes');
+    await expect(review.getByRole('row', { name: /^scene.png/ })).toContainText('1 box');
     await review.getByRole('button', { name: 'Apply to local project' }).click();
     await team.getByRole('button', { name: 'Close dialog' }).click();
     await page.getByRole('button', { name: 'Inspect scene.png' }).click();

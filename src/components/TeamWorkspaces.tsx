@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import SharedRunReviews, { RunReviewThread, reviewQuery, type ReviewLink } from './SharedRunReviews';
 import SharedDatasetReview from './SharedDatasetReview';
 import type { UpdateProject } from '../App';
 import { ModelLayerStack, NumberField } from './ModelLayerStack';
@@ -44,8 +45,8 @@ function recipeFromProject(project: Project) {
   return { version: 1, name, task, labels, model, config, augment, graph };
 }
 
-function SharedSettings({ path, role, close, project, update }: {
-  path: string; role: Role; close: () => void; project?: Project; update: UpdateProject;
+function SharedSettings({ path, workspace, recipeId, role, close, project, update }: {
+  path: string; workspace: string; recipeId: string; role: Role; close: () => void; project?: Project; update: UpdateProject;
 }) {
   const [recipe, setRecipe] = useState<SharedRecipe>();
   const [presence, setPresence] = useState<Presence>();
@@ -161,13 +162,16 @@ function SharedSettings({ path, role, close, project, update }: {
     </details>}
     {recipe && <SharedDatasetReview path={path.replace('/recipes/', '/reviews/')}
       recipe={recipe} project={project} update={update} readOnly={role === 'viewer'} request={request} />}
+    {recipe && <SharedRunReviews workspace={workspace} recipe={recipeId}
+      project={project?.task === recipe.task ? project : undefined} readOnly={role === 'viewer'} request={request} />}
     {problem && <small className="negative" role="alert">{problem}</small>}
   </section>;
 }
 
-export default function TeamWorkspaces({ project, update, open, close }: {
-  project?: Project; update: UpdateProject; open: (project: Project) => Promise<void>; close: () => void;
+export default function TeamWorkspaces({ project, update, open, close, review }: {
+  project?: Project; review?: ReviewLink; update: UpdateProject; open: (project: Project) => Promise<void>; close: () => void;
 }) {
+  const [linkedRun, setLinkedRun] = useState(review);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [active, setActive] = useState('');
   const [editing, setEditing] = useState('');
@@ -209,12 +213,13 @@ export default function TeamWorkspaces({ project, update, open, close }: {
     setMemberships(members);
   }
 
-  useEffect(() => { void run(() => refresh('')); }, []);
+  useEffect(() => { void run(() => refresh(review?.workspace ?? '')); }, []);
 
   return <Modal title="Team workspaces" close={close}>
     {!signedIn ? <div className="form-stack"><p>Sign in with your organization’s identity provider to open shared recipes.</p>
-      <a className="button primary" href="/oauth2/start?rd=%2F%3Fteam%3D1">Sign in with SSO</a>
+      <a className="button primary" href={`/oauth2/start?rd=${encodeURIComponent(linkedRun ? '/?' + reviewQuery(linkedRun) : '/?team=1')}`}>Sign in with SSO</a>
     </div> : <div className="form-stack">
+      {linkedRun && <RunReviewThread link={linkedRun} request={request} close={() => setLinkedRun(undefined)} />}
       <div className="field-grid">
         <form className="form-stack" onSubmit={event => { event.preventDefault(); void run(async () => {
           const created = await request<Workspace>('/workspaces', 'POST', { name });
@@ -263,7 +268,7 @@ export default function TeamWorkspaces({ project, update, open, close }: {
               void run(async () => { await request(path, 'DELETE'); setConfirm(''); setEditing(''); await refresh(); });
             }}>{confirm === recipe.id ? 'Confirm removal' : 'Remove'}</button>}</div>
           </li>)}</ul> : <p className="muted">No recipes have been shared here.</p>}
-          {editing && <SharedSettings key={editing} project={project} update={update} path={workspacePath(active) + '/recipes/' + editing} role={workspace.role} close={() => setEditing('')} />}
+          {editing && <SharedSettings key={editing} workspace={active} recipeId={editing} project={project} update={update} path={workspacePath(active) + '/recipes/' + editing} role={workspace.role} close={() => setEditing('')} />}
         </section>
         {workspace.role === 'owner' && <section className="form-stack" aria-label="Workspace membership">
           <h3>Members</h3>

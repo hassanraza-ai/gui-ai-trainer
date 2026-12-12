@@ -125,6 +125,25 @@ test('team service enforces membership, invitation, origin and recipe quotas', a
     assert.equal(applied.samples[0].split, 'test');
     assert.equal(applyReview({ ...local, splitLocked: true }, project, shared).samples[0].split, 'train');
 
+    const runs = workspace + '/runs/' + saved.id;
+    const summary = { name: 'Run 1', model: 'MLP', epoch: 3, created: new Date().toISOString(), metric: null };
+    assert.equal((await call(runs, 'viewer', 'POST', { source: 'run:3', summary })).status, 403);
+    assert.equal((await call(runs, 'editor', 'POST', { source: 'run:3', summary: { ...summary, assets: ['private'] } })).status, 400);
+    const posted = await call(runs, 'editor', 'POST', { source: 'run:3', summary });
+    assert.equal(posted.status, 201);
+    const { id: runId } = await posted.json();
+    assert.deepEqual(await (await call(runs, 'editor', 'POST', { source: 'run:3', summary })).json(), { id: runId });
+    const thread = workspace + '/comments/' + runId;
+    assert.equal((await call(thread, 'other')).status, 404);
+    const annotated = await call(thread, 'viewer', 'POST', { text: ' Check the validation split. ' });
+    assert.equal(annotated.status, 201);
+    const comment = await annotated.json();
+    const threadData = await (await call(thread, 'editor')).json();
+    assert.deepEqual(threadData.comments, [{ ...comment, text: 'Check the validation split.', canDelete: false }]);
+    assert.equal((await call(thread, 'editor', 'DELETE', { id: comment.id })).status, 404);
+    assert.equal((await call(thread, 'owner', 'DELETE', { id: comment.id })).status, 204);
+    assert.equal((await (await call(thread, 'viewer')).json()).comments.length, 0);
+
     const full = await call(workspace + '/recipes', 'owner', 'POST', { ...project, version: 1 });
     assert.equal(full.status, 409);
     assert.equal((await call(workspace + '/recipes/' + saved.id, 'editor', 'DELETE')).status, 403);
@@ -138,6 +157,7 @@ test('team service enforces membership, invitation, origin and recipe quotas', a
     assert.deepEqual(await (await call('/workspaces', 'viewer')).json(), { workspaces: [], recipeLimit: 1 });
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM recipes').get()!.count, 0);
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM review_samples').get()!.count, 0);
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM shared_runs').get()!.count, 0);
   } finally { database.close(); }
 });
 
