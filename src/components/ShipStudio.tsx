@@ -24,7 +24,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
   const [selected, setSelected] = useState('');
   const [edge, setEdge] = useState(false);
   const [extension, setExtension] = useState(false);
-  const [hub, setHub] = useState(false);
+  const [hub, setHub] = useState<'model' | 'dataset'>();
   const [github, setGitHub] = useState(false);
   const [busy, setBusy] = useState('');
   const [link, setLink] = useState('');
@@ -114,7 +114,9 @@ export default function ShipStudio({ project, update, log, train }: { project: P
             log('Classroom result exported.', 'success');
           });
         }}><Package size={16} /> Download classroom result</button>}
-        {run && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => setHub(true)}><Link2 size={16} /> Publish to Hugging Face</button>}
+        {run && <button className="button top-gap" disabled={Boolean(busy)} onClick={() => setHub('model')}><Link2 size={16} /> Publish to Hugging Face</button>}
+        {project.samples.length > 0 && ['text-classification', 'tabular-classification', 'tabular-regression'].includes(project.task) &&
+          <button className="button top-gap" disabled={Boolean(busy)} onClick={() => setHub('dataset')}><Link2 size={16} /> Publish dataset to Hugging Face</button>}
         <button className="button top-gap" disabled={Boolean(busy)} onClick={() => setGitHub(true)}><Workflow size={16} /> Publish a GitHub experiment</button>
         {busy && <p className="muted top-gap" role="status">{busy}</p>}
       </section>
@@ -131,8 +133,11 @@ export default function ShipStudio({ project, update, log, train }: { project: P
     {github && <Suspense fallback={<p role="status">Opening GitHub publishing…</p>}>
       <GitHubDialog project={project} close={() => setGitHub(false)} />
     </Suspense>}
-    {hub && run && <Suspense fallback={<p role="status">Opening Hugging Face publishing…</p>}>
-      <HubDialog mode="publish" project={project} run={run} close={() => setHub(false)} />
+    {hub === 'model' && run && <Suspense fallback={<p role="status">Opening Hugging Face publishing…</p>}>
+      <HubDialog mode="publish" project={project} run={run} close={() => setHub(undefined)} />
+    </Suspense>}
+    {hub === 'dataset' && <Suspense fallback={<p role="status">Opening Hugging Face dataset publishing…</p>}>
+      <HubDialog mode="publish-dataset" project={project} close={() => setHub(undefined)} />
     </Suspense>}
     {extension && run && <Suspense fallback={<p role="status">Opening extension export…</p>}>
       <ExtensionExport close={() => setExtension(false)} confirm={id => {
