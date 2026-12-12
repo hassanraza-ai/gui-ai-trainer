@@ -7,7 +7,7 @@ import { detectionTargets, encodeDetections } from '../detection/encoding';
 import { rasterize } from '../segmentation/masks';
 import { poseTargets } from '../pose/points';
 import { fitTable } from '../ml/preprocess';
-import { graphError, projectModelInfo, tableTransformSource, usesAugmentation } from '../ml/spec';
+import { graphError, projectModelInfo, tableTransformSettings, usesAugmentation } from '../ml/spec';
 import audioRuntime from '../audio/forge_spectrum.py?raw';
 import textRuntime from '../text/forge_minilm.py?raw';
 import { textHashes, textModelBytes } from '../text/format';
@@ -29,7 +29,7 @@ export function bridgeDataset(project: Project) {
 }
 
 export async function createJob(project: Project, progress: (message: string) => void) {
-  if (tableTransformSource(project)) throw new Error('Train projects with a custom table transform in the browser.');
+  if (tableTransformSettings(project)) throw new Error('Train projects with a custom table transform in the browser.');
   const detection = isDetection(project.task);
   const segmentation = isSegmentation(project.task);
   const pose = isPose(project.task);

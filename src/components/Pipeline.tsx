@@ -30,7 +30,7 @@ const nodeTypes = { station: Station };
 
 function nodesFor(project: Project): PipelineNode[] {
   const summaries: Record<GraphNode, string> = {
-    dataset: `${project.samples.length} examples`, transform: project.graph.tableTransform ? 'JavaScript table transform' : Object.values(project.augment).some(Boolean) ? 'Augment training inputs' : 'Resize and normalize',
+    dataset: `${project.samples.length} examples`, transform: project.graph.tableTransform || project.graph.tableExtension ? 'JavaScript table transform' : Object.values(project.augment).some(Boolean) ? 'Augment training inputs' : 'Resize and normalize',
     split: 'Train / validation / test', model: project.model.name, loss: project.config.loss === 'mae' ? 'MAE' : 'Task default',
     optimizer: project.config.optimizer.toUpperCase(), trainer: `${project.config.epochs} epochs`, evaluator: 'Compare predictions',
     playground: 'Live model input', exporter: 'Portable model files',

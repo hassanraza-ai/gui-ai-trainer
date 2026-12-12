@@ -1,7 +1,7 @@
 import type { Checkpoint } from '../data/db';
 import type { Run } from '../domain';
 import { argmax } from './metrics';
-import { tableVector } from './preprocess';
+import { tableTransformCode, tableVector } from './preprocess';
 import type { BoundaryReport } from './protocol';
 import { loadModel, setBackend, tf } from './tensorflow';
 
@@ -21,6 +21,7 @@ export async function decisionBoundary(run: Run, checkpoint: Checkpoint, x: stri
   const rangeY = extent(yFeature);
   const value = (range: [number, number], index: number) => String(range[0] + (range[1] - range[0]) * (index + 0.5) / steps);
 
+  const code = await tableTransformCode(preprocess);
   await setBackend(run.config.backend);
   const model = await loadModel(checkpoint);
   const cells: number[] = [];
@@ -30,9 +31,9 @@ export async function decisionBoundary(run: Run, checkpoint: Checkpoint, x: stri
         const index = start + offset;
         return tableVector(preprocess, { [x]: value(rangeX, index % steps), [y]: value(rangeY, steps - 1 - Math.floor(index / steps)) });
       });
-      if (preprocess.customTransform) {
+      if (code) {
         const { transformFeatures } = await import('../extensions/table-transform');
-        matrix = await transformFeatures(preprocess.customTransform, matrix);
+        matrix = await transformFeatures(code, matrix);
       }
       const result = tf.tidy(() => model.predict(tf.tensor2d(
         matrix.flatMap(row => Array.from(row)), [matrix.length, preprocess.inputSize],

@@ -49,3 +49,14 @@ test('a custom code node receives arrays and returns numeric arrays', async () =
     }
   `, '[[1,2],[-4,3]]', 'transformFeatures')).toBe('[[2,4],[-8,6]]');
 });
+
+test('a node release must be signed and compatible with this Forge version', () => {
+  const release = {
+    apiVersion: 1, id: 'lab.clip', name: 'Clip features', author: 'Lab', version: '1.0.0', description: 'Limit encoded values',
+    templates: [], forge: '>=0.1 <0.2',
+    node: { name: 'Clip values', permission: 'register:node', module: 'export const transformFeatures = rows => rows;' },
+  };
+  expect(() => parseExtension(release)).toThrow(/trusted signed/);
+  expect(parseExtension(release, true).node?.name).toBe('Clip values');
+  expect(() => parseExtension({ ...release, forge: '>=1.0 <2.0' }, true)).toThrow(/requires Forge/);
+});

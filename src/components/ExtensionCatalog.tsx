@@ -1,3 +1,4 @@
+import { hasExecutableCapability } from '../data/extension-manifest';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Download, FileUp, Plus, Trash2 } from 'lucide-react';
 import { Modal } from '../App';
@@ -30,7 +31,7 @@ export function ExtensionCatalog({ close, create }: { close: () => void; create:
   function prepare(source: File | string) {
     void change(async () => {
       const manifest = await previewExtension(source);
-      if (manifest.importer || manifest.exporter) setReview({ source, manifest });
+      if (hasExecutableCapability(manifest)) setReview({ source, manifest });
       else await installExtension(source);
     });
   }
@@ -61,6 +62,7 @@ export function ExtensionCatalog({ close, create }: { close: () => void; create:
           <div className="row-actions">{item.templates.map(template => <button className="button small" key={template.name} disabled={working} onClick={() => {
             void change(async () => create(await projectFromInstalledExtension(item.id, template.name)));
           }}><Plus size={14} /> {template.name}</button>)}</div>
+          {item.node && <p className="muted">{item.node.name} is available under Tabular preprocessing in Data.</p>}
           {item.exporter && <p className="muted">{item.exporter.name} is available under Export with an extension in Ship.</p>}
           {item.importer && <p className="muted">{item.importer.name} is available under Import with an extension in tabular projects.</p>}
           <button className="button small" disabled={working} onClick={() => { void change(() => uninstallExtension(item.id)); }}><Trash2 size={14} /> Uninstall {item.name}</button>
@@ -70,6 +72,7 @@ export function ExtensionCatalog({ close, create }: { close: () => void; create:
         <h3>Install {review.manifest.name}</h3>
         <p>{review.manifest.author} · {review.manifest.version}</p>
         {review.manifest.importer && <p>The importer can read the file you choose and return rows for review.</p>}
+        {review.manifest.node && <p>The node can transform the encoded feature vectors of projects where you select it.</p>}
         {review.manifest.exporter && <p>The exporter can read the selected run’s settings and metrics and produce a downloadable report.</p>}
         <p>Extensions run without network or direct workspace access.</p>
         <div className="row-actions">

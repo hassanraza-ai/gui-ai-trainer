@@ -4,7 +4,7 @@ import { logMel } from '../audio/spectrum.mjs';
 import { db, type Checkpoint } from '../data/db';
 import { imageVector, seeded } from '../data/dataset';
 import { errorMessage, isDetection, isSegmentation, isPose, isText, outputSize, type Augment, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
-import { exampleVector, epochOrder, prepare, tableVector, type Example } from './preprocess';
+import { exampleVector, epochOrder, prepare, tableTransformCode, tableVector, type Example } from './preprocess';
 import { buildModel, layers, loadModel, restoreTrainingModel, saveModel, setBackend, tf, updateLearningRate } from './tensorflow';
 import { backboneNames } from './backbones';
 import type { Extractor } from './backbone-runtime';
@@ -268,9 +268,10 @@ async function predict(request: Extract<WorkerRequest, { type: 'predict' }>) {
   } else {
     if (input instanceof Blob) throw new Error('Enter the table features first.');
     values = tableVector(preprocess, input);
-    if (preprocess.customTransform) {
+    const code = await tableTransformCode(preprocess);
+    if (code) {
       const { transformFeatures } = await import('../extensions/table-transform');
-      [values] = await transformFeatures(preprocess.customTransform, [values]);
+      [values] = await transformFeatures(code, [values]);
     }
   }
   const shape = model.inputs[0].shape.slice(1) as number[];

@@ -74,11 +74,12 @@ export interface Augment {
 
 export const graphNodes = ['dataset', 'transform', 'split', 'model', 'loss', 'optimizer', 'trainer', 'evaluator', 'playground', 'exporter'] as const;
 export type GraphNode = typeof graphNodes[number];
-export interface Graph { edges: Array<{ source: GraphNode; target: GraphNode }>; positions: Partial<Record<GraphNode, { x: number; y: number }>>; tableTransform?: string }
+export type ExtensionVersion = { id: string; version: string };
+export interface Graph { edges: Array<{ source: GraphNode; target: GraphNode }>; positions: Partial<Record<GraphNode, { x: number; y: number }>>; tableTransform?: string; tableExtension?: ExtensionVersion }
 
 export type Column = { name: string; kind: 'number' | 'category'; encoding?: 'ordinal' };
 export type Feature = { name: string; kind: 'number'; mean: number; scale: number } | { name: string; kind: 'category'; values: string[]; encoding?: 'ordinal' };
-export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'audio'; version: 1 } | { kind: 'text'; version: 1 } | { kind: 'detection'; version: 1 } | { kind: 'segmentation'; version: 1 } | { kind: 'pose'; version: 1 } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number }; customTransform?: string };
+export type Preprocess = { kind: 'image'; size: number; backbone?: Backbone } | { kind: 'audio'; version: 1 } | { kind: 'text'; version: 1 } | { kind: 'detection'; version: 1 } | { kind: 'segmentation'; version: 1 } | { kind: 'pose'; version: 1 } | { kind: 'table'; features: Feature[]; inputSize: number; target?: { mean: number; scale: number }; customTransform?: string; transformExtension?: ExtensionVersion };
 
 export interface Epoch {
   epoch: number;

@@ -27,10 +27,10 @@ export async function verifyExtensionEnvelope(input: unknown, trust: unknown) {
   return payload.parse(JSON.parse(encoded));
 }
 
-export async function verifyExtensionRelease(input: unknown, trust: unknown, revoked: string[] = []) {
+export async function verifyExtensionRelease(input: unknown, trust: unknown, revoked: string[] = [], checkCompatibility = true) {
   const statement = await verifyExtensionEnvelope(input, trust);
   if (statement.type !== 'forge-extension') throw new Error('Choose a signed extension package.');
-  const extension = parseExtension(statement.manifest, true);
+  const extension = parseExtension(statement.manifest, true, checkCompatibility);
   if (revoked.includes(`${extension.id}@${extension.version}`)) throw new Error('The publisher has withdrawn this extension version.');
   return extension;
 }

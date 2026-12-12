@@ -4,7 +4,7 @@ import type { Checkpoint } from '../../src/data/db';
 import { isRegression, outputSize, uid, type Preprocess, type Project, type Run } from '../../src/domain';
 import { epochOrder, fitTable, labelVector, rowValues, tableVector, type Example } from '../../src/ml/preprocess';
 import { learningRate } from '../../src/ml/schedule';
-import { elements, inputShape, memoryLimit, projectModelInfo, tableTransformSource, usesAugmentation } from '../../src/ml/spec';
+import { elements, inputShape, memoryLimit, projectModelInfo, tableTransformSettings, usesAugmentation } from '../../src/ml/spec';
 import { buildModel, saveModel, setBackend, tf, updateLearningRate } from '../../src/ml/tensorflow';
 import { backupLimit } from './data';
 import { imageReader } from './images';
@@ -12,7 +12,7 @@ import { imageReader } from './images';
 export const supportedTasks = ['image-classification', 'tabular-classification', 'tabular-regression'] as const;
 
 export async function train(project: Project, assets: Map<string, Blob>, checkpoints: Checkpoint[]) {
-  if (tableTransformSource(project)) throw new Error('Train projects with a custom table transform in the browser.');
+  if (tableTransformSettings(project)) throw new Error('Train projects with a custom table transform in the browser.');
   const image = project.task === 'image-classification';
   if (project.model.backbone || (image && usesAugmentation(project.graph) && Object.values(project.augment).some(Boolean))) {
     throw new Error('Train pretrained or augmented image projects in the editor or with Compute Bridge.');

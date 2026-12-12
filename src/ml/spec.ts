@@ -157,13 +157,15 @@ export function usesAugmentation(graph: Graph) {
   return graph.edges.some(edge => edge.source === 'transform' && edge.target === 'split');
 }
 
-export function tableTransformSource(project: Project) {
+export function tableTransformSettings(project: Project) {
   const table = project.task === 'tabular-classification' || project.task === 'tabular-regression';
-  return table && usesAugmentation(project.graph) ? project.graph.tableTransform : undefined;
+  if (!table || !usesAugmentation(project.graph)) return;
+  if (project.graph.tableExtension) return { transformExtension: project.graph.tableExtension };
+  if (project.graph.tableTransform) return { customTransform: project.graph.tableTransform };
 }
 
 export function requiresCustomTransform(run: Run) {
-  return run.preprocess?.kind === 'table' && Boolean(run.preprocess.customTransform);
+  return run.preprocess?.kind === 'table' && Boolean(run.preprocess.customTransform || run.preprocess.transformExtension);
 }
 
 export function projectModelInfo(project: Project, preprocess?: Preprocess) {

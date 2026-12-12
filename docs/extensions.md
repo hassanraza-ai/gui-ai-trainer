@@ -60,3 +60,9 @@ In a tabular project, expand **Advanced custom table transform** under **Data �
 A checkpoint snapshots the transform used in training. Forge applies that code before scoring, prediction, and permutation importance. Each batch executes in a bounded QuickJS runtime inside the training or prediction worker. Time and random-number APIs are disabled for these transforms.
 
 Forge keeps the source in `.forja` backups and includes it in the ONNX and TensorFlow.js preprocessing metadata. Apply it before serving exported weights. Train projects with custom transforms in Forge and share runnable copies as project backups.
+
+## Registered table nodes
+
+A signed manifest can register a tabular node with a `node` object containing `name`, the permission `register:node`, and a `module` exporting `transformFeatures(rows)`. The input and output contract is the same as for project-local code. Install **Clip extreme table features** from the curated catalog to try a built-in node. Select it in **Data → Tabular preprocessing → Advanced custom table transform**.
+
+Projects and checkpoints store the extension ID and exact release version. A restored project needs that same installed release to train or predict. Forge checks the publisher signature and revocation list before using an external node. An optional `forge` range such as `>=0.1 <0.2` sets an inclusive minimum and exclusive maximum for the compatible Forge version.

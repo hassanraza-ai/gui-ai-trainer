@@ -27,9 +27,10 @@ export async function exportBundle(project: Project, progress?: (message: string
   const { tests, saveRevision: _saveRevision, ...metadata } = project;
   entries['project.json'] = json({ ...metadata, tests: tests.map(({ row: _row, ...test }) => test) });
   entries['assets/test-rows.json'] = json(Object.fromEntries(tests.flatMap(test => test.row ? [[test.id, test.row]] : [])));
-  const code = project.graph.tableTransform || project.runs.some(run => run.preprocess?.kind === 'table' && run.preprocess.customTransform);
+  const code = project.graph.tableTransform || project.graph.tableExtension || project.runs.some(run =>
+    run.preprocess?.kind === 'table' && (run.preprocess.customTransform || run.preprocess.transformExtension));
   entries['README.md'] = strToU8('# Forge project backup\n\nOpen this file with Import project in Forge. This backup includes example data and available checkpoints.\n' +
-    (code ? '\nThis project requires custom JavaScript preprocessing. Review it under Advanced custom table transform. Forge runs it in a bounded sandbox.\n' : ''));
+    (code ? '\nThis project requires custom JavaScript preprocessing. Review it under Advanced custom table transform. Forge runs it in a bounded sandbox. Install the exact version of any referenced extension.\n' : ''));
   let bytes = Object.values(entries).reduce((size, entry) => size + entry.byteLength, 0);
   const checkBudget = () => {
     if (bytes > limit) throw new Error(`The project exceeds the ${formatBytes(limit)} backup limit. Export the recipe or back up a smaller project.`);

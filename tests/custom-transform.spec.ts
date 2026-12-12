@@ -46,3 +46,39 @@ test('a custom table transform runs in training and restores in a project backup
   await expect(restored.getByRole('meter', { name: /confidence/ }).first()).toBeVisible({ timeout: 20_000 });
   await clean.close();
 });
+
+test('a checkpoint pins its installed table node and needs that release for prediction', async ({ page }) => {
+  await page.goto('.');
+  await page.getByRole('button', { name: 'Browse extensions' }).click();
+  const catalog = page.getByRole('dialog', { name: 'Forge extensions' });
+  await catalog.getByRole('button', { name: 'Install Clip extreme table features', exact: true }).click();
+  await expect(catalog.getByRole('region', { name: 'Confirm extension permissions' })).toContainText('transform the encoded feature vectors');
+  await catalog.getByRole('button', { name: 'Allow and install' }).click();
+  await expect(catalog.getByRole('button', { name: 'Installed Clip extreme table features' })).toBeDisabled();
+  await catalog.getByRole('button', { name: 'Close dialog' }).click();
+
+  await page.getByRole('button', { name: /Flower classifier/ }).click();
+  await page.getByText('Advanced custom table transform', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Table transform extension' }).selectOption('forge.clip-features@1.0.0');
+  await expect(page.getByText('New runs use forge.clip-features@1.0.0.')).toBeVisible();
+  const modes = page.getByRole('navigation', { name: 'Editor modes' });
+  await modes.getByRole('button', { name: 'Train', exact: true }).click();
+  await page.getByRole('spinbutton', { name: 'Epochs', exact: true }).fill('1');
+  await page.getByRole('spinbutton', { name: 'Epochs', exact: true }).press('Tab');
+  await page.getByText('Advanced settings', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Backend', exact: true }).selectOption('cpu');
+  await page.getByRole('button', { name: 'Train model' }).click();
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
+
+  await modes.getByRole('button', { name: 'Play', exact: true }).click();
+  const predict = page.getByRole('button', { name: 'Predict', exact: true });
+  await predict.click();
+  await expect(page.getByRole('meter').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Search commands' }).click();
+  await page.getByRole('button', { name: 'Forge extensions', exact: true }).click();
+  await catalog.getByRole('button', { name: 'Uninstall Clip extreme table features' }).click();
+  await expect(catalog.getByRole('button', { name: 'Install Clip extreme table features', exact: true })).toBeEnabled();
+  await catalog.getByRole('button', { name: 'Close dialog' }).click();
+  await predict.click();
+  await expect(page.getByRole('alert')).toContainText('This extension is no longer installed.');
+});

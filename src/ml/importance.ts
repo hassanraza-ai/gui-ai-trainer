@@ -2,7 +2,7 @@ import { datasetHealth, numberValue, readRow, seeded, shuffle } from '../data/da
 import type { Checkpoint } from '../data/db';
 import type { Project, Run } from '../domain';
 import { argmax } from './metrics';
-import { rowValues, tableVector } from './preprocess';
+import { rowValues, tableTransformCode, tableVector } from './preprocess';
 import { loadModel, setBackend, tf } from './tensorflow';
 
 export async function featureImportance(project: Project, run: Run, checkpoint: Checkpoint, progress: (message: string) => void) {
@@ -24,13 +24,14 @@ export async function featureImportance(project: Project, run: Run, checkpoint: 
     }
     return run.labels.findIndex(label => sample.labels.includes(label.id));
   });
+  const code = await tableTransformCode(preprocess);
   await setBackend(run.config.backend);
   const model = await loadModel(checkpoint);
   const measure = async (matrix: typeof rows) => {
     let vectors = matrix.map(row => tableVector(preprocess, row));
-    if (preprocess.customTransform) {
+    if (code) {
       const { transformFeatures } = await import('../extensions/table-transform');
-      vectors = await transformFeatures(preprocess.customTransform, vectors);
+      vectors = await transformFeatures(code, vectors);
     }
     const result = tf.tidy(() => model.predict(tf.tensor2d(
       vectors.flatMap(vector => Array.from(vector)), [matrix.length, preprocess.inputSize],

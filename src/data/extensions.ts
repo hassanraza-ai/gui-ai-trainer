@@ -1,8 +1,9 @@
+import clipFeatures from '../extensions/clip-features.mjs?raw';
 import runCsv from '../extensions/run-csv.mjs?raw';
 import jsonRows from '../extensions/json-rows.mjs?raw';
-import { createProject, type Project } from '../domain';
+import { createProject, type ExtensionVersion, type Project } from '../domain';
 import { db } from './db';
-import { manifestLimit, parseExtension, type Extension } from './extension-manifest';
+import { hasExecutableCapability, manifestLimit, parseExtension, type Extension } from './extension-manifest';
 export type { Extension } from './extension-manifest';
 import { extensionRevocations, verifyExtensionRelease } from './extension-signatures';
 import { makePresetModel } from './templates';
@@ -10,13 +11,16 @@ import { makePresetModel } from './templates';
 const prefix = 'extension:';
 const trustKey = import.meta.env.VITE_FORGE_EXTENSION_JWK;
 const revocationPath = import.meta.env.VITE_FORGE_EXTENSION_REVOCATIONS;
+function revocationUrl() {
+  return new URL(revocationPath, new URL(import.meta.env.BASE_URL, location.origin)).href;
+}
 
 async function signedExtension(input: unknown) {
   if (!trustKey) throw new Error('This Forge build has no configured extension publisher key.');
   const trust = JSON.parse(trustKey);
-  const revoked = revocationPath ? await extensionRevocations(trust, revocationPath) : [];
+  const revoked = revocationPath ? await extensionRevocations(trust, revocationUrl()) : [];
   const extension = await verifyExtensionRelease(input, trust, revoked);
-  if ((extension.importer || extension.exporter) && !revocationPath) throw new Error('This Forge build requires publisher revocations for executable extensions.');
+  if (hasExecutableCapability(extension) && !revocationPath) throw new Error('This Forge build requires publisher revocations for executable extensions.');
   return extension;
 }
 
@@ -42,6 +46,15 @@ const executableCatalog = [{
   author: 'Forge',
   templates: [],
   exporter: { name: 'Training history CSV', suffix: '.csv', permission: 'register:exporter', module: runCsv },
+}, {
+  apiVersion: 1,
+  id: 'forge.clip-features',
+  version: '1.0.0',
+  name: 'Clip extreme table features',
+  description: 'Limit encoded numeric inputs to the interval from −3 to 3.',
+  author: 'Forge',
+  templates: [],
+  node: { name: 'Clip extreme values', permission: 'register:node', module: clipFeatures },
 }];
 
 const catalog = [
@@ -85,9 +98,9 @@ export async function registry() {
       else if (!signed(data)) result.push(parseExtension(data));
       else if (trustKey) {
         const trust = JSON.parse(trustKey);
-        revocations ??= revocationPath ? extensionRevocations(trust, revocationPath) : Promise.resolve([]);
+        revocations ??= revocationPath ? extensionRevocations(trust, revocationUrl()) : Promise.resolve([]);
         const extension = await verifyExtensionRelease(data, trust, await revocations);
-        if ((!extension.importer && !extension.exporter) || revocationPath) result.push(extension);
+        if (!hasExecutableCapability(extension) || revocationPath) result.push(extension);
       }
     } catch { /* An invalid, expired or withdrawn manifest is unavailable. */ }
   }
@@ -122,7 +135,7 @@ export async function installExtension(input: File | string) {
   if (installed) {
     const previous: unknown = JSON.parse(installed.value);
     if (!envelope || !signed(previous)) throw new Error('An extension with this ID is already installed.');
-    const release = await verifyExtensionRelease(previous, JSON.parse(trustKey));
+    const release = await verifyExtensionRelease(previous, JSON.parse(trustKey), [], false);
     const before = release.version.split('.').map(Number);
     const after = extension.version.split('.').map(Number);
     const difference = after.findIndex((part, index) => part !== before[index]);
@@ -187,4 +200,18 @@ export async function exportWithExtension(id: string, project: Project, run: Pro
   if (!exporter) throw new Error('This extension does not register an exporter.');
   const metadata = JSON.stringify(reproducibility(project, run));
   return { output: await runExtension(exporter.module, metadata, 'exportReport'), suffix: exporter.suffix, name: exporter.name };
+}
+
+export async function installedTableNodes() {
+  return (await registry()).flatMap(extension => extension.node ? [{
+    id: extension.id, version: extension.version, name: extension.node.name,
+  }] : []);
+}
+
+export async function tableNodeSource(reference: ExtensionVersion) {
+  const extension = await installedExecutable(reference.id);
+  if (extension.id !== reference.id || extension.version !== reference.version || !extension.node) {
+    throw new Error(`Install ${reference.id} version ${reference.version} to use this table transform.`);
+  }
+  return extension.node.module;
 }
