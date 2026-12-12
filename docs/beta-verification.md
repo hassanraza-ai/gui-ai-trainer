@@ -18,14 +18,14 @@ The browser baseline uses small trainable CNNs and MLPs. Seven locally generated
 | Compute Bridge | CI executes Colab and Kaggle notebook cells with simulated file controls and mounts. Real CPU jobs return checkpoints to Forge for classification, regression, detection, segmentation, and pose. A browser fixture checks Hugging Face Jobs consent, private uploads, revision pinning, and reconnect. |
 | Language models | CI trains a PEFT adapter on the pinned SmolLM2 base and converts the merged result to Q8_0 GGUF. |
 | Spatial vision | Chromium trains and exports detection, segmentation, and single-subject pose checkpoints. The segmentation test also runs the exported static playground. |
-| Hosted options | The optional team and marketplace build covers roles, quotas, shared settings, catalog access, and installation. Service tests verify Stripe signature handling and the configured revenue split without making a payment. |
+| Hosted options | The optional team and marketplace build covers roles, quotas, shared settings, live recipe presence, catalog access, and installation. Service tests verify Stripe signature handling and the configured revenue split without making a payment. |
 | Workspace | Browser coverage includes the command palette, CSV import, a ZIP with 500 labeled images, the landing page accessibility scan, and a small-screen layout. |
 
 ## Roadmap status
 
 The public application includes the local editor, training and evaluation, exports, notebook Compute Bridge, Hugging Face integrations, the grid-world lab, and classroom assignments. The optional hosted build adds team workspaces and paid template listings. Its code and deployment files are in this repository. [Team deployment](team-workspaces.md) · [Marketplace deployment](marketplace.md)
 
-Production SSO, Stripe Connect payments, and paid cloud GPU jobs need configured provider accounts and acceptance runs. The WebGPU prototype has not met the plan's real-hardware evidence gate. Browser WebGPU LoRA adapts the TinyStories output projection. Compute Bridge adapts SmolLM2 attention projections with PEFT. Full multiplayer editing across the model and dataset remains open. The registry supports declarative templates, signed tabular importers, run exporters, and version-pinned preprocessing nodes. Project-local code nodes support tabular preprocessing. The hosted editor synchronizes selected recipe settings. [Runtime comparison](webgpu-spike.md) · [Plugin API](extensions.md) · [Collaboration spike](collaboration-spike.md)
+Production SSO, Stripe Connect payments, and paid cloud GPU jobs need configured provider accounts and acceptance runs. The WebGPU prototype has not met the plan's real-hardware evidence gate. Browser WebGPU LoRA adapts the TinyStories output projection. Compute Bridge adapts SmolLM2 attention projections with PEFT. Full multiplayer editing across the model and dataset remains open. The registry supports declarative templates, signed tabular importers, run exporters, and version-pinned preprocessing nodes. Project-local code nodes support tabular preprocessing. The hosted editor synchronizes selected recipe settings and shows which settings other members are editing. [Runtime comparison](webgpu-spike.md) · [Plugin API](extensions.md) · [Collaboration spike](collaboration-spike.md)
 
 ## Release follow-up
 

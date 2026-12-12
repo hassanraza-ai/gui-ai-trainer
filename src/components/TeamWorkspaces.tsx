@@ -13,6 +13,7 @@ const workspacePath = (id: string) => `/workspaces/${encodeURIComponent(id)}`;
 class SignInRequired extends Error {}
 
 type SharedRecipe = ReturnType<typeof parseRecipe>;
+type Presence = { active: number; editing: string[] };
 const recipeFields = [
   { key: 'epochs', label: 'Epochs', min: 1, max: 200, step: 1 },
   { key: 'batchSize', label: 'Batch size', min: 1, max: 128, step: 1 },
@@ -40,11 +41,14 @@ function recipeFromProject(project: Project) {
 
 function SharedSettings({ path, role, close }: { path: string; role: Role; close: () => void }) {
   const [recipe, setRecipe] = useState<SharedRecipe>();
+  const [presence, setPresence] = useState<Presence>();
+  const activeField = useRef<string>(undefined);
   const [draft, setDraft] = useState<{ key: typeof recipeFields[number]['key']; before: number; value: string }>();
   const [saving, setSaving] = useState(false);
   const generation = useRef(0);
   const editing = useRef(false);
   const [problem, setProblem] = useState('');
+  useEffect(() => { activeField.current = draft?.key; }, [draft?.key]);
   useEffect(() => {
     let active = true;
     let pending = false;
@@ -53,8 +57,13 @@ function SharedSettings({ path, role, close }: { path: string; role: Role; close
       pending = true;
       const current = generation.current;
       try {
-        const value = parseRecipe(await request(path));
-        if (active && generation.current === current) setRecipe(value);
+        const response = await request<{ recipe: unknown; presence: Presence }>(
+          path.replace('/recipes/', '/presence/'), 'POST', { field: activeField.current },
+        );
+        if (active && generation.current === current) {
+          setRecipe(parseRecipe(response.recipe));
+          setPresence(response.presence);
+        }
       } catch (error) {
         if (active && generation.current === current) setProblem(error instanceof SignInRequired ? 'Sign in again to refresh this recipe.' : errorMessage(error));
       } finally { pending = false; }
@@ -86,8 +95,13 @@ function SharedSettings({ path, role, close }: { path: string; role: Role; close
     finally { editing.current = false; setSaving(false); }
   }
 
+  const editingFields = recipeFields.filter(item => presence?.editing.includes(item.key)).map(item => item.label);
   return <section className="panel padding form-stack" aria-label="Shared recipe settings">
     <div className="section-title"><h3>{recipe?.name ?? 'Shared settings'}</h3><button className="button small" onClick={close}>Close settings</button></div>
+    {presence && <small role="status" className="muted">
+      {presence.active === 0 ? 'Only you are active' : `${presence.active} ${presence.active === 1 ? 'collaborator' : 'collaborators'} active`}
+      {editingFields.length > 0 ? ` · Editing ${editingFields.join(', ')}` : ''}
+    </small>}
     {recipe && <form className="form-stack" onSubmit={event => { event.preventDefault(); void save(); }}>
       <div className="field-grid">{recipeFields.map(({ key, label, min, max, step }) => <label className="field" key={key}>{label}
         <input type="number" min={min} max={max} step={step} required readOnly={role === 'viewer'} disabled={saving || Boolean(draft && draft.key !== key)}

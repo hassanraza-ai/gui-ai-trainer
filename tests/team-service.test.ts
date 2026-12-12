@@ -48,6 +48,18 @@ test('team service enforces membership, invitation, origin and recipe quotas', a
     assert.equal(recipe.samples, undefined);
     assert.equal(recipe.runs, undefined);
 
+    const presence = workspace + '/presence/' + saved.id;
+    assert.equal((await call(presence, 'other', 'POST', {})).status, 404);
+    const editing = await call(presence, 'editor', 'POST', { field: 'epochs' });
+    assert.deepEqual((await editing.json()).presence, { active: 0, editing: [] });
+    const viewing = await call(presence, 'viewer', 'POST', { field: 'learningRate' });
+    assert.deepEqual((await viewing.json()).presence, { active: 1, editing: ['epochs'] });
+    const other = await call(presence, 'owner', 'POST', {});
+    assert.deepEqual((await other.json()).presence, { active: 2, editing: ['epochs'] });
+    database.prepare('UPDATE temp.recipe_presence SET seen = 0 WHERE subject = ?').run('viewer');
+    const expired = await call(presence, 'owner', 'POST', {});
+    assert.deepEqual((await expired.json()).presence, { active: 1, editing: ['epochs'] });
+
     const edit = workspace + '/recipes/' + saved.id;
     assert.equal((await call(edit, 'viewer', 'PATCH', { key: 'epochs', before: 12, value: 18 })).status, 403);
     assert.equal((await call(edit, 'editor', 'PATCH', { key: 'epochs', before: 12, value: 18 })).status, 200);
@@ -63,6 +75,8 @@ test('team service enforces membership, invitation, origin and recipe quotas', a
     assert.equal((await call(workspace + '/recipes/' + saved.id, 'editor', 'DELETE')).status, 403);
     assert.equal((await call(workspace + '/members', 'owner', 'DELETE', { subject: 'editor' })).status, 204);
     assert.equal((await call(workspace + '/recipes', 'editor')).status, 404);
+    const revoked = await call(presence, 'owner', 'POST', {});
+    assert.deepEqual((await revoked.json()).presence, { active: 0, editing: [] });
     assert.equal((await call(workspace + '/recipes/' + saved.id, 'owner', 'DELETE')).status, 204);
     assert.equal((await call(workspace + '/recipes', 'owner', 'POST', { ...project, version: 1 })).status, 201);
     assert.equal((await call(workspace, 'owner', 'DELETE')).status, 204);

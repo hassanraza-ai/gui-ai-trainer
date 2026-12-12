@@ -16,5 +16,7 @@ Eight deterministic 16 × 16 grayscale images, four filters, three classes, 55 t
 
 Both software runs had a maximum absolute parameter-gradient error of 2.98 × 10⁻⁸ against TensorFlow.js CPU. The WGSL loss fell from 1.13970718 to 1.10853633.
 
+A December 2026 Vulkan probe enumerated the Intel HD Graphics 4600 through Mesa HasVK. Both Chromium launches reported a SwiftShader fallback adapter, including the launch limited to the HasVK driver. The largest gradient difference from TensorFlow.js CPU was 2.98 × 10⁻⁸.
+
 The current evidence supports keeping TensorFlow.js as Forge's production training runtime. The fixed topology and software-only timings leave the roadmap decision on a native WebGPU engine open. Hardware measurements for larger models, peak memory, checkpoint recovery, and the browser matrix are still missing. [WebGPU adapter behavior](https://developer.mozilla.org/en-US/docs/Web/API/GPU/requestAdapter) · [WGSL specification](https://www.w3.org/TR/WGSL/)
 

@@ -8,6 +8,7 @@ export type TeamOptions = {
   database: DatabaseSync; origin: string; proxyKey: string; recipeLimit: number; marketplace?: MarketplaceHandler;
 };
 const maxBody = 96 * 1024;
+const presenceLifetime = 30_000;
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 export const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
 const memberRole = z.enum(['editor', 'viewer']);
@@ -58,6 +59,7 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
     PRAGMA busy_timeout = 3000;
     PRAGMA foreign_keys = ON;
     PRAGMA journal_mode = WAL;
+    PRAGMA temp_store = MEMORY;
     CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS workspace_owners ON workspaces(owner);
     CREATE TABLE IF NOT EXISTS members (
@@ -76,6 +78,11 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
       role TEXT NOT NULL CHECK (role IN ('editor', 'viewer')), expires INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS invites_by_workspace ON invites(workspace);
+    CREATE TEMP TABLE IF NOT EXISTS recipe_presence (
+      recipe TEXT NOT NULL, subject TEXT NOT NULL, field TEXT, seen INTEGER NOT NULL,
+      PRIMARY KEY (recipe, subject)
+    );
+    CREATE INDEX IF NOT EXISTS temp.presence_by_seen ON recipe_presence(seen);
   `);
 
   function transaction<T>(operation: () => T): T {
@@ -171,6 +178,23 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
           database.prepare('INSERT INTO recipes VALUES (?, ?, ?, ?, ?)').run(recipeId, workspace, recipe.name, JSON.stringify(recipe), created);
           return json({ id: recipeId, name: recipe.name, created }, 201);
         });
+      }
+      if (resource === 'presence' && id.test(item ?? '') && method === 'POST') {
+        requireRole(workspace, subject);
+        const { field } = z.object({ field: recipeSetting.optional() }).parse(await body(request));
+        const role = requireRole(workspace, subject);
+        const record = database.prepare('SELECT data FROM recipes WHERE workspace = ? AND id = ?').get(workspace, item);
+        if (!record) throw new TeamError(404, 'Recipe not found.');
+        const now = Date.now();
+        database.prepare('DELETE FROM recipe_presence WHERE seen < ?').run(now - presenceLifetime);
+        database.prepare(`INSERT INTO recipe_presence VALUES (?, ?, ?, ?)
+          ON CONFLICT(recipe, subject) DO UPDATE SET field = excluded.field, seen = excluded.seen`)
+          .run(item, subject, role === 'viewer' ? null : field ?? null, now);
+        const others = database.prepare(`SELECT CASE WHEN m.role = 'viewer' THEN NULL ELSE p.field END AS field FROM recipe_presence p
+          JOIN members m ON p.subject = m.subject AND m.workspace = ?
+          WHERE p.recipe = ? AND p.subject != ?`).all(workspace, item, subject);
+        const editing = [...new Set(others.flatMap(row => typeof row.field === 'string' ? [row.field] : []))];
+        return json({ recipe: recipeData(JSON.parse(String(record.data))), presence: { active: others.length, editing } });
       }
       if (resource === 'recipes' && id.test(item ?? '') && method === 'PATCH') {
         requireRole(workspace, subject, 'editor');

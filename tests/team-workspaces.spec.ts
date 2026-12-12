@@ -59,6 +59,7 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await expect(modal.getByRole('button', { name: 'Create one-time invite' })).toHaveCount(0);
     await modal.getByRole('button', { name: 'Shared settings' }).click();
     await expect(settings.getByRole('spinbutton', { name: 'Epochs', exact: true })).toHaveValue('18');
+    await expect(settings.getByRole('status')).toHaveText('1 collaborator active');
     await expect(settings.getByRole('button', { name: 'Save shared setting' })).toHaveCount(0);
     await modal.getByRole('button', { name: 'Open copy' }).click();
     await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();

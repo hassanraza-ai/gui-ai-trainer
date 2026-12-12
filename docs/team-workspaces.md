@@ -2,7 +2,7 @@
 
 Team workspaces share Forge recipes through an optional same-origin service. An owner creates a workspace, distributes one-time invites, and manages members and saved recipes. Editors can publish a project recipe. Viewers can open a saved copy in their local editor. Data examples, test cases, and checkpoint weights stay in the local workspace. The default GitHub Pages build runs without the team service.
 
-Shared recipe settings refresh while the panel is open. Editors can change epochs, batch size, learning rate, and seed. Concurrent edits to separate fields survive. An edit that overlaps a newer value in the same field gets a conflict and the current value. Use **Open copy** to train from a saved revision with local data.
+Shared recipe settings refresh while the panel is open. The panel shows how many other members are active and which settings they are editing. Presence expires after 30 seconds and stays in service memory. Editors can change epochs, batch size, learning rate, and seed. Concurrent edits to separate fields survive. An edit that overlaps a newer value in the same field gets a conflict and the current value. Use **Open copy** to train from a saved revision with local data.
 
 ## Hosting
 
