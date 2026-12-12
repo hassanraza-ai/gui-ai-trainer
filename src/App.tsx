@@ -88,15 +88,36 @@ function CreateDialog({ close, create }: { close: () => void; create: (project: 
   </Modal>;
 }
 
-function StorageSettings({ canClear, clear, log }: { canClear: boolean; clear: () => void; log: Log }) {
+function StorageSettings({ canClear, canExport, clear, log }: { canClear: boolean; canExport: boolean; clear: () => void; log: Log }) {
   const [estimate, setEstimate] = useState<StorageEstimate>();
   const [persistent, setPersistent] = useState(false);
+  const [exportStatus, setExportStatus] = useState('');
+  const exportTask = useRef<AbortController | null>(null);
   useEffect(() => {
     let ready = true;
     void navigator.storage?.estimate().then(value => { if (ready) setEstimate(value); }).catch(() => undefined);
     void navigator.storage?.persisted().then(value => { if (ready) setPersistent(value); }).catch(() => undefined);
-    return () => { ready = false; };
+    return () => { ready = false; exportTask.current?.abort(); };
   }, []);
+
+  async function downloadWorkspace() {
+    if (exportTask.current) return;
+    const task = new AbortController();
+    exportTask.current = task;
+    setExportStatus('Preparing workspace export…');
+    try {
+      const [{ exportWorkspace }, { download }] = await Promise.all([import('./data/workspace-export'), import('./data/download')]);
+      const backup = await exportWorkspace(setExportStatus, task.signal);
+      task.signal.throwIfAborted();
+      download(backup, 'forge-workspace.zip');
+      log('Workspace export downloaded.', 'success');
+    } catch (error) {
+      if (!task.signal.aborted) log(errorMessage(error), 'error');
+    } finally {
+      exportTask.current = null;
+      if (!task.signal.aborted) setExportStatus('');
+    }
+  }
   return <section className="form-stack help-section">
     <h3>Local storage</h3>
     {estimate?.usage !== undefined && estimate.quota !== undefined && <p className="muted">{formatBytes(estimate.usage)} used out of an estimated {formatBytes(estimate.quota)} for this site.</p>}
@@ -108,8 +129,10 @@ function StorageSettings({ canClear, clear, log }: { canClear: boolean; clear: (
           if (!value) log('This browser manages storage automatically. Download a backup for important projects.', 'info');
         }).catch(error => log(errorMessage(error), 'error'));
       }}>Request persistent storage</button>}
-      <button className="button small danger" disabled={!canClear} onClick={clear}>Clear workspace data</button>
+      <button className="button small" disabled={!canExport || Boolean(exportStatus)} onClick={() => { void downloadWorkspace(); }}>Export workspace data</button>
+      <button className="button small danger" disabled={!canClear || Boolean(exportStatus)} onClick={clear}>Clear workspace data</button>
     </div>
+    {exportStatus && <p className="muted" role="status">{exportStatus}</p>}
   </section>;
 }
 
@@ -429,7 +452,8 @@ export function App() {
     </div></Modal>}
     {dialog === 'create' && <CreateDialog close={close} create={async item => { await ws.add(item); show('design'); log(`Created ${item.name}`, 'success'); }} />}
     {dialog === 'settings' && <Modal title="Workspace settings" close={close}><div className="form-stack"><label>Appearance<select value={theme} onChange={event => setTheme(event.target.value as Theme)}><option value="dark">Dark</option><option value="light">Light</option><option value="contrast">High contrast</option></select></label><p className="muted">Projects, datasets, and trained models are stored in this browser profile.</p>
-      <StorageSettings canClear={!training.context && !building && !importStatus} clear={() => { close(); setClearData(true); }} log={log} />
+      <StorageSettings canClear={!training.context && !building && !importStatus} canExport={!training.context && !building && !importStatus && ws.saveState === 'saved'}
+        clear={() => { close(); setClearData(true); }} log={log} />
     </div></Modal>}
     {clearData && <Modal title="Clear local workspace?" close={() => { if (!resetting) setClearData(false); }}>
       <p className="muted">This deletes all Forge projects, examples, saved tests, and checkpoints in this browser profile. Download backups before continuing.</p>

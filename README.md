@@ -184,6 +184,8 @@ The training worker tries TensorFlow.js WebGL and falls back to CPU. Camera acce
 
 In a desktop browser with screen capture, open **Play → Demo mode → Record demo** and select the Forge tab. The recording stops after 30 seconds or when you stop sharing. Download the silent clip before leaving Demo mode.
 
+In **Settings → Local storage**, **Export workspace data** downloads a ZIP containing all saved projects, including archived projects, and a JSON copy of local settings and job records. Extract and import individual `.forja` files to restore projects. Workspaces larger than 300 MiB can be exported as individual project backups.
+
 ## Development
 
 Use Node.js 24 and npm. From this folder:

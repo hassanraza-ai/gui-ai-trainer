@@ -20,6 +20,34 @@ test('keyboard-accessible workspace, local persistence and responsive layout', a
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 
+test('exports all projects and preferences from workspace settings', async ({ page }) => {
+  const [{ unzipSync, strFromU8 }, { readFile }] = await Promise.all([import('fflate'), import('node:fs/promises')]);
+  await page.goto('./');
+  await page.getByRole('button', { name: 'New project', exact: true }).first().click();
+  const create = page.getByRole('dialog', { name: 'New project' });
+  await create.getByLabel('Project name').fill('My private recipe');
+  await create.getByRole('button', { name: 'Create project' }).click();
+  await page.getByRole('button', { name: 'Forge workspace' }).click();
+  await page.getByRole('button', { name: /Flower classifier/ }).click();
+  await expect(page.getByRole('heading', { name: 'Data', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Workspace settings' });
+  await settings.getByRole('combobox', { name: 'Appearance' }).selectOption('light');
+  const pending = page.waitForEvent('download');
+  await settings.getByRole('button', { name: 'Export workspace data' }).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe('forge-workspace.zip');
+  const zip = unzipSync(await readFile(await download.path()));
+  const manifest = JSON.parse(strFromU8(zip['workspace.json']));
+  expect(manifest.projects.map((project: { name: string }) => project.name).sort()).toEqual(['Flower classifier', 'My private recipe']);
+  expect(JSON.parse(strFromU8(zip['settings.json'])).theme).toBe('light');
+  const template = manifest.projects.find((entry: { name: string }) => entry.name === 'Flower classifier');
+  const bundle = unzipSync(zip[template.file]);
+  const project = JSON.parse(strFromU8(bundle['project.json']));
+  expect(project.samples.length).toBeGreaterThan(0);
+  expect(bundle[`assets/${project.samples[0].hash}`]).toBeDefined();
+});
+
 test('CSV and JSONL imports align columns and reject duplicate or malformed rows', async ({ page }) => {
   await page.goto('./');
   await page.getByRole('button', { name: 'New project', exact: true }).click();
