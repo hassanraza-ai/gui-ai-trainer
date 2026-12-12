@@ -11,7 +11,7 @@ import { imageReader } from './images';
 
 export const supportedTasks = ['image-classification', 'tabular-classification', 'tabular-regression'] as const;
 
-export async function train(project: Project, assets: Map<string, Blob>, checkpoints: Checkpoint[]) {
+async function fit(project: Project, assets: Map<string, Blob>, saveCheckpoints: boolean) {
   if (tableTransformSettings(project)) throw new Error('Train projects with a custom table transform in the browser.');
   const image = project.task === 'image-classification';
   if (project.model.backbone || (image && usesAugmentation(project.graph) && Object.values(project.augment).some(Boolean))) {
@@ -76,6 +76,7 @@ export async function train(project: Project, assets: Map<string, Blob>, checkpo
   const validation = valSet.length ? tensors(valSet) : undefined;
   const started = performance.now();
   let bestLoss = Infinity;
+  let bestEpoch = 0;
   let best: Checkpoint | undefined;
   let last: Checkpoint | undefined;
   try {
@@ -102,10 +103,14 @@ export async function train(project: Project, assets: Map<string, Blob>, checkpo
           epoch, loss, valLoss, score: Number.isFinite(score) ? score : null, valScore: Number.isFinite(valScore) ? valScore : null,
           seconds, learningRate: rate, samplesPerSecond: examples.length / Math.max(0.001, seconds),
         });
-        last = await saveModel(model, run.id, epoch);
-        if (!best || (valLoss ?? loss) < bestLoss - 0.00001) { best = last; bestLoss = valLoss ?? loss; }
+        if (saveCheckpoints) last = await saveModel(model, run.id, epoch);
+        if ((valLoss ?? loss) < bestLoss - 0.00001) {
+          bestEpoch = epoch;
+          best = last;
+          bestLoss = valLoss ?? loss;
+        }
         console.log(`Epoch ${epoch}/${config.epochs} · loss ${loss.toFixed(4)}${valLoss === null ? '' : ` · validation ${valLoss.toFixed(4)}`}`);
-        if (config.patience && validation && epoch - best.epoch >= config.patience) break;
+        if (config.patience && validation && epoch - bestEpoch >= config.patience) break;
         if (config.timeBudget && performance.now() - started >= config.timeBudget * 60_000) break;
       } finally {
         x.dispose();
@@ -117,6 +122,16 @@ export async function train(project: Project, assets: Map<string, Blob>, checkpo
     model.optimizer?.dispose();
     model.dispose();
   }
+  return { run, best, last, asset };
+}
+
+export async function fitValidationFold(project: Project, assets: Map<string, Blob>) {
+  const { run } = await fit(project, assets, false);
+  return run.metrics.at(-1)!;
+}
+
+export async function train(project: Project, assets: Map<string, Blob>, checkpoints: Checkpoint[]) {
+  const { run, best, last, asset } = await fit(project, assets, true);
   if (!last || !best) throw new Error('Training produced no checkpoint.');
   run.checkpoint = last.epoch;
   run.bestEpoch = best.epoch;

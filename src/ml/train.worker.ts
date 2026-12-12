@@ -1,11 +1,11 @@
 import { learningRate } from './schedule';
 import { readClip } from '../audio/clips';
 import { logMel } from '../audio/spectrum.mjs';
-import { db, type Checkpoint } from '../data/db';
+import { db } from '../data/db';
 import { imageVector, seeded } from '../data/dataset';
-import { errorMessage, isDetection, isSegmentation, isPose, isText, outputSize, type Augment, type Epoch, type Prediction, type Preprocess, type Project, type Run } from '../domain';
+import { errorMessage, isDetection, isSegmentation, isPose, isText, outputSize, type Augment, type Epoch, type Prediction, type Preprocess, type Run } from '../domain';
 import { exampleVector, epochOrder, prepare, tableTransformCode, tableVector, type Example } from './preprocess';
-import { buildModel, layers, loadModel, restoreTrainingModel, saveModel, setBackend, tf, updateLearningRate } from './tensorflow';
+import { buildModel, compile, layers, loadModel, restoreTrainingModel, saveModel, setBackend, tf, updateLearningRate } from './tensorflow';
 import { backboneNames } from './backbones';
 import type { Extractor } from './backbone-runtime';
 import type { TextEncoderSession } from '../text/minilm';
@@ -135,7 +135,9 @@ async function releaseEncoders(encoders: Encoders | undefined) {
   await (encoders?.image?.release() ?? encoders?.text?.release() ?? encoders?.detector?.release());
 }
 
-async function train(project: Project, run: Run, checkpoint?: Checkpoint, mobile = false, useCpu = false) {
+type TrainRequest = Extract<WorkerRequest, { type: 'train' }>;
+
+async function train({ project, run, resume: checkpoint, initialWeights, mobile }: TrainRequest, useCpu = false) {
   const backend = await setBackend(useCpu ? 'cpu' : run.config.backend);
   send({ type: 'state', status: 'running', message: `Preparing on TensorFlow.js ${backend === 'cpu' ? 'CPU' : 'WebGL'}`, backend });
   const aug = run.augment;
@@ -149,7 +151,11 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, mobile
       const problem = mobileTrainingError(project, preprocess);
       if (problem) throw new Error(problem);
     }
-    model = checkpoint ? await restoreTrainingModel(checkpoint, run) : buildModel(run.model, shape, outputSize(run.task, run.labels), run.task, run.config);
+    if (checkpoint) model = await restoreTrainingModel(checkpoint, run);
+    else if (initialWeights) {
+      model = await loadModel(initialWeights);
+      compile(model, run.task, run.config, run.labels.length);
+    } else model = buildModel(run.model, shape, outputSize(run.task, run.labels), run.task, run.config);
     const config = run.config;
     const detection = preprocess.kind === 'detection';
     const segmentation = preprocess.kind === 'segmentation';
@@ -215,7 +221,7 @@ async function train(project: Project, run: Run, checkpoint?: Checkpoint, mobile
     const latest = (await db.checkpoints.where('runId').equals(run.id).sortBy('epoch')).at(-1) ?? checkpoint;
     send({ type: 'state', status: paused ? 'paused' : 'running', message: 'WebGL failed. Continuing on CPU.', backend: 'cpu' });
     if (latest?.progress) send({ type: 'restore', epoch: latest.epoch, metrics: latest.progress.metrics, bestEpoch: latest.progress.bestEpoch, preprocess: latest.progress.preprocess });
-    await train(project, run, latest, mobile, true);
+    await train({ type: 'train', project, run, resume: latest, initialWeights, mobile }, true);
   } finally {
     model?.optimizer?.dispose();
     model?.dispose();
@@ -315,7 +321,7 @@ scope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
       stopped = false;
       paused = false;
       training = true;
-      void train(request.project, request.run, request.resume, request.mobile).catch(error => {
+      void train(request).catch(error => {
         if (stopped) send({ type: 'finish', status: 'stopped', message: 'Training stopped.', predictions: [] });
         else send({ type: 'error', message: errorMessage(error) });
       }).finally(() => { training = false; });

@@ -16,7 +16,7 @@ export type Heatmap = { width: number; height: number; values: Float32Array };
 export type WorkerRequest =
   | { type: 'configure'; baseUrl: string }
   | { type: 'import-weights'; run: Run; specs: ExternalWeight[]; weights: ArrayBuffer }
-  | { type: 'train'; project: Project; run: Run; resume?: Checkpoint; mobile?: boolean }
+  | { type: 'train'; project: Project; run: Run; resume?: Checkpoint; initialWeights?: Checkpoint; mobile?: boolean }
   | { type: 'pause' | 'resume' | 'stop' }
   | { type: 'predict'; id: number; run: Run; input: Blob | Record<string, string>; checkpoint: Checkpoint; explainClass?: number }
   | { type: 'importance'; project: Project; run: Run; checkpoint: Checkpoint }

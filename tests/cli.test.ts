@@ -48,6 +48,16 @@ test('the CLI trains and validates a tabular backup, exports its checkpoint, and
     assert.equal(project.samples.filter(sample => sample.split === 'test').length, 4);
     assert.ok(project.runs[0].metrics.every(epoch => Number.isFinite(epoch.valLoss) && Number.isFinite(epoch.valScore)));
     assert.ok(checkpoints.some(checkpoint => checkpoint.epoch === project.runs[0].bestEpoch));
+    const cv = join(folder, 'cross-validation.json');
+    assert.match(forja('cross-validate', '--project', backup, '--folds', '3', '--epochs', '1', '--output', cv), /Fold 3\/3/);
+    const report = JSON.parse(await readFile(cv, 'utf8'));
+    assert.equal(report.datasetHash, project.runs[0].datasetHash);
+    assert.equal(report.heldOutRows, 4);
+    assert.equal(report.metric, 'accuracy');
+    assert.equal(report.folds.length, 3);
+    assert.equal(report.folds.reduce((total: number, fold: { validationRows: number }) => total + fold.validationRows, 0), 20);
+    assert.ok(report.folds.every((fold: { trainingRows: number; validationRows: number }) => fold.trainingRows + fold.validationRows === 20));
+    assert.ok(Number.isFinite(report.mean));
     forja('export', '--project', backup, '--format', 'onnx', '--output', onnxFile);
     const model = proto.onnx.ModelProto.decode(await readFile(onnxFile));
     assert.equal(model.graph?.output?.[0].name, 'prediction');

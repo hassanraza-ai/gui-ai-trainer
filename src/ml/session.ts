@@ -12,6 +12,7 @@ export const mobileSearchError = 'Run AutoML on a desktop. On phones and tablets
 type Apply = (id: string, apply: (project: Project) => Project, record?: boolean) => void;
 type SearchProgress = { id: string; projectId: string; started: number; total: number; current: number; stopping?: 'canceled' | 'budget' };
 type TrialInput = { trial: SearchTrial; name: string; signal: AbortSignal };
+type StartOptions = { resume?: Run; fork?: Run; candidate?: TrialInput };
 
 export function newModelWorker() {
   const worker = new Worker(new URL('./train.worker.ts', import.meta.url), { type: 'module', name: 'forge-model' });
@@ -44,11 +45,12 @@ export function useTrainingSession(write: Apply, log: Log) {
 
   useEffect(() => () => { searchController.current?.abort(); worker.current?.terminate(); }, []);
 
-  async function start(project: Project, requested?: Run, candidate?: TrialInput) {
+  async function start(project: Project, { resume: requested, fork: source, candidate }: StartOptions = {}) {
     if (lock.current || (searchController.current && !candidate)) return;
     if (mobile) {
-      const input = requested ? { ...project, config: requested.config, model: requested.model } : project;
-      const problem = mobileTrainingError(input, requested?.preprocess);
+      const model = requested ?? source;
+      const input = model ? { ...project, config: requested?.config ?? project.config, model: model.model } : project;
+      const problem = mobileTrainingError(input, model?.preprocess);
       if (problem) { log(problem, 'error'); return; }
     }
     lock.current = true;
@@ -71,6 +73,7 @@ export function useTrainingSession(write: Apply, log: Log) {
       if (candidate?.signal.aborted) { dispose(); return; }
       let input = project;
       let checkpoint;
+      let initialWeights;
       if (requested) {
         if (requested.datasetHash !== currentHash) throw new Error('The dataset changed after this run. Start a new run to train with your changes.');
         checkpoint = (await db.checkpoints.where('runId').equals(requested.id).sortBy('epoch')).at(-1);
@@ -83,14 +86,28 @@ export function useTrainingSession(write: Apply, log: Log) {
           preprocess: checkpoint?.progress?.preprocess ?? requested.preprocess,
         };
         input = { ...project, model: run.model, config: run.config };
+        if (!checkpoint && run.forkedFrom) {
+          initialWeights = await db.checkpoints.get([run.forkedFrom.runId, run.forkedFrom.epoch]);
+          if (!initialWeights) throw new Error('The checkpoint this run started from is missing. Restore its project backup or start a new run.');
+        }
       } else {
         const error = graphError(project.graph);
         if (error) throw new Error(error);
         if (datasetHealth(project).split.train < 2) throw new Error('Add at least two labeled training examples in Data.');
+        if (project.runs.length >= 200) throw new Error('This project already contains 200 saved runs.');
+        if (source) {
+          if (source.datasetHash !== currentHash || source.task !== project.task || !source.preprocess) {
+            throw new Error('The dataset differs from the selected run. Restore its dataset before forking.');
+          }
+          initialWeights = await getRunCheckpoint(source);
+          input = { ...project, model: source.model };
+        }
         run = {
           id: uid(), name: candidate?.name ?? `Run ${String(project.runs.length + 1).padStart(2, '0')}`, notes: '', status: 'running',
-          createdAt: new Date().toISOString(), config: project.config, model: project.model, task: project.task, labels: project.labels,
+          createdAt: new Date().toISOString(), config: project.config, model: input.model, task: project.task, labels: source?.labels ?? project.labels,
           augment: usesAugmentation(project.graph) ? project.augment : defaultAugment, datasetHash: currentHash, metrics: [], trial: candidate?.trial,
+          preprocess: source?.preprocess,
+          forkedFrom: source && initialWeights ? { runId: source.id, name: source.name, epoch: initialWeights.epoch } : undefined,
         };
       }
       const initial = run;
@@ -132,7 +149,7 @@ export function useTrainingSession(write: Apply, log: Log) {
         dispose();
       }
       activeWorker.onerror = event => fail(event.message || 'The training worker stopped unexpectedly.');
-      askWorker(activeWorker, { type: 'train', project: { ...input, runs: [], tests: [] }, run, resume: checkpoint, mobile });
+      askWorker(activeWorker, { type: 'train', project: { ...input, runs: [], tests: [], datasetSnapshots: undefined }, run, resume: checkpoint, initialWeights, mobile });
       await completion;
     } catch (error) {
       const message = errorMessage(error);
@@ -177,7 +194,7 @@ export function useTrainingSession(write: Apply, log: Log) {
         if (controller.signal.aborted) break;
         const current = candidate.trial.index;
         setSearch({ id, projectId: project.id, started, total, current });
-        await start(candidate.project, undefined, { trial: candidate.trial, name: `Search ${number} · Trial ${current}`, signal: controller.signal });
+        await start(candidate.project, { candidate: { trial: candidate.trial, name: `Search ${number} · Trial ${current}`, signal: controller.signal } });
       }
       const reason = controller.signal.reason;
       log(reason === 'budget' ? 'AutoML reached its time budget.' : reason === 'canceled' ? 'AutoML canceled. Scored trials were kept.' : 'AutoML search finished.', 'success');

@@ -132,6 +132,7 @@ export interface Run {
   bestEpoch?: number;
   error?: string;
   trial?: SearchTrial;
+  forkedFrom?: { runId: string; name: string; epoch: number };
 }
 export interface TestCase {
   id: string;

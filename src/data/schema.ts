@@ -90,6 +90,7 @@ const run = z.looseObject({
   holdoutUses: whole(0, 1_000_000).optional(), backend: z.string().max(40).optional(),
   checkpoint: whole(1, 200).optional(), bestEpoch: whole(1, 200).optional(), error: z.string().max(20000).optional(),
   trial: z.looseObject({ id: key, index: whole(1, 20), total: whole(8, 20), width: decimal(0.5, 2), dropout: decimal(0, 0.95).nullable(), augmentation: decimal(0, 2).nullable() }).optional(),
+  forkedFrom: z.object({ runId: key, name: z.string().max(100), epoch: whole(1, 200) }).optional(),
 });
 const test = z.looseObject({
   id: key, name: z.string().max(1000), hash: hash.optional(), mime: z.string().max(100).optional(),

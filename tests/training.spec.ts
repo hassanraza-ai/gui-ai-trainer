@@ -211,6 +211,43 @@ test('records a silent demo and downloads the clip locally', async ({ page }) =>
   expect(bytes.length).toBeGreaterThan(100);
 });
 
+test('forks learned weights into a separate run with new training settings', async ({ page }, testInfo) => {
+  await openTemplate(page, 'Flower classifier');
+  await configureTraining(page, 6);
+  const completed = page.getByText('Completed', { exact: true });
+  await page.getByRole('button', { name: 'Train model' }).click();
+  await expect(completed).toBeVisible({ timeout: 60_000 });
+  const epochs = page.getByRole('spinbutton', { name: 'Epochs', exact: true });
+  await epochs.fill('1');
+  await epochs.press('Tab');
+  const learningRate = page.getByRole('spinbutton', { name: 'Learning rate', exact: true });
+  await learningRate.fill('0.000001');
+  await learningRate.press('Tab');
+  await page.getByRole('combobox', { name: 'Optimizer', exact: true }).selectOption('sgd');
+  await page.getByRole('button', { name: 'Fork best checkpoint' }).click();
+  await expect(page.getByText(/Forked from Run 01, epoch [1-6]\./)).toBeVisible();
+  await expect(completed).toBeVisible({ timeout: 60_000 });
+
+  const modes = page.getByRole('navigation', { name: 'Editor modes' });
+  await modes.getByRole('button', { name: 'Ship', exact: true }).click();
+  const saved = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download project (.forja)', exact: true }).click();
+  const backup = testInfo.outputPath('forked.forja');
+  await (await saved).saveAs(backup);
+  const [{ readFile }, { unzipSync, strFromU8 }] = await Promise.all([import('node:fs/promises'), import('fflate')]);
+  const { runs: [fork, parent] } = JSON.parse(strFromU8(unzipSync(await readFile(backup))['project.json']));
+  expect(fork.forkedFrom).toEqual({ runId: parent.id, name: parent.name, epoch: parent.bestEpoch });
+  expect(fork.config.optimizer).toBe('sgd');
+  expect(fork.metrics).toHaveLength(1);
+  const baselineLoss = parent.metrics.find((metric: { epoch: number }) => metric.epoch === parent.bestEpoch).valLoss;
+  expect(fork.metrics[0].valLoss).toBeCloseTo(baselineLoss, 3);
+
+  await page.locator('input[type=file][accept*=".forja"]').setInputFiles(backup);
+  await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();
+  await modes.getByRole('button', { name: 'Train', exact: true }).click();
+  await expect(page.getByText(/Forked from Run 01, epoch [1-6]\./)).toBeVisible();
+});
+
 test('a tabular run restores model and optimizer after reload', async ({ page }) => {
   await openTemplate(page, 'Flower classifier');
   await configureTraining(page, 20);

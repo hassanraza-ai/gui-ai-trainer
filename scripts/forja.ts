@@ -10,11 +10,13 @@ import { addDataset, loadProject, verifiedAssets } from './cli/data';
 import { stageLfsBackup } from './cli/lfs';
 import { publishReleaseModel } from './cli/release';
 import { supportedTasks, train } from './cli/train';
+import { crossValidate } from './cli/cross-validation';
 
 const usage = `Forge CLI
   forja init <name> [--task image-classification|tabular-classification|tabular-regression] [--target column] [--output project.json]
   forja train --project project.json --data ./images [--epochs 15] [--output trained.forja]
   forja train --project trained.forja [--epochs 15] [--output retrained.forja]
+  forja cross-validate --project trained.forja [--folds 5] [--epochs 15] [--output cross-validation.json]
   forja validate --project trained.forja
   forja lfs-stage --project trained.forja --repo ./experiment
   forja export --project trained.forja --format onnx [--output model.onnx]
@@ -28,6 +30,7 @@ async function main(argv: string[]) {
   const commandOptions: Record<string, string[]> = {
     init: ['task', 'target', 'output'],
     train: ['project', 'data', 'target', 'epochs', 'output'],
+    'cross-validate': ['project', 'data', 'target', 'epochs', 'folds', 'output'],
     validate: ['project'],
     export: ['project', 'format', 'output'],
     'lfs-stage': ['project', 'repo'],
@@ -86,7 +89,7 @@ async function main(argv: string[]) {
     return;
   }
 
-  if (command === 'train') {
+  if (command === 'train' || command === 'cross-validate') {
     if (!supportedTasks.some(task => task === project.task)) throw new Error(`CLI training supports ${supportedTasks.join(', ')}.`);
     if (values.target !== undefined && !values.data) throw new Error('Use --target with --data when importing a new table.');
     const epochs = values.epochs === undefined ? project.config.epochs : Number(values.epochs);
@@ -94,6 +97,13 @@ async function main(argv: string[]) {
     let assets;
     if (values.data) ({ project, assets } = await addDataset(project, values.data));
     else assets = await verifiedAssets(projectPath, loaded);
+    if (command === 'cross-validate') {
+      const report = await crossValidate(project, assets, Number(values.folds ?? 5));
+      const output = values.output ?? 'cross-validation.json';
+      await writeFile(output, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
+      console.log(`Saved ${output}`);
+      return;
+    }
     if (!loaded.entries && project.runs.some(run => run.checkpoint)) throw new Error('Provide a .forja backup to preserve existing checkpoints.');
     const output = values.output ?? 'trained.forja';
     await writeFile(output, await train(project, assets, checkpoints), { flag: 'wx' });

@@ -156,7 +156,10 @@ export async function importBundle(file: Blob, progress?: (message: string) => v
   for (const [hash, mime] of assets) await putAsset(new Blob([new Uint8Array(entries[`assets/${hash}`])], { type: mime }), hash);
   const now = new Date().toISOString();
   const restored: Project = { ...project, id: uid(), archived: false, updatedAt: now,
-    runs: project.runs.map(run => ({ ...run, id: runMap.get(run.id)! })),
+    runs: project.runs.map(run => ({
+      ...run, id: runMap.get(run.id)!,
+      forkedFrom: run.forkedFrom && { ...run.forkedFrom, runId: runMap.get(run.forkedFrom.runId) ?? run.forkedFrom.runId },
+    })),
   };
   await db.transaction('rw', db.projects, db.checkpoints, async () => {
     await db.checkpoints.bulkAdd(checkpoints.map(checkpoint => ({ ...checkpoint, runId: runMap.get(checkpoint.runId)! })));
@@ -189,6 +192,6 @@ export function reproducibility(project: Project, run: Project['runs'][number]) 
   return {
     forgeVersion: APP_VERSION, task: run.task, labels: run.labels, model: run.model, settings: run.config, preprocessing: run.preprocess,
     augmentation: run.augment, datasetHash: run.datasetHash, artifacts: { checkpoint: run.bestEpoch ?? run.checkpoint, backend: run.backend },
-    recordedAt: run.createdAt, metrics: run.metrics, run: run.name, project: project.name, assignment: project.assignment,
+    recordedAt: run.createdAt, metrics: run.metrics, run: run.name, project: project.name, assignment: project.assignment, forkedFrom: run.forkedFrom,
   };
 }

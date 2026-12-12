@@ -16,6 +16,8 @@ Forge supports single-label and multi-label image classification, tabular classi
 
 In a tabular project, open **Data → Tabular preprocessing** to standardize a numeric column or encode a categorical column with one-hot inputs or an ordinal code. **Preview encoding** shows the settings fitted from the training rows and the resulting input count. Checkpoints carry their fitted settings for Play, Compute Bridge, and exported demos. In Evaluate, measure permutation importance to see how shuffling each input column changes validation accuracy or MAE. For a tabular classifier with two or more numeric features, use **Evaluate → Decision boundary** to plot how its predicted class changes as those features vary. To inspect convolution weights, open **Evaluate → Convolution filters** and choose a layer, input channel, and filter. **Advanced loss landscape** in Evaluate plots a tabular checkpoint’s validation loss as its first dense kernel varies.
 
+To continue from an existing checkpoint with a new optimizer or learning rate, change the settings in **Train**, select the parent run in **Run history**, and choose **Fork best checkpoint**. Forge starts a separate run with the same dataset, architecture, and fitted preprocessing. The new run records its starting checkpoint in project backups and model cards.
+
 ## Reinforcement learning
 
 Open **Grid-world lab** from the workspace and choose a maze or penalty crossing. Train a Q-learning policy with a fixed seed, watch the reward history, and replay the resulting route. **Policy JSON** exports the environment, seed, and learned Q-values in row-major cell order with actions up, right, down, and left.
@@ -153,11 +155,14 @@ Use Node 22.12 or newer and install the repository dependencies with `npm ci`. T
 ```sh
 npm run forja -- init "Flower measurements" --task tabular-classification --target variety
 npm run forja -- train --project project.json --data measurements.csv --epochs 15
+npm run forja -- cross-validate --project trained.forja --folds 5 --epochs 15
 npm run forja -- validate --project trained.forja
 npm run forja -- export --project trained.forja --format onnx
 ```
 
 Use `--output` to set a destination. Validation checks the manifest and stored asset hashes, and verifies ONNX conversion for supported checkpoints. ONNX takes preprocessed inputs. Read the checkpoint's `preprocess` manifest for feature order, scaling, and label order.
+
+Cross-validation trains a fresh tabular model and fits preprocessing separately for each fold. Held-out test rows stay outside every fold. The JSON report contains per-fold accuracy or MAE, the mean, and the sample standard deviation.
 
 ## Dataset versions
 
