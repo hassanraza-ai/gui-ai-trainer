@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { supportsDatasetReview } from '../data/dataset-review';
+import SharedDatasetReview from './SharedDatasetReview';
+import type { UpdateProject } from '../App';
 import { ModelLayerStack, NumberField } from './ModelLayerStack';
 import { Modal } from '../App';
 import { parseRecipe } from '../data/schema';
@@ -42,7 +45,9 @@ function recipeFromProject(project: Project) {
   return { version: 1, name, task, labels, model, config, augment, graph };
 }
 
-function SharedSettings({ path, role, close }: { path: string; role: Role; close: () => void }) {
+function SharedSettings({ path, role, close, project, update }: {
+  path: string; role: Role; close: () => void; project?: Project; update: UpdateProject;
+}) {
   const [recipe, setRecipe] = useState<SharedRecipe>();
   const [presence, setPresence] = useState<Presence>();
   const activeField = useRef<string>(undefined);
@@ -155,12 +160,14 @@ function SharedSettings({ path, role, close }: { path: string; role: Role; close
         </div>}
       </fieldset>
     </details>}
+    {recipe && supportsDatasetReview(recipe.task) && <SharedDatasetReview path={path.replace('/recipes/', '/reviews/')}
+      recipe={recipe} project={project} update={update} readOnly={role === 'viewer'} request={request} />}
     {problem && <small className="negative" role="alert">{problem}</small>}
   </section>;
 }
 
-export default function TeamWorkspaces({ project, open, close }: {
-  project?: Project; open: (project: Project) => Promise<void>; close: () => void;
+export default function TeamWorkspaces({ project, update, open, close }: {
+  project?: Project; update: UpdateProject; open: (project: Project) => Promise<void>; close: () => void;
 }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [active, setActive] = useState('');
@@ -257,7 +264,7 @@ export default function TeamWorkspaces({ project, open, close }: {
               void run(async () => { await request(path, 'DELETE'); setConfirm(''); setEditing(''); await refresh(); });
             }}>{confirm === recipe.id ? 'Confirm removal' : 'Remove'}</button>}</div>
           </li>)}</ul> : <p className="muted">No recipes have been shared here.</p>}
-          {editing && <SharedSettings key={editing} path={workspacePath(active) + '/recipes/' + editing} role={workspace.role} close={() => setEditing('')} />}
+          {editing && <SharedSettings key={editing} project={project} update={update} path={workspacePath(active) + '/recipes/' + editing} role={workspace.role} close={() => setEditing('')} />}
         </section>
         {workspace.role === 'owner' && <section className="form-stack" aria-label="Workspace membership">
           <h3>Members</h3>

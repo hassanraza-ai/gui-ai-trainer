@@ -53,10 +53,28 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await model.getByRole('spinbutton', { name: 'Units' }).press('Tab');
     await model.getByRole('button', { name: 'Save shared model' }).click();
     await expect(model.getByRole('button', { name: 'Save shared model' })).toBeDisabled();
+    await settings.getByText('Shared dataset review', { exact: true }).click();
+    const review = settings.getByRole('region', { name: 'Shared dataset review' });
+    await review.getByRole('button', { name: 'Publish labels and splits' }).click();
+    await expect(review.getByText(/examples added to review/)).toBeVisible();
+    await review.getByRole('searchbox', { name: 'Search review' }).fill('Row 2');
+    const split = review.getByRole('combobox', { name: 'Split for Row 2', exact: true });
+    const nextSplit = await split.inputValue() === 'val' ? 'train' : 'val';
+    await split.selectOption(nextSplit);
+    await expect(split).toBeEnabled();
+    await expect(split).toHaveValue(nextSplit);
+    await review.getByRole('button', { name: 'Apply to local project' }).click();
+    await expect(review.getByText('Applied the review to matching local examples.')).toBeVisible();
     await modal.getByRole('button', { name: 'Create one-time invite' }).click();
     const code = await modal.getByLabel('Invite code expires in 24 hours').inputValue();
     expect(code).toMatch(/^[a-f0-9]{48}$/);
     await modal.getByRole('button', { name: 'Close dialog' }).click();
+
+    await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).click();
+    await page.getByRole('button', { name: 'Inspect Row 2', exact: true }).click();
+    const example = page.getByRole('dialog', { name: 'Row 2', exact: true });
+    await expect(example.getByRole('combobox', { name: 'Split', exact: true })).toHaveValue(nextSplit);
+    await example.getByRole('button', { name: 'Close dialog' }).click();
 
     subject = 'viewer';
     await page.getByRole('button', { name: 'Forge workspace' }).click();
@@ -75,6 +93,10 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await model.getByRole('button', { name: 'Dense', exact: true }).first().click();
     await expect(model.getByRole('spinbutton', { name: 'Units' })).toHaveValue('64');
     await expect(model.getByRole('spinbutton', { name: 'Units' })).toBeDisabled();
+    await settings.getByText('Shared dataset review', { exact: true }).click();
+    await review.getByRole('searchbox', { name: 'Search review' }).fill('Row 2');
+    await expect(review.getByRole('row', { name: /^Row 2 / })).toContainText(nextSplit === 'val' ? 'Validation' : 'Train');
+    await expect(review.getByRole('button', { name: 'Publish labels and splits' })).toHaveCount(0);
     await modal.getByRole('button', { name: 'Open copy' }).click();
     await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Team flower model' })).toBeVisible();

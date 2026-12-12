@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
+import { reviewBatch, reviewLimit, reviewPatch, reviewSample, supportsDatasetReview } from '../../src/data/dataset-review';
 import { model, parseRecipe } from '../../src/data/schema';
 
 import { mergeModel, ModelConflict } from './model-merge';
@@ -48,9 +49,9 @@ export async function readPayload(request: Request, maxBytes = maxBody) {
   return Buffer.concat(parts, size);
 }
 
-export async function body(request: Request) {
+export async function body(request: Request, maxBytes = maxBody) {
   if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') throw new TeamError(415, 'Use application/json.');
-  const payload = await readPayload(request);
+  const payload = await readPayload(request, maxBytes);
   try { return JSON.parse(payload.toString('utf8')) as unknown; }
   catch { throw new TeamError(400, 'The request body is invalid JSON.'); }
 }
@@ -81,6 +82,12 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
       name TEXT NOT NULL, data TEXT NOT NULL, created TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS recipes_by_workspace ON recipes(workspace, created);
+    CREATE TABLE IF NOT EXISTS review_samples (
+      recipe TEXT NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+      hash TEXT NOT NULL, name TEXT NOT NULL, labels TEXT NOT NULL,
+      split TEXT NOT NULL CHECK (split IN ('train', 'val', 'test')),
+      PRIMARY KEY (recipe, hash)
+    );
     CREATE TABLE IF NOT EXISTS invites (
       hash TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
       role TEXT NOT NULL CHECK (role IN ('editor', 'viewer')), expires INTEGER NOT NULL
@@ -186,6 +193,53 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
           if (count >= recipeLimit) throw new TeamError(409, 'This workspace has reached its recipe quota.');
           database.prepare('INSERT INTO recipes VALUES (?, ?, ?, ?, ?)').run(recipeId, workspace, recipe.name, JSON.stringify(recipe), created);
           return json({ id: recipeId, name: recipe.name, created }, 201);
+        });
+      }
+      if (resource === 'reviews' && id.test(item ?? '') && ['GET', 'POST', 'PATCH'].includes(method)) {
+        requireRole(workspace, subject, method === 'GET' ? 'viewer' : 'editor');
+        const stored = database.prepare('SELECT data FROM recipes WHERE workspace = ? AND id = ?').get(workspace, item);
+        if (!stored) throw new TeamError(404, 'Recipe not found.');
+        const recipe = recipeData(JSON.parse(String(stored.data)));
+        if (!supportsDatasetReview(recipe.task)) throw new TeamError(400, 'This dataset task does not use shared label and split review.');
+        const canonicalLabels = (labels: string[]) => {
+          const selected = recipe.labels.filter(label => labels.includes(label.id)).map(label => label.id);
+          if (labels.length !== selected.length || (recipe.task !== 'image-multilabel' && labels.length > 1)) {
+            throw new TeamError(400, 'Choose labels defined in this shared recipe.');
+          }
+          return JSON.stringify(selected);
+        };
+        const parseRow = (row: Record<string, unknown>) => reviewSample.parse({ ...row, labels: JSON.parse(String(row.labels)) });
+        if (method === 'GET') {
+          const rows = database.prepare('SELECT hash, name, labels, split FROM review_samples WHERE recipe = ? ORDER BY name, hash').all(item);
+          return json({ samples: rows.map(parseRow) });
+        }
+        if (method === 'POST') {
+          const { samples } = reviewBatch.parse(await body(request, 512 * 1024));
+          return transaction(() => {
+            requireRole(workspace, subject, 'editor');
+            if (!database.prepare('SELECT 1 FROM recipes WHERE workspace = ? AND id = ?').get(workspace, item)) throw new TeamError(404, 'Recipe not found.');
+            const statement = database.prepare('INSERT OR IGNORE INTO review_samples VALUES (?, ?, ?, ?, ?)');
+            let added = 0;
+            for (const sample of samples) added += Number(statement.run(item, sample.hash, sample.name, canonicalLabels(sample.labels), sample.split).changes);
+            const total = Number(database.prepare('SELECT COUNT(*) AS total FROM review_samples WHERE recipe = ?').get(item)!.total);
+            if (total > reviewLimit) throw new TeamError(409, `A shared review supports up to ${reviewLimit} examples.`);
+            return json({ added, total });
+          });
+        }
+        const patch = reviewPatch.parse(await body(request));
+        return transaction(() => {
+          requireRole(workspace, subject, 'editor');
+          const row = database.prepare('SELECT hash, name, labels, split FROM review_samples WHERE recipe = ? AND hash = ?').get(item, patch.hash);
+          if (!row) throw new TeamError(404, 'Review example not found.');
+          const current = row[patch.key];
+          const before = patch.key === 'labels' ? canonicalLabels(patch.before) : patch.before;
+          const next = patch.key === 'labels' ? canonicalLabels(patch.value) : patch.value;
+          if (current !== before && current !== next) {
+            return json({ error: 'Another editor changed this field.', sample: parseRow(row) }, 409);
+          }
+          if (patch.key === 'labels') database.prepare('UPDATE review_samples SET labels = ? WHERE recipe = ? AND hash = ?').run(next, item, patch.hash);
+          else database.prepare('UPDATE review_samples SET split = ? WHERE recipe = ? AND hash = ?').run(next, item, patch.hash);
+          return json({ sample: parseRow({ ...row, [patch.key]: next }) });
         });
       }
       if (resource === 'presence' && id.test(item ?? '') && method === 'POST') {

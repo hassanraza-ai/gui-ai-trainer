@@ -441,7 +441,7 @@ export function App() {
       <Marketplace close={close} />
     </Suspense>}
     {dialog === 'team' && <Suspense fallback={<p role="status">Opening team workspaces…</p>}>
-      <TeamWorkspaces project={project} close={close} open={async imported => {
+      <TeamWorkspaces project={project} update={update} close={close} open={async imported => {
         await ws.add(imported);
         close();
         show('design');

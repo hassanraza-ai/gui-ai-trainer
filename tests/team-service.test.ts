@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createTeamService } from '../services/team/service';
-import { createProject } from '../src/domain';
+import { applyReview, reviewBatch } from '../src/data/dataset-review';
+import { createProject, makeLabel } from '../src/domain';
 
 test('team service enforces membership, invitation, origin and recipe quotas', async () => {
   const database = new DatabaseSync(':memory:');
@@ -36,6 +37,7 @@ test('team service enforces membership, invitation, origin and recipe quotas', a
       assert.equal((await call('/join', 'unexpected', 'POST', { code })).status, 404);
     }
     const project = createProject('Tiny flowers', 'tabular-classification');
+    project.labels = [makeLabel('Iris', 0), makeLabel('Lily', 1)];
     assert.equal((await call(workspace + '/recipes', 'viewer', 'POST', { ...project, version: 1 })).status, 403);
     assert.equal((await call(workspace + '/invites', 'editor', 'POST', { role: 'viewer' })).status, 403);
     const stored = await call(workspace + '/recipes', 'editor', 'POST', { ...project, version: 1, samples: ['private-data'] });
@@ -96,6 +98,33 @@ test('team service enforces membership, invitation, origin and recipe quotas', a
     assert.equal(reordered.status, 200);
     assert.deepEqual((await reordered.json()).recipe.model.layers.map((layer: { units: number }) => layer.units), [48, 64]);
 
+    const review = workspace + '/reviews/' + saved.id;
+    const example = { hash: 'a'.repeat(64), name: 'sample.csv', split: 'train' as const, labels: [project.labels[0].id] };
+    const publish = { samples: [example] };
+    assert.equal((await call(review, 'other')).status, 404);
+    assert.equal((await call(review, 'viewer', 'POST', publish)).status, 403);
+    assert.equal((await call(review, 'owner', 'POST', { samples: [{ ...example, blob: 'private' }] })).status, 400);
+    assert.equal((await call(review, 'owner', 'POST', { samples: [{ ...example, labels: ['unknown'] }] })).status, 400);
+    assert.deepEqual(await (await call(review, 'owner', 'POST', publish)).json(), { added: 1, total: 1 });
+    const splitPatch = { hash: example.hash, key: 'split', before: 'train', value: 'test' };
+    const labelPatch = { hash: example.hash, key: 'labels', before: example.labels, value: [project.labels[1].id] };
+    assert.equal((await call(review, 'viewer', 'PATCH', splitPatch)).status, 403);
+    assert.equal((await call(review, 'editor', 'PATCH', splitPatch)).status, 200);
+    assert.equal((await call(review, 'owner', 'PATCH', labelPatch)).status, 200);
+    const stale = await call(review, 'editor', 'PATCH', { ...splitPatch, value: 'val' });
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).sample.split, 'test');
+    assert.deepEqual(await (await call(review, 'owner', 'POST', publish)).json(), { added: 0, total: 1 });
+    const shared = reviewBatch.parse(await (await call(review, "viewer")).json()).samples;
+    assert.deepEqual(shared, [{ ...example, split: 'test', labels: labelPatch.value }]);
+    const local = { ...project, labels: [makeLabel('Iris', 0), makeLabel('Lily', 1)], samples: [{
+      ...example, id: 'local', labels: [] as string[], mime: 'application/json', bytes: 20, addedAt: new Date().toISOString(),
+    }] };
+    const applied = applyReview(local, project, shared);
+    assert.deepEqual(applied.samples[0].labels, [local.labels[1].id]);
+    assert.equal(applied.samples[0].split, 'test');
+    assert.equal(applyReview({ ...local, splitLocked: true }, project, shared).samples[0].split, 'train');
+
     const full = await call(workspace + '/recipes', 'owner', 'POST', { ...project, version: 1 });
     assert.equal(full.status, 409);
     assert.equal((await call(workspace + '/recipes/' + saved.id, 'editor', 'DELETE')).status, 403);
@@ -108,5 +137,6 @@ test('team service enforces membership, invitation, origin and recipe quotas', a
     assert.equal((await call(workspace, 'owner', 'DELETE')).status, 204);
     assert.deepEqual(await (await call('/workspaces', 'viewer')).json(), { workspaces: [], recipeLimit: 1 });
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM recipes').get()!.count, 0);
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM review_samples').get()!.count, 0);
   } finally { database.close(); }
 });

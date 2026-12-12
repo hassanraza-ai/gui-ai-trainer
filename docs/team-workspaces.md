@@ -4,6 +4,10 @@ Team workspaces share Forge recipes through an optional same-origin service. An 
 
 Shared recipe settings refresh while the panel is open. The panel shows how many other members are active and which settings they are editing. Presence expires after 30 seconds and stays in service memory. Editors can change epochs, batch size, learning rate, and seed. Concurrent edits to separate fields survive. An edit that overlaps a newer value in the same field gets a conflict and the current value. Expand **Model architecture** to edit a shared layer stack. The service keeps concurrent edits to separate layers and detects conflicts when two members change the same layer or make overlapping changes to the order. Viewers can inspect the saved architecture. **Open copy** brings the saved model and settings into a local project.
 
+Expand **Shared dataset review** to publish filenames, asset hashes, label assignments, and splits for up to 500 examples in a supported project. Editors can update labels and splits. Separate fields can be changed concurrently. Publishing again adds new examples and preserves reviews already saved.
+
+To apply the review, open a project with matching local assets, then select **Apply to local project**. Forge matches examples by content hash and labels by name. Locked test splits and excluded examples stay unchanged. The review supports classification and regression datasets. Example files and checkpoint weights stay local.
+
 ## Hosting
 
 Build Forge with Node.js 24 or newer and `VITE_FORGE_TEAMS=1 npm run build`. Serve `dist/` at the root of an HTTPS host with a reverse proxy. The hosted build expects the team API under `/api/team/` and the sign-in proxy under `/oauth2/`. Use a separate host for the commercial service. [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
