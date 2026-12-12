@@ -272,10 +272,14 @@ export function numberValue(value: string | undefined) {
 export function parseTable(text: string): { columns: Column[]; rows: string[][] } {
   const parsed = Papa.parse<string[]>(text.replace(/^\uFEFF/, ''), { skipEmptyLines: 'greedy', delimitersToGuess: [',', '\t', ';'] });
   const header = parsed.data[0]?.map(name => name.trim());
+  const parseError = parsed.errors[0] && `CSV could not be read near row ${(parsed.errors[0].row ?? 0) + 1}.`;
+  return tableFromRows(header, parsed.data.slice(1), parseError);
+}
+
+export function tableFromRows(header: string[] | undefined, rows: string[][], parseError?: string): { columns: Column[]; rows: string[][] } {
   if (!header || header.length < 2 || header.length > 49 || header.some(name => !name || name.length > 100)) throw new Error('The first row needs 2–49 named columns, including the target.');
   if (new Set(header).size !== header.length) throw new Error('Column names must be unique.');
-  if (parsed.errors.length) throw new Error(`CSV could not be read near row ${(parsed.errors[0].row ?? 0) + 1}.`);
-  const rows = parsed.data.slice(1);
+  if (parseError) throw new Error(parseError);
   if (!rows.length || rows.length > 10_000) throw new Error('Import between 1 and 10,000 rows.');
   if (rows.some(row => row.length !== header.length)) throw new Error('Every row must have the same number of cells as the header.');
   const columns: Column[] = header.map((name, index) => {
@@ -283,6 +287,33 @@ export function parseTable(text: string): { columns: Column[]; rows: string[][] 
     return { name, kind: values.length && values.every(value => numberValue(value) !== undefined) ? 'number' : 'category' };
   });
   return { columns, rows };
+}
+
+export function parseJsonLinesTable(text: string, existingColumns?: string[]) {
+  let header = existingColumns?.length ? existingColumns : undefined;
+  const rows: string[][] = [];
+  for (const [index, line] of text.replace(/^\uFEFF/, '').split(/\r?\n/).entries()) {
+    if (!line.trim()) continue;
+    if (rows.length >= 10_000) throw new Error('Import between 1 and 10,000 rows.');
+    let record: unknown;
+    try { record = JSON.parse(line); }
+    catch { throw new Error(`Invalid JSON on line ${index + 1}.`); }
+    if (record === null || typeof record !== 'object' || Array.isArray(record)) throw new Error(`Line ${index + 1} must be a JSON object.`);
+    const cells = new Map<string, string>();
+    for (const [key, value] of Object.entries(record)) {
+      const name = key.trim();
+      if (cells.has(name)) throw new Error(`Duplicate column “${name}” on line ${index + 1}.`);
+      if (value !== null && typeof value !== 'string' && typeof value !== 'boolean' &&
+          !(typeof value === 'number' && Number.isFinite(value))) {
+        throw new Error(`Column “${name}” on line ${index + 1} must contain a string, number, boolean, or null.`);
+      }
+      cells.set(name, value === null ? '' : String(value));
+    }
+    const columns = header ??= [...cells.keys()];
+    if ([...cells.keys()].some(name => !columns.includes(name))) throw new Error(`Unexpected column on line ${index + 1}. The first row or the existing project defines the columns.`);
+    rows.push(columns.map(name => cells.get(name) ?? ''));
+  }
+  return tableFromRows(header, rows);
 }
 
 export async function storeTable(project: Project, columns: Column[], rows: string[][], target: string, group: string, progress?: (done: number) => void, store = putAsset) {

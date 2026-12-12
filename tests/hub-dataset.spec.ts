@@ -83,10 +83,10 @@ test('publishes training and validation data with consent while keeping held-out
   const modes = page.getByRole('navigation', { name: 'Editor modes' });
   await modes.getByRole('button', { name: 'Data', exact: true }).click();
   const chosen = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Choose CSV' }).click();
+  await page.getByRole('button', { name: 'Choose table file' }).click();
   await (await chosen).setFiles({ name: 'flowers.csv', mimeType: 'text/csv',
     buffer: Buffer.from('height,marker,class\n1,observed,iris\n2,validation,lily\n3,holdout-marker,iris\n') });
-  const preview = page.getByRole('dialog', { name: 'Configure CSV import' });
+  const preview = page.getByRole('dialog', { name: 'Configure table import' });
   await preview.getByRole('button', { name: 'Import rows' }).click();
   for (const [row, split] of [['Row 2', 'train'], ['Row 3', 'val'], ['Row 4', 'test']]) {
     await page.getByRole('button', { name: 'Inspect ' + row, exact: true }).click();

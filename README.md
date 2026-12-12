@@ -12,7 +12,7 @@ Forge is a local-first studio for building, training, evaluating, and exporting 
 4. Open **Play** and select **Try an example**, or provide your own input. Local convolutional image models offer **Show Grad-CAM** to highlight regions that contributed to the predicted class. [Grad-CAM paper](https://openaccess.thecvf.com/content_ICCV_2017/papers/Selvaraju_Grad-CAM_Visual_Explanations_ICCV_2017_paper.pdf)
 5. Open **Ship** to download ONNX, TensorFlow.js, or PyTorch files. Download a `.forja` backup to keep your dataset and checkpoints.
 
-Forge supports single-label and multi-label image classification, tabular classification, and tabular regression. Select **New project** to start from your own images or CSV. With a folder import, the immediate parent folder names the label. Split locks preserve membership when you apply a new split. The Play view accepts camera frames and images or individual tabular values.
+Forge supports single-label and multi-label image classification, tabular classification, and tabular regression. Select **New project** to start from your own images or a CSV, TSV, JSONL, or Parquet table. Use one object with simple column values per JSONL line or flat columns in Parquet. With an image folder import, the immediate parent folder names the label. Split locks preserve membership when you apply a new split. The Play view accepts camera frames and images or individual tabular values.
 
 In a tabular project, open **Data → Tabular preprocessing** to standardize a numeric column or encode a categorical column with one-hot inputs or an ordinal code. **Preview encoding** shows the settings fitted from the training rows and the resulting input count. Checkpoints carry their fitted settings for Play, Compute Bridge, and exported demos. In Evaluate, measure permutation importance to see how shuffling each input column changes validation accuracy or MAE. For a tabular classifier with two or more numeric features, use **Evaluate → Decision boundary** to plot how its predicted class changes as those features vary. To inspect convolution weights, open **Evaluate → Convolution filters** and choose a layer, input channel, and filter. **Advanced loss landscape** in Evaluate plots a tabular checkpoint’s validation loss as its first dense kernel varies.
 
@@ -148,7 +148,7 @@ Open **Classroom** from the workspace. Choose a sample dataset and seed, then sh
 
 ## Command-line training
 
-Use Node 22.12 or newer and install the repository dependencies with `npm ci`. The CLI trains small image classifiers from PNG or JPEG files in one folder per label. It also trains tabular classifiers and regressors from CSV. New imports use a seeded 70/15/15 split. Open the resulting `.forja` backup in the editor to review the run and its held-out examples.
+Use Node 22.12 or newer and install the repository dependencies with `npm ci`. The CLI trains small image classifiers from PNG or JPEG files in one folder per label. It also trains tabular classifiers and regressors from CSV, TSV, JSONL, and Parquet. New imports use a seeded 70/15/15 split. Open the resulting `.forja` backup in the editor to review the run and its held-out examples.
 
 ```sh
 npm run forja -- init "Flower measurements" --task tabular-classification --target variety

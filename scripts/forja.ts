@@ -20,7 +20,7 @@ const usage = `Forge CLI
   forja export --project trained.forja --format onnx [--output model.onnx]
   forja publish-release --model model.onnx --repo owner/repository --tag v1.0.0
 
-Image folders contain one PNG/JPEG subfolder per label. Tabular projects take a CSV.`;
+Image folders contain one PNG/JPEG subfolder per label. Tabular projects accept CSV, TSV, JSONL, and Parquet.`;
 
 async function main(argv: string[]) {
   const [command, ...args] = argv;
@@ -88,7 +88,7 @@ async function main(argv: string[]) {
 
   if (command === 'train') {
     if (!supportedTasks.some(task => task === project.task)) throw new Error(`CLI training supports ${supportedTasks.join(', ')}.`);
-    if (values.target !== undefined && !values.data) throw new Error('Use --target with --data when importing a new CSV.');
+    if (values.target !== undefined && !values.data) throw new Error('Use --target with --data when importing a new table.');
     const epochs = values.epochs === undefined ? project.config.epochs : Number(values.epochs);
     project = parseProject({ ...project, target: values.target ?? project.target, config: { ...project.config, epochs, backend: 'cpu' } });
     let assets;

@@ -23,7 +23,7 @@ test('a curated importer runs after permission and previews JSON rows before add
     name: 'examples.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify([{ feature: 'a,b', label: 'round' }, { feature: 'c"d', label: 'square' }])),
   });
-  const preview = page.getByRole('dialog', { name: 'Configure CSV import' });
+  const preview = page.getByRole('dialog', { name: 'Configure table import' });
   await expect(preview).toContainText('2 rows across 2 columns');
   await preview.getByRole('button', { name: 'Import rows' }).click();
   await expect(page.getByText('2 examples', { exact: false }).first()).toBeVisible();

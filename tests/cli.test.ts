@@ -9,6 +9,8 @@ import { createCanvas } from '@napi-rs/canvas';
 import { unzipSync, zipSync } from 'fflate';
 import proto from 'onnx-proto';
 import { readBundle } from '../src/data/bundle';
+import { createProject } from '../src/domain';
+import { addDataset } from '../scripts/cli/data';
 
 const cli = fileURLToPath(new URL('../scripts/forja.ts', import.meta.url));
 const repo = fileURLToPath(new URL('../', import.meta.url));
@@ -17,17 +19,28 @@ const forjaWithEnv = (args: string[], env = process.env) => execFileSync(process
 });
 const forja = (...args: string[]) => forjaWithEnv(args);
 
+test('the CLI reads compressed Parquet using the declared target', async () => {
+  const filename = fileURLToPath(new URL('./fixtures/table-import.parquet', import.meta.url));
+  const project = { ...createProject('Parquet example', 'tabular-classification'), target: 'label' };
+  const result = await addDataset(project, filename);
+  assert.deepEqual(result.project.columns.map(column => column.name), ['label', 'x', 'color']);
+  assert.deepEqual(result.project.labels.map(label => label.name), ['A', 'B']);
+  const rows = await Promise.all([...result.assets.values()].map(asset => asset.text()));
+  assert.deepEqual(rows.map(row => JSON.parse(row)), [['A', '1', 'red'], ['B', '8', '']]);
+});
+
 test('the CLI trains and validates a tabular backup, exports its checkpoint, and prepares a release upload', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'forge-cli-'));
   try {
     const manifest = join(folder, 'project.json');
-    const csv = join(folder, 'samples.csv');
+    const dataset = join(folder, 'samples.jsonl');
     const backup = join(folder, 'trained.forja');
     const onnxFile = join(folder, 'model.onnx');
-    await writeFile(csv, 'measurement,surface,label\n' + Array.from({ length: 24 }, (_, index) =>
-      `${index},${index % 3 === 0 ? 'matte' : 'gloss'},${index < 12 ? 'low' : 'high'}`).join('\n'));
+    await writeFile(dataset, Array.from({ length: 24 }, (_, index) => JSON.stringify({
+      measurement: index, surface: index % 3 === 0 ? 'matte' : 'gloss', label: index < 12 ? 'low' : 'high',
+    })).join('\n'));
     forja('init', 'CLI tabular', '--task', 'tabular-classification', '--target', 'label', '--output', manifest);
-    const log = forja('train', '--project', manifest, '--data', csv, '--epochs', '2', '--output', backup);
+    const log = forja('train', '--project', manifest, '--data', dataset, '--epochs', '2', '--output', backup);
     assert.match(log, /Epoch 2\/2 · loss .* · validation /);
     assert.match(forja('validate', '--project', backup), /24 verified assets, 1 CLI ONNX exports validated/);
     const bytes = await readFile(backup);

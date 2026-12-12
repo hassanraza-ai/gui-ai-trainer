@@ -1,7 +1,7 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { projectAssets, readBundle } from '../../src/data/bundle';
-import { datasetHealth, encodedImage, parseTable, splitDataset, storeTable } from '../../src/data/dataset';
+import { datasetHealth, encodedImage, parseJsonLinesTable, parseTable, splitDataset, storeTable } from '../../src/data/dataset';
 import { digest } from '../../src/data/db';
 import { parseProject } from '../../src/data/schema';
 import { makeLabel, uid, type Project } from '../../src/domain';
@@ -77,7 +77,15 @@ export async function addDataset(project: Project, path: string) {
     }
     project = { ...project, labels, samples };
   } else {
-    const data = parseTable((await readLimited(path, assetLimit)).toString('utf8'));
+    const bytes = await readLimited(path, assetLimit);
+    let data: ReturnType<typeof parseTable>;
+    if (/\.parquet$/i.test(path)) {
+      const { readParquet } = await import('../../src/data/parquet');
+      data = await readParquet(new Blob([new Uint8Array(bytes)]));
+    } else {
+      const text = bytes.toString('utf8');
+      data = /\.jsonl$/i.test(path) ? parseJsonLinesTable(text) : parseTable(text);
+    }
     const columns = data.columns.map(column => project.columns.find(previous => previous.name === column.name) ?? column);
     if (!columns.some(column => column.name === project.target)) throw new Error('Set the target column in the project or pass --target.');
     const rows = await storeTable(project, columns, data.rows, project.target, basename(path), undefined, store);

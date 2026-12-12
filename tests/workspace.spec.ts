@@ -20,7 +20,7 @@ test('keyboard-accessible workspace, local persistence and responsive layout', a
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 
-test('CSV import applies in-browser preprocessing and rejects duplicate rows', async ({ page }) => {
+test('CSV and JSONL imports align columns and reject duplicate or malformed rows', async ({ page }) => {
   await page.goto('./');
   await page.getByRole('button', { name: 'New project', exact: true }).click();
   await page.getByRole('textbox', { name: 'Project name' }).fill('Tabular upload');
@@ -28,12 +28,46 @@ test('CSV import applies in-browser preprocessing and rejects duplicate rows', a
   await page.getByRole('button', { name: 'Create project' }).click();
   await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).click();
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Choose CSV', exact: true }).click();
+  const choose = page.getByRole('button', { name: 'Choose table file', exact: true });
+  await choose.click();
   await (await chooser).setFiles({ name: 'test.csv', mimeType: 'text/csv', buffer: Buffer.from('x,color,label\n1,red,A\n2,orange,A\n3,orange,A\n4,blue,B\n5,blue,B\n6,green,B\n1,red,A\n') });
   await page.getByRole('button', { name: 'Import rows', exact: true }).click();
   await expect(page.getByRole('main').getByText(/6 rows imported · 1 duplicate/)).toBeVisible();
+  const malformed = page.waitForEvent('filechooser');
+  await choose.click();
+  await (await malformed).setFiles({ name: 'invalid.jsonl', mimeType: 'application/jsonl', buffer: Buffer.from('{"x":7,"color":["pink"],"label":"A"}\n') });
+  await expect(page.getByRole('alert')).toContainText('Column “color” on line 1');
+  await page.getByRole('button', { name: 'Dismiss error' }).click();
+  await expect(page.getByText(/^6 examples · Target/)).toBeVisible();
+  const jsonLines = page.waitForEvent('filechooser');
+  await choose.click();
+  await (await jsonLines).setFiles({ name: 'rows.JSONL', mimeType: 'application/jsonl',
+    buffer: Buffer.from('{"label":"A","color":"red","x":1}\n{"color":null,"label":"B","x":7}\n') });
+  await page.getByRole('dialog', { name: 'Configure table import' }).getByRole('button', { name: 'Import rows' }).click();
+  await expect(page.getByRole('main').getByText(/1 row imported · 1 duplicate/)).toBeVisible();
+  await expect(page.getByText(/^7 examples · Target/)).toBeVisible();
   await page.getByRole('button', { name: 'Model design' }).click();
   await expect(page.getByRole('heading', { name: 'Inspector' })).toBeVisible();
+});
+
+test('imports compressed Parquet in a worker and lets the user pick the target', async ({ page }) => {
+  const { fileURLToPath } = await import('node:url');
+  await page.goto('./');
+  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Project name' }).fill('Parquet upload');
+  await page.getByRole('combobox', { name: 'Task', exact: true }).selectOption('tabular-classification');
+  await page.getByRole('button', { name: 'Create project' }).click();
+  await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).click();
+  const pending = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Choose table file', exact: true }).click();
+  await (await pending).setFiles(fileURLToPath(new URL('./fixtures/table-import.parquet', import.meta.url)));
+  const preview = page.getByRole('dialog', { name: 'Configure table import' });
+  await expect(preview.getByText(/2 rows across 3 columns/)).toBeVisible();
+  await preview.getByLabel('Target column').selectOption('label');
+  await preview.getByRole('button', { name: 'Import rows' }).click();
+  await expect(page.getByRole('main').getByText(/2 rows imported/)).toBeVisible();
+  await expect(page.getByRole('meter', { name: 'A', exact: true })).toHaveAttribute('aria-valuenow', '1');
+  await expect(page.getByRole('meter', { name: 'B', exact: true })).toHaveAttribute('aria-valuenow', '1');
 });
 
 test('imports and labels 500 images from class folders in one ZIP', async ({ page }) => {

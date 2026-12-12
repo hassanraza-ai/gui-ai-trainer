@@ -4,7 +4,7 @@ import { ArrowRight, Camera, Database, Flag, FolderOpen, ImagePlus, Images, Link
 import { Empty, Modal, type Log, type UpdateProject } from '../App';
 import { errorMessage, isAudio, isDetection, isImage, isRegression, isSegmentation, isPose, isText, makeLabel, splitNames, type Augment, type BoxAnnotation, type Column, type Project, type Sample, type Split } from '../domain';
 import {
-  canvasBlob, datasetHealth, droppedFiles, expandImages, imageCanvas, importImages, parseTable, readRow, seeded,
+  canvasBlob, datasetHealth, droppedFiles, expandImages, imageCanvas, importImages, parseJsonLinesTable, parseTable, readRow, seeded,
   similarImages, splitDataset, splitOptions, storeTable, type InputImage,
 } from '../data/dataset';
 import { templateDataset } from '../data/templates';
@@ -232,13 +232,48 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     await importText(entries);
   }
 
-  function reviewCsv(csv: string, name: string) {
-    const parsed = parseTable(csv);
-    if (project.samples.length && project.columns.map(column => column.name).join('\0') !== parsed.columns.map(column => column.name).join('\0')) {
+  function reviewTable(parsed: ReturnType<typeof parseTable>, name: string) {
+    if (project.columns.length && project.columns.map(column => column.name).join('\0') !== parsed.columns.map(column => column.name).join('\0')) {
       throw new Error('This file has different columns. Start a new project to import it.');
     }
     setTable({ ...parsed, name });
     setTarget(project.target || parsed.columns.at(-1)?.name || '');
+  }
+
+  function readParquet(file: File, columns: string[]) {
+    const worker = new Worker(new URL('../data/parquet.worker.ts', import.meta.url), { type: 'module' });
+    return new Promise<ReturnType<typeof parseTable>>((resolve, reject) => {
+      function finish() {
+        clearTimeout(timer);
+        worker.terminate();
+      }
+      const timer = window.setTimeout(() => {
+        finish();
+        reject(new Error('Reading the Parquet file timed out. Try a smaller file.'));
+      }, 30_000);
+      worker.onmessage = (event: MessageEvent<{ table: ReturnType<typeof parseTable> } | { error: string }>) => {
+        finish();
+        if ('error' in event.data) reject(new Error(event.data.error));
+        else resolve(event.data.table);
+      };
+      worker.onerror = () => {
+        finish();
+        reject(new Error('Forge could not read this Parquet file.'));
+      };
+      try { worker.postMessage({ file, columns }); }
+      catch (error) { finish(); reject(error); }
+    });
+  }
+
+  async function importTableFile(file: File) {
+    if (file.size > 14 * 1024 ** 2) throw new Error('Choose a CSV, TSV, JSONL, or Parquet file under 14 MB.');
+    const columns = project.columns.map(column => column.name);
+    if (/\.parquet$/i.test(file.name)) {
+      reviewTable(await readParquet(file, columns), file.name);
+      return;
+    }
+    const source = await file.text();
+    reviewTable(/\.jsonl$/i.test(file.name) ? parseJsonLinesTable(source, columns) : parseTable(source), file.name);
   }
 
   function onFiles(event: ChangeEvent<HTMLInputElement>) {
@@ -249,11 +284,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
       if (image) await media(await expandImages(chosen));
       else if (audio) await media(chosen.map(blob => ({ blob, name: blob.name, path: blob.webkitRelativePath })));
       else if (text) await importTextFiles(chosen);
-      else {
-        const file = chosen[0];
-        if (file.size > 14 * 1024 ** 2) throw new Error('Choose a CSV or TSV under 14 MB.');
-        reviewCsv(await file.text(), file.name);
-      }
+      else await importTableFile(chosen[0]);
     });
   }
 
@@ -272,10 +303,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
     if (!image) {
       const file = event.dataTransfer.files[0];
       if (!file) return;
-      void runImport(async () => {
-        if (file.size > 14 * 1024 ** 2) throw new Error('Choose a CSV or TSV under 14 MB.');
-        reviewCsv(await file.text(), file.name);
-      });
+      void runImport(() => importTableFile(file));
       return;
     }
     const entries = droppedFiles(event.dataTransfer);
@@ -308,7 +336,8 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
         const next = { ...value, columns, target, labels: outcome.labels, samples: [...value.samples, ...outcome.samples] };
         return { ...next, samples: project.samples.length ? next.samples : splitDataset(next, 0.7, 0.15) };
       });
-      const message = `${outcome.samples.length} rows imported · ${outcome.duplicates} duplicate${outcome.duplicates === 1 ? '' : 's'} · ${outcome.missing} missing or invalid targets`;
+      const count = outcome.samples.length;
+      const message = `${count} row${count === 1 ? '' : 's'} imported · ${outcome.duplicates} duplicate${outcome.duplicates === 1 ? '' : 's'} · ${outcome.missing} missing or invalid targets`;
       setResult(message);
       log(message);
     });
@@ -359,11 +388,11 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
   return <div className="studio-grid">
     <div className="flow-stack">
       <section className="panel padding" onDragOver={event => event.preventDefault()} onDrop={onDrop}>
-        <div className="section-title"><div><h2>Import examples</h2><p>{pose ? 'Import images of one subject. Add landmarks and place them on each image.' : segmentation ? 'Add images, create classes, then open an image to draw mask polygons.' : detection ? 'Add images, create classes, then open an image to draw boxes.' : image ? 'Drop images or folders here. Folder names become labels.' : audio ? 'Drop audio clips or import folders with one label per folder. Forge uses the first second of each clip.' : text ? 'Paste text, add TXT files, or import CSV, TSV or JSONL with text and label fields.' : 'Drop a CSV or TSV and choose the column to predict.'}</p></div><span className="tile-icon"><Upload size={19} /></span></div>
-        <input type="file" ref={files} hidden multiple={image || audio || text} accept={audio ? audioAccept : image ? 'image/png,image/jpeg,image/webp,image/bmp,image/gif,.zip' : text ? '.txt,.csv,.tsv,.jsonl' : '.csv,.tsv,text/csv'} onChange={onFiles} />
+        <div className="section-title"><div><h2>Import examples</h2><p>{pose ? 'Import images of one subject. Add landmarks and place them on each image.' : segmentation ? 'Add images, create classes, then open an image to draw mask polygons.' : detection ? 'Add images, create classes, then open an image to draw boxes.' : image ? 'Drop images or folders here. Folder names become labels.' : audio ? 'Drop audio clips or import folders with one label per folder. Forge uses the first second of each clip.' : text ? 'Paste text, add TXT files, or import CSV, TSV or JSONL with text and label fields.' : 'Drop a CSV, TSV, JSONL, or Parquet file and choose the column to predict.'}</p></div><span className="tile-icon"><Upload size={19} /></span></div>
+        <input type="file" ref={files} hidden multiple={image || audio || text} accept={audio ? audioAccept : image ? 'image/png,image/jpeg,image/webp,image/bmp,image/gif,.zip' : text ? '.txt,.csv,.tsv,.jsonl' : '.csv,.tsv,.jsonl,.parquet,text/csv'} onChange={onFiles} />
         <input type="file" ref={folder} hidden multiple {...{ webkitdirectory: '' }} onChange={onFiles} />
         <div className="row-actions">
-          <button className="button primary" disabled={!!busy} onClick={() => files.current?.click()}><ImagePlus size={16} /> {audio ? 'Choose audio files' : image ? 'Choose files' : text ? 'Choose text files' : 'Choose CSV'}</button>
+          <button className="button primary" disabled={!!busy} onClick={() => files.current?.click()}><ImagePlus size={16} /> {audio ? 'Choose audio files' : image ? 'Choose files' : text ? 'Choose text files' : 'Choose table file'}</button>
           {text && <><button className="button" disabled={!!busy} onClick={() => { setTextLabel(defaultLabel); setTextDraft(''); }}><Plus size={16} /> Add text</button><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button></>}
           {image && <><button className="button" disabled={!!busy} onClick={() => folder.current?.click()}><FolderOpen size={16} /> Folder</button>
             <button className="button" disabled={!!busy} onClick={() => setCamera(true)}><Camera size={16} /> Camera</button><button className="button" disabled={!!busy} onClick={() => setUrlDialog(true)}><Link2 size={16} /> URL</button></>}
@@ -479,14 +508,7 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
         setHubDataset(false);
         void runImport(async () => {
           if (text) await importText(rows.map(([text, label]) => ({ text, label, group: name })));
-          else {
-            const parsed = parseTable(Papa.unparse([columns, ...rows]));
-            if (project.samples.length && project.columns.map(column => column.name).join('\0') !== parsed.columns.map(column => column.name).join('\0')) {
-              throw new Error('This dataset has different columns. Start a new project to import it.');
-            }
-            setTable({ ...parsed, name });
-            setTarget(project.target || parsed.columns.at(-1)?.name || '');
-          }
+          else reviewTable(parseTable(Papa.unparse([columns, ...rows])), name);
         });
       }} />
     </Suspense>}
@@ -495,11 +517,11 @@ export default function DataStudio({ project, update, log, next }: StudioProps) 
         setExtensionImport(false);
         void runImport(async () => {
           const { importWithExtension } = await import('../data/extensions');
-          reviewCsv(await importWithExtension(id, file), file.name);
+          reviewTable(parseTable(await importWithExtension(id, file)), file.name);
         });
       }} />
     </Suspense>}
-    {table && <Modal title="Configure CSV import" close={() => setTable(undefined)}><div className="form-stack">
+    {table && <Modal title="Configure table import" close={() => setTable(undefined)}><div className="form-stack">
       <p className="muted">{table.rows.length} rows across {table.columns.length} columns. Choose the value the model should predict.</p>
       <label>Target column<select value={target} disabled={!!project.samples.length} onChange={event => setTarget(event.target.value)}>{table.columns.map(column => <option key={column.name} value={column.name} disabled={isRegression(project.task) && column.kind !== 'number'}>{column.name} ({column.kind})</option>)}</select></label>
       <button className="button primary" disabled={!target || (isRegression(project.task) && table.columns.find(column => column.name === target)?.kind !== 'number')} onClick={commitTable}>Import rows</button>
