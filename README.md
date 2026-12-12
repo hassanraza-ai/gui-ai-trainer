@@ -98,6 +98,8 @@ Use **Import a GitHub experiment** from the workspace to open the saved settings
 
 For a larger backup, install Git LFS and run `npm run forja -- lfs-stage --project trained.forja --repo /path/to/your/checkout`. The command verifies the archive and stages `forge/lfs-project.forja` with its attributes. Commit and push the staged files on your experiment branch. On another checkout, use `git lfs pull` and open the materialized backup with **Import project**. [Configure Git LFS on GitHub](https://docs.github.com/en/repositories/working-with-files/managing-large-files/configuring-git-large-file-storage)
 
+To attach a standalone model to an existing GitHub Release, download ONNX from **Ship** and use `npm run forja -- publish-release --model model.onnx --repo owner/repository --tag v1.0.0`. Authenticate the GitHub CLI with a token that has Contents write access to the repository. GitHub retains any asset already using that name. [GitHub Release assets](https://docs.github.com/en/rest/releases/assets)
+
 ### Hugging Face model repositories
 
 Publish the selected checkpoint from **Ship → Publish to Hugging Face** using an existing model repository and a write token. Forge adds the ONNX model, model card, and restorable checkpoint to the repository's `forge/` folder. Training examples, saved test cases, and individual predictions stay in the local project. Tokens are used for the current request and cleared afterwards.
@@ -105,6 +107,8 @@ Publish the selected checkpoint from **Ship → Publish to Hugging Face** using 
 From the workspace, use **Import from Hugging Face** to open the published checkpoint as a local project. Add a read token for private repositories. [Hugging Face access tokens](https://huggingface.co/docs/hub/security-tokens)
 
 For a text or tabular project, choose **Ship → Publish dataset to Hugging Face** to publish labeled training and validation examples to an existing dataset repository. Forge keeps the held-out split local and writes data files and a card with the selected license. The link points to the published Git revision. [Dataset split configuration](https://huggingface.co/docs/hub/datasets-data-files-configuration)
+
+In **Ship → Reproducibility bundle**, export the run settings, metrics, model card, dataset hash manifest, and environment details. The manifest includes individual content hashes and splits when the current project matches the dataset used during training.
 
 ### Static playground
 

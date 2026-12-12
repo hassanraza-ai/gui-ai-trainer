@@ -12,9 +12,12 @@ import { readBundle } from '../src/data/bundle';
 
 const cli = fileURLToPath(new URL('../scripts/forja.ts', import.meta.url));
 const repo = fileURLToPath(new URL('../', import.meta.url));
-const forja = (...args: string[]) => execFileSync(process.execPath, ['--import', 'tsx', cli, ...args], { cwd: repo, encoding: 'utf8', stdio: 'pipe' });
+const forjaWithEnv = (args: string[], env = process.env) => execFileSync(process.execPath, ['--import', 'tsx', cli, ...args], {
+  cwd: repo, encoding: 'utf8', stdio: 'pipe', env,
+});
+const forja = (...args: string[]) => forjaWithEnv(args);
 
-test('the CLI trains and validates a tabular backup, then exports the selected checkpoint', async () => {
+test('the CLI trains and validates a tabular backup, exports its checkpoint, and prepares a release upload', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'forge-cli-'));
   try {
     const manifest = join(folder, 'project.json');
@@ -36,6 +39,27 @@ test('the CLI trains and validates a tabular backup, then exports the selected c
     const model = proto.onnx.ModelProto.decode(await readFile(onnxFile));
     assert.equal(model.graph?.output?.[0].name, 'prediction');
     assert.ok(model.graph?.node?.some(node => node.opType === 'Softmax'));
+
+    const bin = join(folder, 'bin');
+    const request = join(folder, 'release-request.json');
+    const modelUpload = join(folder, 'uploaded.onnx');
+    await mkdir(bin);
+    await writeFile(join(bin, 'gh'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.copyFileSync(args.at(-1), process.env.FORGE_FIXTURE_MODEL);
+fs.writeFileSync(process.env.FORGE_FIXTURE_REQUEST, JSON.stringify(args.slice(0, -1)));
+`, { mode: 0o700 });
+    const releaseEnv = {
+      ...process.env, PATH: `${bin}:${process.env.PATH}`, FORGE_FIXTURE_REQUEST: request, FORGE_FIXTURE_MODEL: modelUpload,
+    };
+    const releaseArgs = ['publish-release', '--repo', 'team/flowers', '--tag', 'v1.0.0'];
+    const published = forjaWithEnv([...releaseArgs, '--model', onnxFile], releaseEnv);
+    assert.match(published, /github.com\/team\/flowers\/releases\/tag\/v1.0.0/);
+    assert.deepEqual(JSON.parse(await readFile(request, 'utf8')), ['release', 'upload', '--repo', 'github.com/team/flowers', '--', 'v1.0.0']);
+    assert.deepEqual(await readFile(modelUpload), await readFile(onnxFile));
+    await writeFile(onnxFile, 'invalid model');
+    assert.throws(() => forjaWithEnv([...releaseArgs, '--model', onnxFile], releaseEnv), /valid standalone ONNX/);
 
     const tampered = unzipSync(bytes);
     const target = `assets/${project.samples[0].hash}`;

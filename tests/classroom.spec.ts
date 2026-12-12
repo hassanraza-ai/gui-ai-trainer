@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { strFromU8, unzipSync } from 'fflate';
 import { expect, test } from '@playwright/test';
 
 test('opens a classroom assignment and reviews the downloaded student result', async ({ page, context }, testInfo) => {
@@ -29,6 +31,14 @@ test('opens a classroom assignment and reviews the downloaded student result', a
   await student.getByRole('button', { name: 'Download classroom result' }).click();
   const result = testInfo.outputPath('student-result.zip');
   await (await download).saveAs(result);
+  const entries = unzipSync(await readFile(result));
+  const manifest = JSON.parse(strFromU8(entries['dataset.json']));
+  const run = JSON.parse(strFromU8(entries['run.json']));
+  expect(manifest).toMatchObject({ hash: run.datasetHash, matchesLocalDataset: true });
+  expect(manifest.samples.length).toBeGreaterThan(0);
+  expect(Object.keys(manifest.samples[0]).sort()).toEqual(['excluded', 'hash', 'split']);
+  expect(JSON.parse(strFromU8(entries['project.json'])).config.seed).toBe(77);
+  expect(JSON.parse(strFromU8(entries['environment.json'])).exportingBrowser).toBe(await student.evaluate(() => navigator.userAgent));
   await teacher.getByLabel('Result bundles').setInputFiles(result);
   const report = teacher.getByRole('table', { name: 'Classroom submissions' });
   await expect(report.getByRole('row', { name: /student-result/ })).toContainText('1~flowers~77');
@@ -43,7 +53,6 @@ test('opens a classroom assignment and reviews the downloaded student result', a
   const gradebook = page.waitForEvent('download');
   await teacher.getByRole('button', { name: 'Download gradebook CSV' }).click();
   const csv = await gradebook;
-  const { readFile } = await import('node:fs/promises');
   expect(await readFile(await csv.path(), 'utf8')).toMatch(/student-result\.zip,1~flowers~77,.*?,92$/);
   await teacher.getByRole('button', { name: 'Remove student-result.zip' }).click();
   await expect(report).toBeHidden();

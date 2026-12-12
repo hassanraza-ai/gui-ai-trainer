@@ -1,7 +1,8 @@
 import { strToU8, zipSync } from 'fflate';
+import { datasetHash } from '../data/dataset';
 import type { Checkpoint } from '../data/db';
 import { reproducibility } from '../data/bundle';
-import { APP_VERSION, isDetection, isRegression, isSegmentation, isPose, taskNames, type Project, type Run } from '../domain';
+import { APP_VERSION, SCHEMA_VERSION, isDetection, isRegression, isSegmentation, isPose, taskNames, type Project, type Run } from '../domain';
 import spectrumSource from '../audio/spectrum.mjs?raw';
 import { classification, regression } from './metrics';
 import { checkpointWeights, toOnnx } from './onnx';
@@ -118,10 +119,27 @@ export async function exportModel(type: ExportType, project: Project, run: Run, 
     case 'onnx': return completeOnnx(run, checkpoint);
     case 'pytorch': return zip({ ...pytorchFiles(run, checkpoint, backbone), ...backboneNotices(run), ...(run.preprocess?.kind === 'text' ? await textModelFiles() : {}) });
     case 'card': return modelCard(project, run);
-    case 'repro': return zip({
-      'run.json': text(reproducibility(project, run)),
-      'model-card.md': strToU8(modelCard(project, run)),
-      'README.md': strToU8('The dataset snapshot hash in run.json identifies the data used for this run. Archive the original project separately to retain the data.\n'),
-    });
+    case 'repro': {
+      const currentHash = await datasetHash(project);
+      const matches = currentHash === run.datasetHash;
+      return zip({
+        'run.json': text(reproducibility(project, run)),
+        'project.json': text({
+          version: 1, schemaVersion: SCHEMA_VERSION, name: project.name, task: run.task, model: run.model, config: run.config,
+          labels: run.labels, augment: run.augment, columns: matches ? project.columns : undefined, target: matches ? project.target : undefined,
+        }),
+        'dataset.json': text({
+          hash: run.datasetHash, matchesLocalDataset: matches,
+          samples: matches ? project.samples.map(({ hash, split, excluded }) => ({ hash, split, excluded: Boolean(excluded) })) : undefined,
+        }),
+        'environment.json': text({
+          forgeVersion: APP_VERSION, schemaVersion: SCHEMA_VERSION, backend: run.backend ?? null,
+          exportingBrowser: typeof navigator === 'undefined' ? null : navigator.userAgent,
+          recordedAt: run.createdAt,
+        }),
+        'model-card.md': strToU8(modelCard(project, run)),
+        'README.md': strToU8('Run settings and metrics are in run.json. The dataset manifest lists content hashes and splits when the local dataset matches the run. Keep the original project backup to reproduce the run with its data. The environment lists the reported training backend and the browser that exported this bundle.\n'),
+      });
+    }
   }
 }

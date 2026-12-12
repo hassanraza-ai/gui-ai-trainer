@@ -8,6 +8,7 @@ import { inspectModel, runInput } from '../src/ml/spec';
 import { toOnnx } from '../src/ml/onnx';
 import { addDataset, loadProject, verifiedAssets } from './cli/data';
 import { stageLfsBackup } from './cli/lfs';
+import { publishReleaseModel } from './cli/release';
 import { supportedTasks, train } from './cli/train';
 
 const usage = `Forge CLI
@@ -17,18 +18,32 @@ const usage = `Forge CLI
   forja validate --project trained.forja
   forja lfs-stage --project trained.forja --repo ./experiment
   forja export --project trained.forja --format onnx [--output model.onnx]
+  forja publish-release --model model.onnx --repo owner/repository --tag v1.0.0
 
 Image folders contain one PNG/JPEG subfolder per label. Tabular projects take a CSV.`;
 
 async function main(argv: string[]) {
   const [command, ...args] = argv;
   if (!command || command === '--help' || args.includes('--help')) { console.log(usage); return; }
-  if (!['init', 'train', 'validate', 'export', 'lfs-stage'].includes(command)) throw new Error(`Unknown command: ${command}\n${usage}`);
-  const strings = ['output', ...(command === 'init' ? ['task', 'target'] : ['project']),
-    ...(command === 'train' ? ['data', 'target', 'epochs'] : command === 'export' ? ['format'] : command === 'lfs-stage' ? ['repo'] : [])];
+  const commandOptions: Record<string, string[]> = {
+    init: ['task', 'target', 'output'],
+    train: ['project', 'data', 'target', 'epochs', 'output'],
+    validate: ['project'],
+    export: ['project', 'format', 'output'],
+    'lfs-stage': ['project', 'repo'],
+    'publish-release': ['model', 'repo', 'tag'],
+  };
+  if (!Object.hasOwn(commandOptions, command)) throw new Error(`Unknown command: ${command}\n${usage}`);
   const { values, positionals } = parseArgs({
-    args, allowPositionals: command === 'init', options: Object.fromEntries(strings.map(name => [name, { type: 'string' }])),
+    args, allowPositionals: command === 'init',
+    options: Object.fromEntries(commandOptions[command].map(name => [name, { type: 'string' }])),
   });
+  if (command === 'publish-release') {
+    if (!values.model || !values.repo || !values.tag) throw new Error('Pass --model, --repo and --tag to publish a release asset.');
+    const release = await publishReleaseModel(values.model, values.repo, values.tag);
+    console.log(`Uploaded model to ${release}`);
+    return;
+  }
   if (command === 'init') {
     const [name, extra] = positionals;
     const task = supportedTasks.find(candidate => candidate === (values.task ?? 'image-classification'));
