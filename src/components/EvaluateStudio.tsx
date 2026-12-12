@@ -6,12 +6,13 @@ import { Empty, type Log, type UpdateProject } from '../App';
 import { datasetHash } from '../data/dataset';
 import { download, safeFilename } from '../data/download';
 import { errorMessage, isAudio, isDetection, isImage, isRegression, isSegmentation, isPose, type Prediction, type Project, type Run } from '../domain';
-import { classification, regression } from '../ml/metrics';
+import { classification, regression, thresholdMetrics } from '../ml/metrics';
 import { askWorker, getRunCheckpoint, newModelWorker } from '../ml/session';
 import type { FeatureImportance, WorkerResponse } from '../ml/protocol';
 import { AudioClip } from './AudioClip';
 import { AssetImage } from './media';
 import { MetricsChart } from './MetricsChart';
+import { Calibration } from './Calibration';
 import { RunComparison } from './RunComparison';
 import { DetectedObjects } from './DetectedObjects';
 import { detectionMetrics } from '../detection/metrics';
@@ -54,7 +55,7 @@ function stats(run: Run, predictions: Prediction[], threshold: number) {
   return [
     { label: multi ? 'Exact-match accuracy' : 'Accuracy', value: percent(result.accuracy) },
     { label: 'Macro precision', value: percent(result.precision) },
-    { label: 'Macro recall', value: percent(result.recall) },
+    { label: multi ? 'Macro recall' : 'Balanced accuracy', value: percent(result.recall) },
     { label: 'Macro F1', value: percent(result.macroF1) },
   ];
 }
@@ -65,6 +66,8 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
   const [compare, setCompare] = useState('');
   const [group, setGroup] = useState('');
   const [threshold, setThreshold] = useState(0.5);
+  const [positive, setPositive] = useState<number>();
+  const [binaryThreshold, setBinaryThreshold] = useState(0.5);
   const [normalized, setNormalized] = useState(false);
   const [cell, setCell] = useState<[number, number]>();
   const [order, setOrder] = useState('confident');
@@ -83,8 +86,13 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
   const pose = run && isPose(run.task);
   const landmarks = useMemo(() => run && pose && examples.length ? poseMetrics(examples, run.labels.length) : undefined, [run, pose, examples]);
   const accuracy = useMemo(() => run && !isReg && !detection && !segmentation && !pose ? classification(examples, run.labels.length, multi, threshold) : undefined, [run, isReg, detection, segmentation, pose, examples, multi, threshold]);
+  const binary = !multi && run?.labels.length === 2;
+  const thresholdLabel = positive !== undefined && run?.labels[positive] ? positive : binary ? 1 : 0;
+  const trialThreshold = binary ? binaryThreshold : threshold;
+  const thresholdResult = accuracy && examples.length > 0 && (binary || multi)
+    ? thresholdMetrics(examples, thresholdLabel, trialThreshold) : undefined;
   const errors = accuracy?.examples.filter(item => cell ? item.expected.includes(cell[0]) && item.result.includes(cell[1]) : !item.matched)
-    .sort((a, b) => order === 'uncertain' ? a.confidence - b.confidence : b.confidence - a.confidence);
+    .sort((a, b) => order === 'loss' ? b.loss - a.loss : order === 'uncertain' ? a.confidence - b.confidence : b.confidence - a.confidence);
   const detectionReport = useMemo(() => run && detection && examples.length ? detectionMetrics(examples.map(item => ({
     predicted: item.objects ?? [], expected: item.truth ?? [],
   })), run.labels.length, threshold) : undefined, [run, detection, examples, threshold]);
@@ -159,7 +167,12 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
     if (!run) return;
     const name = `${safeFilename(project.name)}-${safeFilename(run.name)}-evaluation`;
     if (format === 'json') {
-      download(JSON.stringify({ task: run.task, split: run.evaluatedOn, labels: run.labels, threshold, metrics: stats(run, examples, threshold), examples }, null, 2), `${name}.json`, 'application/json');
+      download(JSON.stringify({
+        task: run.task, split: run.evaluatedOn, labels: run.labels, threshold, metrics: stats(run, examples, threshold),
+        calibration: accuracy && !multi ? { error: accuracy.calibration, bins: accuracy.buckets } : undefined,
+        thresholdTuning: thresholdResult && { label: run.labels[thresholdLabel].name, threshold: trialThreshold, ...thresholdResult },
+        examples,
+      }, null, 2), `${name}.json`, 'application/json');
     } else {
       download(Papa.unparse(examples.map(item => ({ example: item.name, actual: JSON.stringify(item.actualMask ?? item.truth ?? item.actual), prediction: JSON.stringify(item.mask ?? item.objects ?? item.values), source: item.group ?? '' })), { escapeFormulae: true }), `${name}.csv`, 'text/csv');
     }
@@ -267,16 +280,33 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
         <section className="panel padding"><div className="section-title"><div><h2>Confidence distribution</h2><p>Highest predicted probability per example.</p></div></div><div className="histogram">
           {accuracy.buckets.map((bucket, index) => <div key={index} title={`${index * 10}–${(index + 1) * 10}%: ${bucket.total} examples`}><strong>{bucket.total}</strong><span style={{ height: `${100 * bucket.total / Math.max(1, ...accuracy.buckets.map(item => item.total))}px` }} /><small>{index * 10}%</small></div>)}
         </div></section>
+        {!multi && <Calibration buckets={accuracy.buckets} />}
+        {thresholdResult && <section className="panel padding form-stack">
+          <div className="section-title"><div><h2>Threshold tuning</h2><p>Measure precision and recall for one label at the selected threshold.</p></div></div>
+          <label>Positive label<select value={thresholdLabel} onChange={event => setPositive(Number(event.target.value))}>
+            {run.labels.map((label, index) => <option key={label.id} value={index}>{label.name}</option>)}
+          </select></label>
+          <label>Probability threshold <strong className="mono">{percent(trialThreshold)}</strong>
+            <input type="range" min={0.05} max={0.95} step={0.05} value={trialThreshold}
+              onChange={event => (binary ? setBinaryThreshold : setThreshold)(Number(event.target.value))} />
+          </label>
+          <ul className="health-list" aria-label="Threshold measurements">
+            <li><span>Precision</span><strong>{percent(thresholdResult.precision)}</strong></li>
+            <li><span>Recall</span><strong>{percent(thresholdResult.recall)}</strong></li>
+            <li><span>False positives</span><strong>{thresholdResult.falsePositive}</strong></li>
+            <li><span>False negatives</span><strong>{thresholdResult.falseNegative}</strong></li>
+          </ul>
+        </section>}
         <section className="panel padding">
           <div className="section-title"><div><h2>{cell ? `${run.labels[cell[0]].name} → ${run.labels[cell[1]].name}` : 'Error gallery'}</h2><p>{errors?.length ?? 0} matching examples</p></div>
-            <div className="row-actions">{cell && <button className="button small" onClick={() => setCell(undefined)}>Clear cell filter</button>}<select className="compact-select" aria-label="Sort errors" value={order} onChange={event => setOrder(event.target.value)}><option value="confident">Most confident</option><option value="uncertain">Lowest confidence</option></select></div>
+            <div className="row-actions">{cell && <button className="button small" onClick={() => setCell(undefined)}>Clear cell filter</button>}<select className="compact-select" aria-label="Sort errors" value={order} onChange={event => setOrder(event.target.value)}><option value="confident">Most confident</option><option value="uncertain">Lowest confidence</option><option value="loss">Highest loss</option></select></div>
           </div>
           {!errors?.length ? <p className="muted">There are no examples in this view.</p> : <div className="sample-grid">{errors.slice(0, 48).map(item => {
             const sample = project.samples.find(candidate => candidate.id === item.sampleId);
             return <article className="sample-card" key={item.sampleId}>
               {isAudio(run.task) && sample && <AudioClip hash={sample.hash} />}
               {isImage(run.task) && sample && <div className="sample-media"><AssetImage hash={sample.hash} alt={item.name} /></div>}
-              <div className="sample-copy"><strong title={item.name}>{item.name}</strong><small>Actual: {labelName(item.expected)}</small><small>Predicted: {labelName(item.result)}</small><small>{percent(item.confidence)} confidence</small></div>
+              <div className="sample-copy"><strong title={item.name}>{item.name}</strong><small>Actual: {labelName(item.expected)}</small><small>Predicted: {labelName(item.result)}</small><small>{percent(item.confidence)} confidence{order === 'loss' && ` · Loss ${fixed(item.loss)}`}</small></div>
             </article>;
           })}</div>}
         </section>
@@ -290,12 +320,13 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
     </div>
     <aside className="flow-stack report-controls">
       <section className="panel padding form-stack"><h2>Evaluate a run</h2>
-        <label>Run<select value={run.id} onChange={event => { setSelected(event.target.value); setGroup(''); setCell(undefined); }} disabled={Boolean(busy)}>{runs.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
+        <label>Run<select value={run.id} onChange={event => { setSelected(event.target.value); setGroup(''); setCell(undefined); setPositive(undefined); }} disabled={Boolean(busy)}>{runs.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
         {groups.length > 0 && <label>Source group<select value={group} onChange={event => { setGroup(event.target.value); setCell(undefined); }}><option value="">All groups</option>{groups.map(item => <option key={item}>{item}</option>)}</select></label>}
-        {(multi || detection) && <label>{detection ? 'Detection confidence' : 'Label threshold'} <strong className="mono">{threshold.toFixed(2)}</strong><input type="range" min={0.05} max={0.95} step={0.05} value={threshold} onChange={event => setThreshold(Number(event.target.value))} /></label>}
+        {detection && <label>Detection confidence <strong className="mono">{threshold.toFixed(2)}</strong><input type="range" min={0.05} max={0.95} step={0.05} value={threshold} onChange={event => setThreshold(Number(event.target.value))} /></label>}
         <button className="button" disabled={Boolean(busy) || !project.samples.some(item => item.split === 'test' && !item.excluded) || ['running', 'paused'].includes(run.status)} onClick={() => { void evaluateTest(); }}><FlaskConical size={16} /> Evaluate test split</button>
         {busy && <p className="muted" role="status">{busy}</p>}
         <small>Test set used {run.holdoutUses ?? 0} times for this run.</small>
+        {(run.holdoutUses ?? 0) >= 3 && <p className="notice">This run has been evaluated on the test set at least three times. Use the validation split to tune the model and reserve the test split for final evaluation.</p>}
       </section>
       {candidates.length > 0 && <section className="panel padding form-stack"><h2>Compare runs</h2><label>Compare with<select value={comparison?.id ?? ''} onChange={event => setCompare(event.target.value)}><option value="">Choose a run</option>{candidates.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></section>}
       <section className="panel padding form-stack"><h2>Evaluation report</h2><div className="row-actions">

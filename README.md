@@ -8,7 +8,7 @@ Forge is a local-first studio for building, training, evaluating, and exporting 
 
 1. Open **Shape sorter** for images or **Flower classifier** for CSV data. The templates generate examples locally.
 2. Open **Train** and select **Train model**. The model runs in a dedicated worker. Loss, validation scores, and checkpoints appear by epoch.
-3. Open **Evaluate** to inspect predictions. Use **Compare with** to see metric changes when two checkpoints have predictions for the same examples. Select **Evaluate test split** to evaluate the held-out examples.
+3. Open **Evaluate** to inspect predictions, confidence calibration, and classification errors. For binary and multi-label models, use **Threshold tuning** to measure precision and recall for a selected label. Use **Compare with** to compare checkpoints on the same examples. Select **Evaluate test split** to evaluate the held-out examples.
 4. Open **Play** and select **Try an example**, or provide your own input. Local convolutional image models offer **Show Grad-CAM** to highlight regions that contributed to the predicted class. [Grad-CAM paper](https://openaccess.thecvf.com/content_ICCV_2017/papers/Selvaraju_Grad-CAM_Visual_Explanations_ICCV_2017_paper.pdf)
 5. Open **Ship** to download ONNX, TensorFlow.js, or PyTorch files. Download a `.forja` backup to keep your dataset and checkpoints.
 
@@ -167,6 +167,8 @@ Cross-validation trains a fresh tabular model and fits preprocessing separately 
 ## Dataset versions
 
 Use **Data → Save dataset version** to record the current dataset hash. Compare any two of the last 12 saved versions for added and removed examples, annotation changes, and split changes. Forge project backups carry the version history, including hashes for examples removed since a snapshot.
+
+In **Data → Dataset splits**, expand **Counts by label** to see how each class is represented. **Dataset health** can filter images by unusual dimensions and lets you inspect or exclude near-duplicates that cross label or split boundaries.
 
 ## Mobile authoring
 

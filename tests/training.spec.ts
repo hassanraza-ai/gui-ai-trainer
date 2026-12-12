@@ -369,6 +369,11 @@ test('model can be evaluated and played, exported as ONNX, and restored from a b
   await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: 'Evaluate checkpoint' }).click();
   await expect(page.getByRole('heading', { name: 'Confusion matrix' })).toBeVisible();
+  await expect(page.getByText('Balanced accuracy', { exact: true })).toBeVisible();
+  await expect(page.getByRole('img', { name: /Confidence versus observed accuracy/ })).toBeVisible();
+  await page.getByText('View calibration bins').click();
+  await expect(page.getByRole('table', { name: 'Confidence calibration bins' }).getByRole('row').nth(1)).toBeVisible();
+  await page.getByLabel('Sort errors').selectOption('loss');
   await page.getByRole('button', { name: 'Evaluate test split' }).click();
   await expect(page.getByText(/Held-out test split/)).toBeVisible();
   await page.getByRole('button', { name: 'Open Play', exact: true }).click();
@@ -414,8 +419,9 @@ test('multi-label images expose class thresholds and tabular regression predicts
   await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: 'Evaluate checkpoint' }).click();
   await expect(page.getByText('Exact-match accuracy', { exact: true })).toBeVisible();
-  await page.getByRole('slider', { name: /Label threshold/ }).fill('0.75');
-  await expect(page.getByText('0.75', { exact: true })).toBeVisible();
+  await page.getByRole('slider', { name: /Probability threshold/ }).fill('0.75');
+  await expect(page.getByRole('slider', { name: /Probability threshold/ })).toHaveValue('0.75');
+  await expect(page.getByRole('list', { name: 'Threshold measurements' })).toBeVisible();
   await page.getByRole('button', { name: 'Forge workspace' }).click();
 
   await page.getByRole('button', { name: /Energy estimator/ }).click();

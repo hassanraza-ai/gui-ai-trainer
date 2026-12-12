@@ -7,7 +7,7 @@ import { buildModel, saveModel, tf } from '../src/ml/tensorflow';
 import { toOnnx } from '../src/ml/onnx';
 import { pytorchFiles } from '../src/ml/pytorch';
 import { parseProject, parseRecipe } from '../src/data/schema';
-import { classification, regression } from '../src/ml/metrics';
+import { classification, regression, thresholdMetrics } from '../src/ml/metrics';
 import { graphError } from '../src/ml/spec';
 import { gradCam } from '../src/ml/grad-cam';
 import { createEdgeJob, edgeNotebook, type EdgeTarget } from '../src/bridge/edge';
@@ -155,6 +155,13 @@ test('evaluation metrics account for false positives, residuals and top-k', () =
   expect(measured.topThree).toBe(1);
   expect(measured.matrix).toEqual([[1, 0], [1, 1]]);
   expect(measured.perClass[0].precision).toBe(0.5);
+  expect(measured.recall).toBe(0.75);
+  expect(measured.examples[1].loss).toBeCloseTo(-Math.log(0.4));
+  expect(measured.calibration).toBeCloseTo(0.85 / 3);
+  expect(thresholdMetrics(predictions, 1, 0.4)).toEqual({
+    precision: 1, recall: 1, truePositive: 2, falsePositive: 0, falseNegative: 0,
+  });
+  expect(thresholdMetrics(predictions, 1, 0.9).recall).toBe(0.5);
   expect(regression([{ ...predictions[0], actual: [4], values: [6] }]).mae).toBe(2);
 });
 

@@ -1,9 +1,28 @@
 import { isRegression, type Prediction, type Run, type Split } from '../domain';
 
 const divide = (numerator: number, denominator: number) => denominator ? numerator / denominator : 0;
+const logProbability = (value: number) => Math.log(Math.max(1e-7, Math.min(1, value)));
 export const rank = (values: number[]) => values.map((value, index) => ({ value, index })).sort((a, b) => b.value - a.value);
 export const argmax = (values: number[]) => values.reduce((best, value, index, all) => value > all[best] ? index : best, 0);
 export const pickedLabels = (values: number[], threshold = 0.5) => values.flatMap((value, index) => value >= threshold ? [index] : []);
+
+export function thresholdMetrics(predictions: Prediction[], label: number, threshold: number) {
+  let truePositive = 0;
+  let falsePositive = 0;
+  let positives = 0;
+  for (const item of predictions) {
+    const actual = item.actual[label] >= 0.5;
+    if (actual) positives++;
+    if (item.values[label] >= threshold) {
+      if (actual) truePositive++;
+      else falsePositive++;
+    }
+  }
+  return {
+    truePositive, falsePositive, falseNegative: positives - truePositive,
+    precision: divide(truePositive, truePositive + falsePositive), recall: divide(truePositive, positives),
+  };
+}
 
 export function classification(predictions: Prediction[], labels: number, multi = false, threshold = 0.5) {
   const matrix = Array.from({ length: labels }, () => new Array<number>(labels).fill(0));
@@ -32,7 +51,10 @@ export function classification(predictions: Prediction[], labels: number, multi 
     bucket.total++;
     bucket.correct += Number(matched);
     bucket.confidence += confidence;
-    return { ...prediction, expected, result, confidence, matched };
+    const loss = multi
+      ? divide(-prediction.values.reduce((sum, value, index) => sum + logProbability(expectedSet.has(index) ? value : 1 - value), 0), labels)
+      : -logProbability(prediction.values[expected[0]] ?? 0);
+    return { ...prediction, expected, result, confidence, matched, loss };
   });
   const perClass = counts.map(item => {
     const precision = divide(item.yes, item.yes + item.falsePositive);
