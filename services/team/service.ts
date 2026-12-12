@@ -1,7 +1,9 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { parseRecipe } from '../../src/data/schema';
+import { model, parseRecipe } from '../../src/data/schema';
+
+import { mergeModel, ModelConflict } from './model-merge';
 
 export type MarketplaceHandler = (request: Request, path: string, subject: string) => Promise<Response>;
 export type TeamOptions = {
@@ -13,6 +15,12 @@ const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosnif
 export const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
 const memberRole = z.enum(['editor', 'viewer']);
 const recipeSetting = z.enum(['epochs', 'batchSize', 'learningRate', 'seed']);
+const presenceField = z.enum([...recipeSetting.options, 'model']);
+const sharedModel = model.refine(value => new Set(value.layers.map(layer => layer.id)).size === value.layers.length);
+const recipePatch = z.union([
+  z.object({ key: recipeSetting, before: z.number(), value: z.number() }),
+  z.object({ key: z.literal('model'), before: sharedModel, value: sharedModel }),
+]);
 const id = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/;
 const inviteCode = /^[a-f0-9]{48}$/;
 
@@ -109,6 +117,7 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
   function recipeData(input: unknown) {
     try {
       const { name, task, labels, model, config, augment, graph } = parseRecipe(input);
+      if (!sharedModel.safeParse(model).success) throw new Error('Invalid layers');
       return { version: 1, name, task, labels, model, config, augment, graph };
     } catch { throw new TeamError(400, 'The recipe settings are invalid.'); }
   }
@@ -181,7 +190,7 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
       }
       if (resource === 'presence' && id.test(item ?? '') && method === 'POST') {
         requireRole(workspace, subject);
-        const { field } = z.object({ field: recipeSetting.optional() }).parse(await body(request));
+        const { field } = z.object({ field: presenceField.optional() }).parse(await body(request));
         const role = requireRole(workspace, subject);
         const record = database.prepare('SELECT data FROM recipes WHERE workspace = ? AND id = ?').get(workspace, item);
         if (!record) throw new TeamError(404, 'Recipe not found.');
@@ -198,16 +207,26 @@ export function createTeamService({ database, origin, proxyKey, recipeLimit, mar
       }
       if (resource === 'recipes' && id.test(item ?? '') && method === 'PATCH') {
         requireRole(workspace, subject, 'editor');
-        const { key, before, value } = z.object({ key: recipeSetting, before: z.number(), value: z.number() }).parse(await body(request));
+        const patch = recipePatch.parse(await body(request));
         return transaction(() => {
           requireRole(workspace, subject, 'editor');
           const stored = database.prepare('SELECT data FROM recipes WHERE workspace = ? AND id = ?').get(workspace, item);
           if (!stored) throw new TeamError(404, 'Recipe not found.');
           const recipe = recipeData(JSON.parse(String(stored.data)));
-          if (recipe.config[key] !== before && recipe.config[key] !== value) {
-            return json({ error: 'Another editor changed this field.', recipe }, 409);
+          let next: typeof recipe;
+          if (patch.key === 'model') {
+            try { next = recipeData({ ...recipe, model: mergeModel(patch.before, patch.value, recipe.model) }); }
+            catch (error) {
+              if (error instanceof ModelConflict) return json({ error: error.message, recipe }, 409);
+              throw error;
+            }
+          } else {
+            const { key, before, value } = patch;
+            if (recipe.config[key] !== before && recipe.config[key] !== value) {
+              return json({ error: 'Another editor changed this field.', recipe }, 409);
+            }
+            next = recipeData({ ...recipe, config: { ...recipe.config, [key]: value } });
           }
-          const next = recipeData({ ...recipe, config: { ...recipe.config, [key]: value } });
           database.prepare('UPDATE recipes SET data = ? WHERE workspace = ? AND id = ?').run(JSON.stringify(next), workspace, item);
           return json({ recipe: next });
         });

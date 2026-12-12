@@ -45,6 +45,14 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await settings.getByRole('spinbutton', { name: 'Epochs', exact: true }).fill('18');
     await settings.getByRole('button', { name: 'Save shared setting' }).click();
     await expect(settings.getByRole('button', { name: 'Save shared setting' })).toBeDisabled();
+    await settings.getByText('Model architecture', { exact: true }).click();
+    const model = settings.getByRole('group', { name: 'Shared model architecture' });
+    await model.getByLabel('Model name').fill('Team flower model');
+    await model.getByRole('button', { name: 'Dense', exact: true }).first().click();
+    await model.getByRole('spinbutton', { name: 'Units' }).fill('64');
+    await model.getByRole('spinbutton', { name: 'Units' }).press('Tab');
+    await model.getByRole('button', { name: 'Save shared model' }).click();
+    await expect(model.getByRole('button', { name: 'Save shared model' })).toBeDisabled();
     await modal.getByRole('button', { name: 'Create one-time invite' }).click();
     const code = await modal.getByLabel('Invite code expires in 24 hours').inputValue();
     expect(code).toMatch(/^[a-f0-9]{48}$/);
@@ -61,8 +69,15 @@ test('shares a recipe with a team and restores a local copy', async ({ page }) =
     await expect(settings.getByRole('spinbutton', { name: 'Epochs', exact: true })).toHaveValue('18');
     await expect(settings.getByRole('status')).toHaveText('1 collaborator active');
     await expect(settings.getByRole('button', { name: 'Save shared setting' })).toHaveCount(0);
+    await settings.getByText('Model architecture', { exact: true }).click();
+    await expect(model.getByLabel('Model name')).toHaveValue('Team flower model');
+    await expect(model.getByRole('button', { name: 'Save shared model' })).toHaveCount(0);
+    await model.getByRole('button', { name: 'Dense', exact: true }).first().click();
+    await expect(model.getByRole('spinbutton', { name: 'Units' })).toHaveValue('64');
+    await expect(model.getByRole('spinbutton', { name: 'Units' })).toBeDisabled();
     await modal.getByRole('button', { name: 'Open copy' }).click();
     await expect(page.getByRole('heading', { name: 'Design', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Team flower model' })).toBeVisible();
     await page.getByRole('navigation', { name: 'Editor modes' }).getByRole('button', { name: 'Data', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'This dataset is empty' })).toBeVisible();
   } finally { database.close(); }

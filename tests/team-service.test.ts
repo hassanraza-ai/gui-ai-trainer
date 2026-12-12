@@ -70,6 +70,32 @@ test('team service enforces membership, invitation, origin and recipe quotas', a
     assert.equal(latest.config.epochs, 18);
     assert.equal(latest.config.batchSize, 8);
 
+    const base = project.model;
+    const [first, second] = base.layers;
+    assert.equal(first.type, 'dense');
+    assert.equal(second.type, 'dense');
+    const wide = { ...base, layers: [{ ...first, units: 64 }, second] };
+    const secondEdit = { ...base, layers: [first, { ...second, units: 48 }] };
+    const patchModel = (member: string, before: typeof base, value: typeof base) =>
+      call(edit, member, 'PATCH', { key: 'model', before, value });
+
+    assert.equal((await patchModel('viewer', base, wide)).status, 403);
+    assert.equal((await patchModel('editor', base, wide)).status, 200);
+    const merged = await patchModel('owner', base, secondEdit);
+    assert.equal(merged.status, 200);
+    const after = (await merged.json()).recipe;
+    assert.deepEqual(after.model.layers.map((layer: { units: number }) => layer.units), [64, 48]);
+    assert.equal(after.config.epochs, 18);
+    assert.equal((await patchModel('owner', base, secondEdit)).status, 200);
+    const overlap = await patchModel('editor', base, { ...base, layers: [{ ...first, units: 72 }, second] });
+    assert.equal(overlap.status, 409);
+    assert.match((await overlap.json()).error, /changed layer 1/);
+    assert.equal((await patchModel('owner', base, { ...base, layers: [second] })).status, 409);
+    assert.equal((await patchModel('owner', base, { ...base, layers: [first, first] })).status, 400);
+    const reordered = await patchModel('owner', base, { ...base, layers: [second, first] });
+    assert.equal(reordered.status, 200);
+    assert.deepEqual((await reordered.json()).recipe.model.layers.map((layer: { units: number }) => layer.units), [48, 64]);
+
     const full = await call(workspace + '/recipes', 'owner', 'POST', { ...project, version: 1 });
     assert.equal(full.status, 409);
     assert.equal((await call(workspace + '/recipes/' + saved.id, 'editor', 'DELETE')).status, 403);

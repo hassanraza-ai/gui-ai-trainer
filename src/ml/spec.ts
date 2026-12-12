@@ -56,7 +56,7 @@ function applyLayer(shape: number[], layer: Layer): { shape: number[]; params: n
   }
 }
 
-export function inputShape(project: Project, preprocess?: Preprocess) {
+export function inputShape(project: Pick<Project, 'task' | 'model' | 'columns' | 'target'>, preprocess?: Preprocess) {
   if (isSegmentation(project.task) || isPose(project.task)) return [maskGrid, maskGrid, maskFeatures];
   if (isDetection(project.task)) return detectionShape.slice();
   if (isText(project.task)) return [textFeatures];

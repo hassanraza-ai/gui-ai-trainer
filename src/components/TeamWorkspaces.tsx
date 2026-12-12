@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { ModelLayerStack, NumberField } from './ModelLayerStack';
 import { Modal } from '../App';
 import { parseRecipe } from '../data/schema';
-import { createProject, errorMessage, type Project } from '../domain';
+import { createProject, errorMessage, isDetection, isPose, isSegmentation, outputSize, type ModelSpec, type Project } from '../domain';
+
+import { inputShape, inspectModel } from '../ml/spec';
 
 type Role = 'owner' | 'editor' | 'viewer';
 type Workspace = { id: string; name: string; role: Role; recipeCount: number };
@@ -44,11 +47,12 @@ function SharedSettings({ path, role, close }: { path: string; role: Role; close
   const [presence, setPresence] = useState<Presence>();
   const activeField = useRef<string>(undefined);
   const [draft, setDraft] = useState<{ key: typeof recipeFields[number]['key']; before: number; value: string }>();
+  const [modelDraft, setModelDraft] = useState<{ before: ModelSpec; value: ModelSpec }>();
   const [saving, setSaving] = useState(false);
   const generation = useRef(0);
   const editing = useRef(false);
   const [problem, setProblem] = useState('');
-  useEffect(() => { activeField.current = draft?.key; }, [draft?.key]);
+  useEffect(() => { activeField.current = modelDraft ? 'model' : draft?.key; }, [modelDraft, draft?.key]);
   useEffect(() => {
     let active = true;
     let pending = false;
@@ -73,8 +77,13 @@ function SharedSettings({ path, role, close }: { path: string; role: Role; close
     return () => { active = false; window.clearInterval(timer); };
   }, [path]);
 
-  async function save() {
-    if (!draft || !draft.value.trim() || editing.current) return;
+  async function save(key: 'model' | 'settings') {
+    if (editing.current) return;
+    const modelPatch = key === 'model';
+    const patch = modelPatch
+      ? modelDraft && { key: 'model', ...modelDraft }
+      : draft && draft.value.trim() && { ...draft, value: Number(draft.value) };
+    if (!patch) return;
     editing.current = true;
     generation.current++;
     setSaving(true);
@@ -82,27 +91,41 @@ function SharedSettings({ path, role, close }: { path: string; role: Role; close
     try {
       const response = await fetch(root + path, {
         method: 'PATCH', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...draft, value: Number(draft.value) }),
+        body: JSON.stringify(patch),
       });
       const payload = await response.json().catch(() => ({}));
       if (payload.recipe) setRecipe(parseRecipe(payload.recipe));
       if (!response.ok) {
-        if (response.status === 409) setDraft(undefined);
-        throw new Error(payload.error ?? 'The shared setting could not be saved.');
+        if (response.status === 409 && !modelPatch) setDraft(undefined);
+        throw new Error(payload.error ?? 'The shared recipe could not be saved.');
       }
-      setDraft(undefined);
+      if (modelPatch) setModelDraft(undefined);
+      else setDraft(undefined);
     } catch (error) { setProblem(errorMessage(error)); }
     finally { editing.current = false; setSaving(false); }
   }
 
-  const editingFields = recipeFields.filter(item => presence?.editing.includes(item.key)).map(item => item.label);
+  const model = modelDraft?.value ?? recipe?.model;
+  const localTable = recipe?.task === 'tabular-classification' || recipe?.task === 'tabular-regression';
+  const shape = recipe && model ? inputShape({ task: recipe.task, model, columns: [], target: '' }) : [];
+  const spatial = recipe && (isDetection(recipe.task) ? 'detection' : isSegmentation(recipe.task) ? 'segmentation' : undefined);
+  const estimate = recipe && model && !localTable
+    ? inspectModel(model, shape, outputSize(recipe.task, recipe.labels), recipe.config.batchSize, spatial)
+    : undefined;
+  function changeModel(value: ModelSpec) {
+    const before = modelDraft?.before ?? recipe?.model;
+    if (before) setModelDraft(JSON.stringify(before) === JSON.stringify(value) ? undefined : { before, value });
+  }
+
+  const editingFields = recipeFields.filter(item => presence?.editing.includes(item.key)).map<string>(item => item.label);
+  if (presence?.editing.includes('model')) editingFields.push('Model architecture');
   return <section className="panel padding form-stack" aria-label="Shared recipe settings">
     <div className="section-title"><h3>{recipe?.name ?? 'Shared settings'}</h3><button className="button small" onClick={close}>Close settings</button></div>
     {presence && <small role="status" className="muted">
       {presence.active === 0 ? 'Only you are active' : `${presence.active} ${presence.active === 1 ? 'collaborator' : 'collaborators'} active`}
       {editingFields.length > 0 ? ` · Editing ${editingFields.join(', ')}` : ''}
     </small>}
-    {recipe && <form className="form-stack" onSubmit={event => { event.preventDefault(); void save(); }}>
+    {recipe && <form className="form-stack" onSubmit={event => { event.preventDefault(); void save('settings'); }}>
       <div className="field-grid">{recipeFields.map(({ key, label, min, max, step }) => <label className="field" key={key}>{label}
         <input type="number" min={min} max={max} step={step} required readOnly={role === 'viewer'} disabled={saving || Boolean(draft && draft.key !== key)}
           value={draft?.key === key ? draft.value : recipe.config[key]} onChange={event => setDraft({
@@ -114,6 +137,24 @@ function SharedSettings({ path, role, close }: { path: string; role: Role; close
         <button type="button" className="button" disabled={!draft || saving} onClick={() => setDraft(undefined)}>Discard edit</button>
       </div>}
     </form>}
+    {recipe && model && <details>
+      <summary>Model architecture</summary>
+      <fieldset className="layer-fieldset form-stack top-gap" aria-label="Shared model architecture" disabled={saving}>
+        <label>Model name<input value={model.name} maxLength={100} readOnly={role === 'viewer'}
+          onChange={event => changeModel({ ...model, name: event.target.value })} /></label>
+        {(recipe.task === 'image-classification' || recipe.task === 'image-multilabel') && !model.backbone && role !== 'viewer' &&
+          <NumberField label="Square input (px)" value={model.imageSize} min={16} max={160} update={imageSize => changeModel({ ...model, imageSize })} />}
+        {model.backbone && <small>Frozen backbone · {model.backbone}</small>}
+        {localTable && <small>Forge checks feature dimensions when you open the recipe with a dataset.</small>}
+        {estimate?.error && !isPose(recipe.task) && <p className="muted">{estimate.error}</p>}
+        <ModelLayerStack model={model} input={shape} steps={estimate?.steps}
+          onLayers={role === 'viewer' ? undefined : layers => changeModel({ ...model, layers })} />
+        {role !== 'viewer' && <div className="row-actions">
+          <button className="button primary" disabled={!modelDraft || !model.name.trim()} onClick={() => { void save('model'); }}>Save shared model</button>
+          <button className="button" disabled={!modelDraft} onClick={() => { setModelDraft(undefined); setProblem(''); }}>Discard model edits</button>
+        </div>}
+      </fieldset>
+    </details>}
     {problem && <small className="negative" role="alert">{problem}</small>}
   </section>;
 }
