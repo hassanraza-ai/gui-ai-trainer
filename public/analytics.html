@@ -8,16 +8,34 @@
 // Keep enhanced measurement listeners separate from the app's forms and content.
 const site = '/gui-ai-trainer/';
 const origin = 'https://hassanraza-ai.github.io';
+let started = false;
+function gtag() { window.dataLayer.push(arguments); }
 function start(event) {
   if (location.origin !== origin || event.origin !== origin || event.source !== parent ||
-      parent === window || parent !== top || event.data !== 'allow-analytics' ||
+      parent === window || parent !== top ||
+      !['analytics-default', 'analytics-accepted'].includes(event.data) ||
       ![site, site + 'index.html'].includes(parent.location.pathname)) return;
-  window.removeEventListener('message', start);
+  const accepted = event.data === 'analytics-accepted';
+  if (started) {
+    if (accepted) gtag('consent', 'update', { analytics_storage: 'granted' });
+    return;
+  }
+  started = true;
   const id = 'G-SHWY9FXZK6';
   window.dataLayer = [];
-  function gtag() { window.dataLayer.push(arguments); }
+  // The regional default takes precedence until a visitor accepts analytics cookies.
+  if (!accepted) {
+    gtag('consent', 'default', {
+      region: [
+        'AT', 'BE', 'BG', 'CH', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI',
+        'FR', 'GB', 'GR', 'HR', 'HU', 'IE', 'IS', 'IT', 'LI', 'LT', 'LU',
+        'LV', 'MT', 'NL', 'NO', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK'
+      ],
+      analytics_storage: 'denied'
+    });
+  }
   gtag('consent', 'default', {
-    analytics_storage: 'denied',
+    analytics_storage: 'granted',
     ad_storage: 'denied',
     ad_user_data: 'denied',
     ad_personalization: 'denied'

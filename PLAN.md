@@ -1350,7 +1350,7 @@ forja validate --project ./project.json
 - **Local-first:** datasets, models, and metrics stay in the browser by default.
 - **Local training:** users can train models without an account or a dataset upload.
 - **Explicit consent for cloud:** the Compute Bridge shows exactly what will be sent and where; default is off.
-- **Page measurement:** the GitHub Pages site uses cookieless Google Analytics by default. The Analytics control saves an opt-out across these sites in this browser. Ask before collecting additional usage events. Exclude dataset content, labels, file names, prompts, and model weights.
+- **Page measurement:** the GitHub Pages site uses Google Analytics with analytics cookies enabled by default and opt-in cookie settings for the EEA, UK and Switzerland. Advertising features are disabled. The Analytics control saves an opt-out across these sites in this browser. Ask before collecting additional usage events. Exclude dataset content, labels, file names, prompts, and model weights.
 - **Crash reports:** opt-in; scrub URLs and file paths; no screenshots by default.
 - **Data export/delete:** "Export all data" and "Delete all local data" in settings; deleting is immediate and verified.
 
