@@ -207,7 +207,7 @@ Teachable Machine has 1 and 3 partially, but not 2, 4, or 5. Roboflow has 1 and 
 
 | Persona | Context | Primary need | What Forge gives them |
 |---|---|---|---|
-| **Sam the Student** | High school / university, Chromebook or lab PC | Learn how training works, no install | Guided lessons, live curves, activation maps, exportable notebooks |
+| **Sam the Student** | Adult learner (18+) at university or in continuing education, Chromebook or lab PC | Learn how training works, no install | Guided lessons, live curves, activation maps, exportable notebooks |
 | **Dr. Reyes the Domain Expert** | Clinic / farm / workshop, has labeled data | A private classifier without sending data to the cloud | Local training, PII warnings, model card, ONNX export |
 | **Priya the Prototyper** | ML-adjacent engineer, rapid experiments | Fast baseline before writing PyTorch | Visual pipeline, hyperparameter search, "eject to Python" |
 | **The Classroom Teacher** | 30 students, shared devices, no accounts | Safe, reproducible assignments | Assignment links, sample datasets, no upload, reset button |
@@ -1350,7 +1350,7 @@ forja validate --project ./project.json
 - **Local-first:** datasets, models, and metrics stay in the browser by default.
 - **Local training:** users can train models without an account or a dataset upload.
 - **Explicit consent for cloud:** the Compute Bridge shows exactly what will be sent and where; default is off.
-- **Page measurement:** the GitHub Pages site uses Google Analytics with analytics cookies enabled by default and opt-in cookie settings for the EEA, UK and Switzerland. Advertising features are disabled. The Analytics control saves an opt-out across these sites in this browser. Ask before collecting additional usage events. Exclude dataset content, labels, file names, prompts, and model weights.
+- **Page measurement:** the GitHub Pages site uses Google Analytics with analytics cookies enabled by default and opt-in cookie settings for the EEA, UK and Switzerland. Advertising features are disabled. The hosted studio is intended for adults (18+). Microsoft Clarity measures clicks and scrolling with masked session replays and cookie storage disabled. Privacy & analytics in Settings saves an opt-out for both services across these sites in this browser. Ask before collecting additional usage events. Exclude dataset content, labels, file names, prompts, and model weights.
 - **Crash reports:** opt-in; scrub URLs and file paths; no screenshots by default.
 - **Data export/delete:** "Export all data" and "Delete all local data" in settings; deleting is immediate and verified.
 

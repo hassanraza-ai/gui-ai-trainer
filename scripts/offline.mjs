@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const root = 'dist';
 const index = join(root, 'index.html');
-const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' http: https:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'";
+const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://scripts.clarity.ms/0.8.82-beta/clarity.js; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' http: https:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'";
 const html = await readFile(index, 'utf8');
 await writeFile(index, html.replace('<head>', `<head>
     <meta http-equiv="Content-Security-Policy" content="${policy}" />

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createElement, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
   Activity, ArrowDownToLine, ArrowLeft, ArrowRight, Box, ChartNoAxesCombined, Check, ChevronDown, ChevronRight,
@@ -452,6 +452,7 @@ export function App() {
     </div></Modal>}
     {dialog === 'create' && <CreateDialog close={close} create={async item => { await ws.add(item); show('design'); log(`Created ${item.name}`, 'success'); }} />}
     {dialog === 'settings' && <Modal title="Workspace settings" close={close}><div className="form-stack"><label>Appearance<select value={theme} onChange={event => setTheme(event.target.value as Theme)}><option value="dark">Dark</option><option value="light">Light</option><option value="contrast">High contrast</option></select></label><p className="muted">Projects, datasets, and trained models are stored in this browser profile.</p>
+      {createElement('privacy-settings')}
       <StorageSettings canClear={!training.context && !building && !importStatus} canExport={!training.context && !building && !importStatus && ws.saveState === 'saved'}
         clear={() => { close(); setClearData(true); }} log={log} />
     </div></Modal>}
@@ -467,6 +468,7 @@ export function App() {
     {dialog === 'help' && <Modal title="Keyboard shortcuts" close={close}><dl className="shortcuts"><div><dt>Search commands</dt><dd><kbd>Ctrl / ⌘ K</kbd></dd></div><div><dt>Undo or redo edits</dt><dd><kbd>Ctrl / ⌘ Z</kbd> <kbd>Shift</kbd></dd></div><div><dt>Switch editor modes</dt><dd><kbd>1 – 6</kbd></dd></div><div><dt>Start training</dt><dd><kbd>R</kbd></dd></div><div><dt>Pause or resume training</dt><dd><kbd>Space</kbd></dd></div><div><dt>Show shortcuts</dt><dd><kbd>?</kbd></dd></div></dl></Modal>}
     {(dialog === 'guide' || dialog === 'glossary' || dialog === 'privacy' || dialog === 'terms') && <Modal title={helpPages[dialog].title} close={close}>
       <p className="muted">{helpPages[dialog].description}</p>
+      {dialog === 'privacy' && createElement('privacy-settings')}
       <div className="flow-stack top-gap">{helpPages[dialog].sections.map(([heading, body]) => <section className="help-section" key={heading}><h3>{heading}</h3><p>{body}</p></section>)}</div>
     </Modal>}
     {dialog === 'lessons' && <Suspense fallback={<p role="status">Opening guided lessons…</p>}>

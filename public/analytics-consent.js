@@ -5,59 +5,119 @@
 
   const host = document.createElement('div');
   const root = host.attachShadow({ mode: 'open' });
+  host.style.display = 'contents';
   root.innerHTML = `
     <style>
-      :host { all: initial; position: fixed; bottom: max(6px, env(safe-area-inset-bottom));
-        left: 6px; z-index: 2147483646; font: 14px/1.45 system-ui, sans-serif; color: #f8fafc }
-      button, section { background: #172535; color: inherit; border: 1px solid #8795a5; border-radius: 9px }
-      button { cursor: pointer; font: inherit; padding: 8px 11px }
+      dialog { box-sizing: border-box; width: min(24rem, 92vw); max-height: 88dvh; overflow: auto;
+        padding: 20px; background: #172535; color: #f8fafc; border: 1px solid #8795a5;
+        border-radius: 12px; font: 14px/1.5 system-ui, sans-serif; box-shadow: 0 5px 24px #0004 }
+      dialog::backdrop { background: #06132180 }
+      header { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+      strong { font-size: 17px }
+      button { cursor: pointer; background: transparent; color: inherit; border: 1px solid #8795a5;
+        border-radius: 8px; font: inherit; padding: 8px 11px; margin-block: 3px }
       button:hover, button:focus-visible { background: #344d68; outline: 2px solid #6ee7dc }
-      #toggle { font-size: 12px; padding: 4px 9px }
-      section { position: absolute; bottom: 36px; left: 0; padding: 16px; overflow: auto;
-        width: min(320px, 100vw - 50px); max-height: calc(100dvh - 90px); box-shadow: 0 5px 24px #0004 }
-      p { margin: 9px 0 }
+      #close { font-size: 22px; line-height: 1; border: none }
+      p { margin: 10px 0 }
       a { color: #91e8e3 }
     </style>
-    <button id="toggle" aria-expanded="false" aria-controls="choices">Analytics</button>
-    <section id="choices" aria-label="Analytics preferences" hidden>
-      <strong>Google Analytics</strong>
-      <p>We count visits and use analytics cookies to recognize returning browsers
-      where enabled. Google receives the page path, device information and IP address.
-      Advertising features are disabled.</p>
-      <p id="status">Your choice applies across these GitHub Pages sites in this browser.
-      Turning analytics off clears analytics cookies and stops future measurement.</p>
-      <p><a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noreferrer">How Google uses data</a></p>
+    <dialog aria-labelledby="heading">
+      <header><strong id="heading">Privacy &amp; analytics</strong>
+        <button type="button" id="close" aria-label="Close privacy settings">×</button>
+      </header>
+      <b id="state" role="status"></b>
+      <p>Google Analytics counts visits and uses analytics cookies where enabled.
+      Google receives the page path, device information and IP address. Advertising is off.</p>
+      <p>Microsoft Clarity records masked interactions, including clicks and scrolling,
+      to produce heatmaps and session replays.</p>
+      <p id="status">Turning analytics off stops future measurement and clears analytics cookies
+      across these GitHub Pages sites in this browser.</p>
+      <p><a id="privacy" target="_blank" rel="noreferrer">Google privacy</a> · <a id="microsoft" target="_blank" rel="noreferrer">Microsoft privacy</a></p>
+      <button id="action" autofocus>Turn off</button>
       <button id="cookies" hidden>Allow analytics cookies</button>
-      <button id="action">Turn off</button>
-    </section>`;
+    </dialog>`;
+  root.getElementById('privacy').href = 'https://policies.google.com/technologies/partner-sites';
+  root.getElementById('microsoft').href = 'https://privacy.microsoft.com/privacystatement';
   document.body.append(host);
 
   const key = 'pages.analytics.disabled';
-  const toggle = root.getElementById('toggle');
-  const choices = root.getElementById('choices');
+  const state = root.getElementById('state');
+  const choices = root.querySelector('dialog');
   const action = root.getElementById('action');
   const cookies = root.getElementById('cookies');
   const status = root.getElementById('status');
   const privateMode = navigator.globalPrivacyControl === true || navigator.doNotTrack === '1';
   let frame;
 
-  function show(open) {
-    if (open) {
-      cookies.hidden = !frame || document.cookie.split('; ').some(item => item.startsWith('_ga_SHWY9FXZK6='));
+  // The trigger follows the app's own menus and survives component re-renders.
+  customElements.define('privacy-settings', class extends HTMLElement {
+    constructor() {
+      super();
+      const control = this.attachShadow({ mode: 'open' });
+      control.innerHTML = `
+        <style>
+          :host { display: inline-block; vertical-align: middle }
+          button { font: inherit; font-size: 0.825rem; line-height: 1.5; font-weight: 500;
+            cursor: pointer; color: inherit; background: transparent; border: 0; padding: 5px 0;
+            text-decoration: underline; text-underline-offset: 3px }
+          button:hover { text-decoration-thickness: 2px }
+          button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px }
+        </style>
+        <button type="button" aria-haspopup="dialog">Privacy &amp; analytics</button>`;
+      control.querySelector('button').onclick = () => {
+        cookies.hidden = !frame || document.cookie.split('; ').some(item => item.startsWith('_ga_SHWY9FXZK6='));
+        choices.showModal();
+      };
     }
-    choices.hidden = !open;
-    toggle.setAttribute('aria-expanded', String(open));
-    if (!open) toggle.focus();
-    else if (!action.hidden) action.focus();
+  });
+  root.getElementById('close').onclick = () => choices.close();
+  choices.addEventListener('keydown', event => event.stopPropagation());
+
+  // Avoid recording imported links, query parameters or private sharing fragments.
+  function safeForReplay() {
+    return !location.search && !/[=?&]/.test(location.hash);
   }
-  toggle.onclick = () => show(choices.hidden);
-  root.addEventListener('keydown', event => {
-    if (event.key === 'Escape') show(false);
+
+  // Load Microsoft's versioned runtime with CORS for cross-origin isolated pages.
+  // Set strict masking and disable cookie storage before the first snapshot.
+  let clarityScript;
+  let replayActive = false;
+
+  function startClarity() {
+    if (!frame || !safeForReplay() || replayActive) return;
+    if (typeof window.clarity === 'function') {
+      document.body.setAttribute('data-clarity-mask', 'true');
+      window.clarity('start', {
+        projectId: 'zrx0ml1gmb', upload: 'https://s.clarity.ms/collect',
+        track: false, content: false, cookies: []
+      });
+      window.clarity('consentv2', { ad_Storage: 'denied', analytics_Storage: 'denied' });
+      replayActive = true;
+      return;
+    }
+    if (clarityScript) return;
+    clarityScript = document.createElement('script');
+    clarityScript.async = true;
+    clarityScript.crossOrigin = 'anonymous';
+    clarityScript.referrerPolicy = 'no-referrer';
+    clarityScript.integrity = 'sha384-EulskTG3VlE3QzDhQL3lKPrNbRmMMysRAVap3AGoXRZ+qHqYnkrYPzoTiIB0VKOi';
+    clarityScript.src = 'https://scripts.clarity.ms/0.8.82-beta/clarity.js';
+    clarityScript.onload = startClarity;
+    document.head.append(clarityScript);
+  }
+
+  function stopClarity() {
+    if (replayActive) window.clarity('stop');
+    replayActive = false;
+  }
+
+  window.addEventListener('hashchange', () => {
+    if (!safeForReplay()) stopClarity();
   });
 
   function clearAnalyticsCookies() {
     if (!navigator.cookieEnabled) return;
-    for (const name of ['_ga', '_ga_SHWY9FXZK6']) {
+    for (const name of ['_ga', '_ga_SHWY9FXZK6', '_clck', '_clsk']) {
       document.cookie = name + '=; Max-Age=0; Path=/; Secure; Domain=' + location.hostname;
     }
   }
@@ -74,7 +134,9 @@
       };
       frame = visit;
       root.append(visit);
+      startClarity();
     } else if (!enabled) {
+      stopClarity();
       frame?.remove();
       frame = null;
       cookies.hidden = true;
@@ -82,7 +144,7 @@
     } else if (accepted) {
       frame.contentWindow.postMessage('analytics-accepted', location.origin);
     }
-    toggle.textContent = enabled ? 'Analytics on' : 'Analytics off';
+    state.textContent = enabled ? 'Analytics on' : 'Analytics off';
     action.textContent = enabled ? 'Turn off' : 'Turn on with analytics cookies';
   }
 
@@ -110,7 +172,7 @@
       return;
     }
     sync();
-    show(false);
+    choices.close();
   }
   action.onclick = () => choose(!frame);
   cookies.onclick = () => choose(true);

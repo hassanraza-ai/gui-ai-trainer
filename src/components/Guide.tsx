@@ -52,6 +52,7 @@ export const helpPages = {
     description: 'How Forge handles workspace data.',
     sections: [
       ['Local workspace', 'Projects, images, table rows, and checkpoints are stored in the current browser profile. The local workflow trains on this device and creates backups here.'],
+      ['Hosted analytics', 'Forge is for adults aged 18 and over. The GitHub Pages site uses Google Analytics for visits and Microsoft Clarity for masked replays and heatmaps. Advertising is disabled. Use Privacy & analytics in Settings to turn both services off in this browser.'],
       ['Network access', 'The site host receives normal requests for application files. Image URLs and dataset imports contact their hosts. When you choose a remote training or publishing option, Forge shows what data or artifacts the provider will receive. Shared recipes reveal their settings and label names to recipients.'],
       ['Permissions and retention', 'Camera and microphone access starts when you use the corresponding capture or live prediction tool. Deleting a project removes its local record and checkpoints. Clearing site data removes the remaining local workspace and cached application files.'],
     ],
