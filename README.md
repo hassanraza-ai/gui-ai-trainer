@@ -208,4 +208,4 @@ The browser tests serve the built app from `/gui-ai-trainer/`, the same prefix u
 
 ## License
 
-MIT + NO CLAUDE License (MITNC-1.0) (LicenseRef-MITNC-1.0) for the application. The five demos generate synthetic examples and do not fetch third-party datasets. You control the rights to your own datasets and exports.
+Apache-2.0 + NO CLAUDE (see LICENSE) for the application. The five demos generate synthetic examples and do not fetch third-party datasets. You control the rights to your own datasets and exports.
