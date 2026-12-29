@@ -73,6 +73,8 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
   const [order, setOrder] = useState('confident');
   const [labelSort, setLabelSort] = useState<'name' | 'recall' | 'support'>('name');
   const [busy, setBusy] = useState('');
+  const [noise, setNoise] = useState(0.1);
+  const [challenge, setChallenge] = useState<{ key: string; report: FeatureImportance }>();
   const [importance, setImportance] = useState<{ key: string; report: FeatureImportance }>();
   const worker = useRef<Worker | null>(null);
   const run = runs.find(item => item.id === selected) ?? runs[0];
@@ -103,13 +105,15 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
   const best = run?.bestEpoch ?? run?.checkpoint;
 
   const importanceKey = run && `${run.id}/${best}/${run.datasetHash}`;
+  const result = importanceKey && challenge?.key === importanceKey ? challenge.report : undefined;
   const explanation = importanceKey && importance?.key === importanceKey ? importance.report : undefined;
 
   useEffect(() => () => { worker.current?.terminate(); }, []);
 
-  async function explainTable() {
+  async function explainTable(amount?: number) {
     if (busy || !run || !importanceKey) return;
-    setImportance(undefined);
+    if (amount === undefined) setImportance(undefined);
+    else setChallenge(undefined);
     setBusy('Loading checkpoint…');
     let instance: Worker | undefined;
     try {
@@ -125,9 +129,10 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
           if (data.type === 'error') reject(new Error(data.message));
         };
         instance!.onerror = event => reject(new Error(event.message || 'Feature importance worker stopped.'));
-        askWorker(instance!, { type: 'importance', project, run, checkpoint });
+        askWorker(instance!, { type: 'importance', project, run, checkpoint, noise: amount });
       });
-      setImportance({ key: importanceKey, report });
+      if (amount === undefined) setImportance({ key: importanceKey, report });
+      else setChallenge({ key: importanceKey, report });
     } catch (error) { log(errorMessage(error), 'error'); }
     finally { instance?.terminate(); worker.current = null; setBusy(''); }
   }
@@ -203,6 +208,21 @@ export default function EvaluateStudio({ project, update, log, next, train }: { 
       {run.preprocess?.kind === 'table' && <Suspense fallback={<p role="status">Opening loss landscape…</p>}>
         <LossLandscape key={`${run.id}:${best}`} project={project} run={run} />
       </Suspense>}
+      {run.preprocess?.kind === 'table' && <section className="panel padding form-stack" aria-label="Robustness check">
+        <h2>Robustness check</h2>
+        <p className="muted">Compare the same checkpoint on up to 64 validation rows before and after adding seeded numeric noise. Labels and categories stay fixed.</p>
+        {run.preprocess.features.some(feature => feature.kind === 'number') ? <>
+          <label>Noise range<select value={noise} disabled={!!busy} onChange={event => { setNoise(Number(event.target.value)); setChallenge(undefined); }}>
+            {[0.05, 0.1, 0.25, 0.5].map(value => <option value={value} key={value}>±{value * 100}% of training scale</option>)}
+          </select></label>
+          <button className="button small" disabled={!!busy} onClick={() => { void explainTable(noise); }}>Test numeric noise</button>
+          {result?.stress && <div className="notice" role="status">
+            <strong>{isReg ? 'MAE' : 'Accuracy'} · {isReg ? fixed(result.baseline) : percent(result.baseline)} → {isReg ? fixed(result.stress.score) : percent(result.stress.score)}</strong>
+            <p>Change · {isReg ? fixed(result.stress.score - result.baseline) : fixed(100 * (result.stress.score - result.baseline)) + ' percentage points'}</p>
+            <small>{result.samples} validation rows · ±{result.stress.amount * 100}% · seed {result.stress.seed}</small>
+          </div>}
+        </> : <p>Add numeric features to a new run to test numeric noise.</p>}
+      </section>}
       {run.preprocess?.kind === 'table' && <section className="panel padding form-stack" aria-label="Feature importance">
         <div className="section-title"><div><h2>Feature importance</h2><p>Measure how each shuffled column affects this checkpoint on validation rows.</p></div></div>
         <button className="button small" disabled={!!busy || !project.samples.some(sample => sample.split === 'val' && !sample.excluded)}
