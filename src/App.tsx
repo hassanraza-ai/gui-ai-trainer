@@ -11,6 +11,7 @@ import { Guide, helpPages } from './components/Guide';
 import { useTrainingSession } from './ml/session';
 import { projectFromTemplate, templates, type Template } from './data/templates';
 
+const FileInspector = lazy(() => import('./components/FileInspector'));
 const DataStudio = lazy(() => import('./components/DataStudio'));
 const ModelBuilder = lazy(() => import('./components/ModelBuilder'));
 const TrainStudio = lazy(() => import('./components/TrainStudio'));
@@ -145,7 +146,7 @@ export function App() {
     const saved = localStorage.getItem('forge-theme');
     return saved === 'light' || saved === 'contrast' ? saved : 'dark';
   });
-  const [dialog, setDialog] = useState<'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | 'team' | 'marketplace' | 'classroom' | 'lessons' | keyof typeof helpPages | null>(null);
+  const [dialog, setDialog] = useState<'inspect-file' | 'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | 'team' | 'marketplace' | 'classroom' | 'lessons' | keyof typeof helpPages | null>(null);
   const [query, setQuery] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -280,6 +281,7 @@ export function App() {
     ...(teamsEnabled ? [{ name: 'Team workspaces', icon: FolderOpen, action: () => setDialog('team') }] : []),
     { name: 'Guided lessons', icon: CircleHelp, action: () => setDialog('lessons') },
     { name: 'Classroom', icon: Layers3, action: () => setDialog('classroom') },
+    { name: 'Inspect model file', icon: Box, action: () => setDialog('inspect-file') },
     { name: 'LoRA fine-tuning', icon: Text, action: () => setDialog('lora') },
     { name: 'Grid-world lab', icon: Grid2X2, action: () => setDialog('reinforcement') },
     { name: 'Forge extensions', icon: Box, action: () => setDialog('extensions') },
@@ -397,6 +399,7 @@ export function App() {
         {marketplaceEnabled && <button className="text-button" onClick={() => setDialog('marketplace')}>Template marketplace</button>}
         {teamsEnabled && <button className="text-button" onClick={() => setDialog('team')}>Team workspaces</button>}
         <button className="text-button" onClick={() => setDialog('classroom')}>Classroom</button>
+        <button className="text-button" onClick={() => setDialog('inspect-file')}>Inspect model file</button>
         <button className="text-button" onClick={() => setDialog('lora')}>LoRA fine-tuning</button>
         <button className="text-button" onClick={() => setDialog('lessons')}>Guided lessons</button>
         <button className="text-button" onClick={() => setDialog('guide')}>Guide</button>
@@ -487,6 +490,7 @@ export function App() {
         show('design');
       }} />
     </Suspense>}
+    {dialog === 'inspect-file' && <Suspense fallback={<p role="status">Opening inspector…</p>}><FileInspector close={close} /></Suspense>}
     {dialog === 'lora' && <Suspense fallback={<p role="status">Opening LoRA fine-tuning…</p>}>
       <LoraLab close={close} />
     </Suspense>}
