@@ -7,7 +7,7 @@ import { imageModels, makePresetModel, tableModels } from '../data/templates';
 import { backbones, backboneNames } from '../ml/backbones';
 import { readRow } from '../data/dataset';
 import { fitTable } from '../ml/preprocess';
-import { graphError, headActivation, inputShape, memoryLimit, projectModelInfo } from '../ml/spec';
+import { graphError, headActivation, inputShape, layerNames, memoryLimit, projectModelInfo } from '../ml/spec';
 
 const Pipeline = lazy(() => import('./Pipeline'));
 const shapes = (values: number[]) => values.join(' × ');
@@ -49,6 +49,8 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
   const outputs = outputSize(project.task, project.labels);
   const profiles = pose ? [{ id: 'pose', name: 'MobileNetV3 pose head', description: 'Frozen spatial features with a trainable landmark coordinate head' }] : segmentation ? [{ id: 'segmentation', name: 'MobileNetV3 mask decoder', description: 'A trainable mask decoder on two frozen MobileNetV3 feature scales' }] : detection ? [{ id: 'detector', name: 'MobileNetV3 spatial detector', description: 'Frozen spatial MobileNetV3 features with a trainable detection head' }] : image ? imageModels : text ? [{ id: 'text', name: 'MiniLM classifier head', description: 'Frozen MiniLM sentence embeddings with an editable classifier head' }] :
     isAudio(project.task) ? [{ id: 'audio', name: 'Spectrogram CNN', description: 'A 32 × 64 log-mel spectrogram from a 1-second mono clip' }] : tableModels;
+  const costs = info.steps.map((step, i) => ({ ...step, title: `${i + 1} · ${layerNames[step.layer.type]}${step.layer.disabled ? ' (off)' : ''}` }));
+  const largest = costs.filter(s => s.activationBytes).sort((a, b) => b.activationBytes! - a.activationBytes!)[0];
   const estimated = Math.min(100, 100 * info.memory / memoryLimit);
   const pipelineProblem = graphError(project.graph);
   return <div className="studio-grid">
@@ -85,6 +87,20 @@ export default function ModelBuilder({ project, update, navigate }: { project: P
         </dl>
         <div className="meter top-gap" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(estimated)} aria-label="Estimated training budget used"><span style={{ width: `${estimated}%`, minWidth: 3, background: estimated >= 100 ? 'var(--red)' : estimated >= 80 ? 'var(--accent)' : 'var(--green)' }} /></div>
         <small>Model and batch estimate, before backend overhead and input cache.</small>
+        <details className="top-gap"><summary>Layer costs</summary>
+          <div className="form-stack top-gap">
+            <small>Operations per example and float32 output memory per batch. Shared buffers and backend overhead can change actual use.</small>
+            {estimated >= 80 && <p className="notice">Near the training budget. Lower the batch size or reduce layer widths before training.</p>}
+            {largest && <small>Largest editable layer output · {largest.title} · {formatBytes(largest.activationBytes!)}</small>}
+            {[...costs, ...(!info.error ? [{ ...info.outputHead, title: 'Output head', error: undefined }] : [])].map(step =>
+              <div key={step.title} className="notice">
+                <strong>{step.title}</strong>
+                <p className="mono">{shapes(step.input)} → {step.output ? shapes(step.output) : '—'}</p>
+                {step.error ? <small className="negative">{step.error}</small> : step.params !== undefined &&
+                  <small>{step.params.toLocaleString()} parameters · {step.operations?.toLocaleString()} ops · {formatBytes(step.activationBytes ?? 0)}</small>}
+              </div>)}
+          </div>
+        </details>
         {(info.error || featureError || pipelineProblem) && <p className="negative top-gap" role="status">{info.error || featureError || pipelineProblem}</p>}
         <button className="button primary top-gap" onClick={() => navigate('train')}>Training settings <ArrowRight size={16} /></button>
       </section>
