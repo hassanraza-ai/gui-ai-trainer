@@ -342,6 +342,11 @@ scope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
       stopped = true;
       releasePause();
       break;
+    case 'parity':
+      void import('./check-portable').then(({ checkPortable }) => checkPortable(request.run, request.checkpoint))
+        .then(report => send({ type: 'parity', report }))
+        .catch(error => send({ type: 'error', message: errorMessage(error) }));
+      break;
     case 'importance':
       void import('./importance').then(({ featureImportance }) => featureImportance(
         request.project, request.run, request.checkpoint, message => send({ type: 'progress', message }), request.noise,
