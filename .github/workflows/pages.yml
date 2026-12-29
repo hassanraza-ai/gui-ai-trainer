@@ -173,16 +173,13 @@ jobs:
       - run: python tests/check_gradio_export.py "$FORGE_GRADIO_FIXTURES"
 
   edge-conversion:
-    name: Convert and run ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
+    # Native Core ML predictions run separately in coreml.yml.
+    name: Verify ${{ matrix.target }} export on Linux
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: tflite
-            runner: ubuntu-latest
-          - target: coreml
-            runner: macos-26
+        target: [tflite, coreml]
     env:
       FORGE_EDGE_TARGET: ${{ matrix.target }}
       FORGE_EDGE_FIXTURES: test-results/edge
@@ -201,21 +198,22 @@ jobs:
           python-version: '3.12'
       - run: npm ci
       - run: npm test
+      - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.0
       - if: matrix.target == 'tflite'
-        run: |
-          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.0
-          python -m pip install 'numpy<2' tensorflow-cpu==2.19.1 safetensors
+        run: python -m pip install 'numpy<2' tensorflow-cpu==2.19.1 safetensors
       - if: matrix.target == 'coreml'
-        run: python -m pip install 'numpy<2' torch==2.7.0 coremltools==9.0 safetensors
+        run: python -m pip install 'numpy<2' coremltools==9.0 safetensors
       - run: python tests/check_edge_exports.py "$FORGE_EDGE_FIXTURES" "$FORGE_EDGE_TARGET"
 
   deploy:
-    needs: [verify, portable-models, compute-bridge, edge-conversion, gradio, team-workspaces]
+    needs: [verify, browser-smoke, portable-models, compute-bridge, edge-conversion, gradio, team-workspaces]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       pages: write
       id-token: write
+    outputs:
+      page_url: ${{ steps.deploy.outputs.page_url }}
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -223,3 +221,22 @@ jobs:
       - name: Publish
         id: deploy
         uses: actions/deploy-pages@v4
+
+  live-check:
+    name: Test Forge on the published Pages site
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e -- tests/forge2.spec.ts --retries=2
+        env:
+          FORGE_PAGES_URL: ${{ needs.deploy.outputs.page_url }}
