@@ -182,7 +182,7 @@ jobs:
           - target: tflite
             runner: ubuntu-latest
           - target: coreml
-            runner: macos-15
+            runner: macos-26
     env:
       FORGE_EDGE_TARGET: ${{ matrix.target }}
       FORGE_EDGE_FIXTURES: test-results/edge
