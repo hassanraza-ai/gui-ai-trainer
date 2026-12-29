@@ -66,3 +66,7 @@ Forge keeps the source in `.forja` backups and includes it in the ONNX and Tenso
 A signed manifest can register a tabular node with a `node` object containing `name`, the permission `register:node`, and a `module` exporting `transformFeatures(rows)`. The input and output contract is the same as for project-local code. Install **Clip extreme table features** from the curated catalog to try a built-in node. Select it in **Data → Tabular preprocessing → Advanced custom table transform**.
 
 Projects and checkpoints store the extension ID and exact release version. A restored project needs that same installed release to train or predict. Forge checks the publisher signature and revocation list before using an external node. An optional `forge` range such as `>=0.1 <0.2` sets an inclusive minimum and exclusive maximum for the compatible Forge version.
+
+## Forge 2.0 compatibility
+
+Extension API version 1 and project schema 1.0.0 are unchanged. The optional `forge` field refers to the application release. A publisher targeting the 2.0 series can use `">=2.0 <2.1"`. Test against each supported release before declaring a broader range. Reissue signed releases through the normal publishing process. Changing a signed manifest locally invalidates its signature.
