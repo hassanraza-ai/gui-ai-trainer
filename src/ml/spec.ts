@@ -87,11 +87,11 @@ export function inspectModel(model: ModelSpec, shape: number[], outputs: number,
   let params = 0;
   let operations = 0;
   let activations = elements(shape);
-  const steps: { layer: Layer; input: number[]; output?: number[]; params?: number; error?: string }[] = [];
+  const steps: { layer: Layer; input: number[]; output?: number[]; params?: number; operations?: number; activationBytes?: number; error?: string }[] = [];
   let error: string | undefined;
   for (const layer of model.layers) {
     if (layer.disabled) {
-      steps.push({ layer, input: current, output: current, params: 0 });
+      steps.push({ layer, input: current, output: current, params: 0, operations: 0, activationBytes: 0 });
       continue;
     }
     if (error) {
@@ -100,7 +100,7 @@ export function inspectModel(model: ModelSpec, shape: number[], outputs: number,
     }
     try {
       const next = applyLayer(current, layer);
-      steps.push({ layer, input: current, output: next.shape, params: next.params });
+      steps.push({ layer, input: current, output: next.shape, params: next.params, operations: next.operations, activationBytes: 4 * elements(next.shape) * batch });
       current = next.shape;
       params += next.params;
       operations += next.operations;
@@ -116,7 +116,10 @@ export function inspectModel(model: ModelSpec, shape: number[], outputs: number,
   } else if (!error && !spatial && current.length !== 1) error = 'Add Flatten or Global Average Pool before the output head.';
   if (!error && outputs < 1) error = 'Add labels in Data before training.';
   const head = spatial ? (current.at(-1)! + 1) * (spatial === 'detection' ? detectionChannels(outputs) : outputs + 1) : (elements(current) + 1) * Math.max(1, outputs);
-  return { steps, params: params + head, operations: operations + 2 * head * (spatial ? grid ** 2 : 1), memory: 4 * ((params + head) * 6 + activations * batch * 3), error };
+  const headOps = 2 * head * (spatial ? grid ** 2 : 1);
+  const headShape = spatial ? [grid, grid, spatial === 'detection' ? detectionChannels(outputs) : outputs + 1] : [outputs];
+  const outputHead = { input: current, output: headShape, params: head, operations: headOps, activationBytes: 4 * elements(headShape) * batch };
+  return { steps, outputHead, params: params + head, operations: operations + headOps, memory: 4 * ((params + head) * 6 + activations * batch * 3), error };
 }
 
 export const graphPorts: Record<GraphNode, { input: string[]; output: string; label: string }> = {
