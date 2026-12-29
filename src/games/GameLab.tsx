@@ -24,7 +24,7 @@ const presets = [{ kind: 'sky' }, { kind: 'road' }, starter, example] satisfies 
 const icons = [Send, CarFront, Flag, Gem];
 type Comparison = { method: Method; seed: number; score: number; count: number; random: number };
 const initial = { ...defaults, ...(matchMedia('(max-width: 650px)').matches || (navigator.hardwareConcurrency || 2) <= 4 ?
-  { lite: true, episodes: 400 } : {}) };
+  { lite: true, episodes: 800 } : {}) };
 
 export default function GameLab({ close }: { close: () => void }) {
   const [game, setGame] = useState<Game>(presets[0]);
@@ -171,7 +171,7 @@ export default function GameLab({ close }: { close: () => void }) {
             i => choose(paint(game, i, brush), true) : undefined}/></div>
           <div className="gl-readout"><b>{+frame.score.toFixed(2)} {unit(game)}</b>
             <span>Move {frame.tick}/{limit(game)}</span>
-            <span>{frame.end !== 'play' ? ({win:'Finished',loss:'Crashed',timeout:'Time up'})[frame.end] :
+            <span>{frame.end !== 'play' ? ({win:'Finished',loss:'Lost',timeout:'Time up'})[frame.end] :
               frame.last < 0 ? 'Start' : actions(game)[frame.last]}</span></div>
           {manual && <div className="row-actions">{actions(game).map((action,i) =>
             <button key={action} className="button primary" disabled={manual.end !== 'play'} onClick={() => {
@@ -210,13 +210,13 @@ export default function GameLab({ close }: { close: () => void }) {
           <p className="gl-hint">{methods[settings.method][1]}</p>
           <div className="gl-top">
             <label><input type="checkbox" checked={settings.lite} disabled={locked} onChange={e =>
-              tune({ lite: e.target.checked, episodes: e.target.checked ? 400 : 1200 })}/> Lite mode</label>
+              tune({ lite: e.target.checked, episodes: e.target.checked ? 800 : 1200 })}/> Lite mode</label>
             <small>{settings.episodes} episodes</small>
           </div>
           <details><summary>Training settings</summary>
             <div className="gl-options">
               <label>Practice episodes<select disabled={locked} value={settings.episodes} onChange={e => tune({episodes: +e.target.value})}>
-                {[...new Set([40, 200, 400, 1200, 2500, 5000, settings.episodes])].sort((a,b)=>a-b).map(n => <option key={n}>{n}</option>)}
+                {[...new Set([40, 200, 400, 800, 1200, 2500, 5000, settings.episodes])].sort((a,b)=>a-b).map(n => <option key={n}>{n}</option>)}
               </select></label>
               <label>Seed<input disabled={locked} type="number" value={settings.seed} min={0} max={999999}
                 onChange={e => tune({seed: Math.max(0, Math.min(999999, Math.floor(+e.target.value)))})}/></label>
