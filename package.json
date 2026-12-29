@@ -12,7 +12,7 @@
     "dev": "npm run fetch:models && vite",
     "build": "tsc --noEmit && npm run fetch:models && vite build && node scripts/offline.mjs",
     "preview": "vite preview",
-    "test": "vitest run --maxWorkers=1 tests/exports.test.ts tests/extension-runtime.test.ts tests/device.test.ts tests/compatibility.test.ts",
+    "test": "vitest run --maxWorkers=1 tests/exports.test.ts tests/extension-runtime.test.ts tests/device.test.ts tests/compatibility.test.ts tests/game.test.ts",
     "test:e2e": "playwright test --workers=1",
     "teams": "tsx services/team/server.ts",
     "test:teams": "tsx --test --test-concurrency=1 tests/team-service.test.ts tests/marketplace.test.ts",
