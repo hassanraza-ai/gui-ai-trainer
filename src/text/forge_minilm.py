@@ -17,7 +17,10 @@ class MiniLM:
         spec["truncation"] = {
             "direction": "Right", "max_length": 128, "strategy": "LongestFirst", "stride": 0,
         }
-        self.tokenizer = Tokenizer.from_str(json.dumps(spec))
+        configured = Tokenizer.from_str(json.dumps(spec))
+        # Tokenizers 1.x runs inference on a compiled copy. Legacy runtimes
+        # expose encode on the configured tokenizer itself.
+        self.tokenizer = configured.compile() if hasattr(configured, "compile") else configured
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
@@ -27,7 +30,7 @@ class MiniLM:
         text = text.replace("\r\n", "\n").replace("\r", "\n").strip().strip("\ufeff").strip()
         if not text or "\0" in text or len(text.encode("utf-16-le")) // 2 > 8000:
             raise ValueError("Enter 1–8,000 characters of plain text.")
-        tokens = np.asarray([self.tokenizer.encode(text).ids], dtype=np.int64)
+        tokens = np.asarray([list(self.tokenizer.encode(text).ids)], dtype=np.int64)
         vectors = self.session.run(["last_hidden_state"], {
             "input_ids": tokens, "attention_mask": np.ones_like(tokens), "token_type_ids": np.zeros_like(tokens),
         })[0]
