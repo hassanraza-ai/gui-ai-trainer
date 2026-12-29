@@ -3,7 +3,7 @@ import type { Checkpoint } from '../data/db';
 
 import type { ExternalWeight } from '../bridge/results';
 
-export type FeatureImportance = { baseline: number; samples: number; features: Array<{ name: string; change: number }> };
+export type FeatureImportance = { stress?: { score: number; amount: number; seed: number }; baseline: number; samples: number; features: Array<{ name: string; change: number }> };
 
 export type BoundaryReport = {
   x: string; y: string; rangeX: [number, number]; rangeY: [number, number]; steps: number; cells: number[];
@@ -19,7 +19,7 @@ export type WorkerRequest =
   | { type: 'train'; project: Project; run: Run; resume?: Checkpoint; initialWeights?: Checkpoint; mobile?: boolean }
   | { type: 'pause' | 'resume' | 'stop' }
   | { type: 'predict'; id: number; run: Run; input: Blob | Record<string, string>; checkpoint: Checkpoint; explainClass?: number }
-  | { type: 'importance'; project: Project; run: Run; checkpoint: Checkpoint }
+  | { type: 'importance'; noise?: number; project: Project; run: Run; checkpoint: Checkpoint }
   | { type: 'boundary'; run: Run; checkpoint: Checkpoint; x: string; y: string }
   | { type: 'landscape'; project: Project; run: Run; checkpoint: Checkpoint }
   | { type: 'score'; project: Project; run: Run; checkpoint: Checkpoint };
