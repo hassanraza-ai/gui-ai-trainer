@@ -14,6 +14,7 @@ export type LossLandscapeReport = { steps: number; radius: number; values: numbe
 export type Heatmap = { width: number; height: number; values: Float32Array };
 
 export type WorkerRequest =
+  | { type: 'parity'; run: Run; checkpoint: Checkpoint }
   | { type: 'configure'; baseUrl: string }
   | { type: 'import-weights'; run: Run; specs: ExternalWeight[]; weights: ArrayBuffer }
   | { type: 'train'; project: Project; run: Run; resume?: Checkpoint; initialWeights?: Checkpoint; mobile?: boolean }
@@ -25,6 +26,7 @@ export type WorkerRequest =
   | { type: 'score'; project: Project; run: Run; checkpoint: Checkpoint };
 
 export type WorkerResponse =
+  | { type: 'parity'; report: import('./parity').Parity }
   | { type: 'checkpoint'; checkpoint: Checkpoint }
   | { type: 'state'; status: 'running' | 'paused'; message: string; backend?: string; preprocess?: Preprocess }
   | { type: 'progress'; message: string; fraction?: number }
