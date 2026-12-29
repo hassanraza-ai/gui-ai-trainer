@@ -305,7 +305,7 @@ export function App() {
     <header className="topbar">
       <button className="wordmark" onClick={goHome} aria-label="Forge workspace"><span className="brand-icon"><img src={`${import.meta.env.BASE_URL}forge.svg`} alt="" /></span><strong>forge<span>.</span></strong></button>
       <div className="top-separator" />
-      {project ? <button className="project-switch" onClick={goHome} title="Back to your projects"><FolderOpen size={15} /><span>{project.name}</span><ChevronDown size={13} /></button> : <span className="top-caption">Training Studio</span>}
+      {project ? <button className="project-switch" onClick={goHome} title="Back to your projects"><FolderOpen size={15} /><span>{project.name}</span><ChevronDown size={13} /></button> : <span className="top-caption">Training Studio 2.0</span>}
       <div className="top-fill" />
       <button className="command-button" onClick={() => { setQuery(''); setDialog('palette'); }} aria-label="Search commands"><Command size={14} /><span>Search commands</span><kbd>Ctrl K</kbd></button>
       <button className="icon-button" aria-label="Help and keyboard shortcuts" onClick={() => setDialog('help')}><CircleHelp size={18} /></button>
