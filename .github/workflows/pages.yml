@@ -237,6 +237,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e -- tests/forge2.spec.ts --retries=2
+      - run: npm run test:e2e -- tests/forge2.spec.ts tests/games.spec.ts --retries=2
         env:
           FORGE_PAGES_URL: ${{ needs.deploy.outputs.page_url }}
