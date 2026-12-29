@@ -1,17 +1,18 @@
 import { datasetHealth, numberValue, readRow, seeded, shuffle } from '../data/dataset';
 import type { Checkpoint } from '../data/db';
 import type { Project, Run } from '../domain';
+import { perturb } from './stress';
 import { argmax } from './metrics';
 import { rowValues, tableTransformCode, tableVector } from './preprocess';
 import { loadModel, setBackend, tf } from './tensorflow';
 
-export async function featureImportance(project: Project, run: Run, checkpoint: Checkpoint, progress: (message: string) => void) {
+export async function featureImportance(project: Project, run: Run, checkpoint: Checkpoint, progress: (message: string) => void, noise?: number) {
   const preprocess = run.preprocess;
   if (preprocess?.kind !== 'table') throw new Error('This checkpoint does not use tabular inputs.');
   const validation = datasetHealth(project).labeled.filter(sample => sample.split === 'val');
   if (validation.length < 2) throw new Error('Add at least two validation rows to measure feature importance.');
   const random = seeded(run.config.seed);
-  const chosen = shuffle(validation, random).slice(0, 250);
+  const chosen = shuffle(validation, random).slice(0, noise === undefined ? 250 : Math.min(64, Math.max(2, Math.floor(32768 / preprocess.inputSize))));
   const rows: ReturnType<typeof rowValues>[] = [];
   for (const sample of chosen) rows.push(rowValues(project, await readRow(sample.hash)));
 
@@ -46,6 +47,13 @@ export async function featureImportance(project: Project, run: Run, checkpoint: 
 
   try {
     const baseline = await measure(rows);
+    if (noise !== undefined) {
+      if (!preprocess.features.some(feature => feature.kind === 'number')) throw new Error('Select a checkpoint with numeric input columns.');
+      progress('Testing perturbed validation rows…');
+      const score = await measure(rows.map(row => perturb(row, preprocess.features, noise, random)));
+      if (!Number.isFinite(score) || !Number.isFinite(baseline)) throw new Error('The model produced non-finite predictions.');
+      return { baseline, samples: rows.length, features: [], stress: { score, amount: noise, seed: run.config.seed } };
+    }
     const features: Array<{ name: string; change: number }> = [];
     for (const [index, feature] of preprocess.features.entries()) {
       progress(`Shuffling validation columns · ${index + 1}/${preprocess.features.length}`);
