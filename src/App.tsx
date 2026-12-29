@@ -2,7 +2,7 @@ import { createElement, lazy, Suspense, useEffect, useLayoutEffect, useMemo, use
 import type { FormEvent, ReactNode } from 'react';
 import {
   Activity, ArrowDownToLine, ArrowLeft, ArrowRight, Box, ChartNoAxesCombined, Check, ChevronDown, ChevronRight,
-  CircleHelp, Command, Database, FolderOpen, HardDrive, FileUp, House, Layers3, Menu, Moon, PanelLeftClose,
+  CircleHelp, Gamepad2, Command, Database, FolderOpen, HardDrive, FileUp, House, Layers3, Menu, Moon, PanelLeftClose,
   Play, Plus, Redo2, Shapes, Grid2X2, Tags, Flower2, Zap, AudioLines, ScanLine, Settings2, Sun, Terminal, Text, Undo2, X,
 } from 'lucide-react';
 import { createProject, errorMessage, formatBytes, modeLabels, taskNames, type Mode, type Project, type Task } from './domain';
@@ -11,6 +11,7 @@ import { Guide, helpPages } from './components/Guide';
 import { useTrainingSession } from './ml/session';
 import { projectFromTemplate, templates, type Template } from './data/templates';
 
+const GameLab = lazy(() => import('./games/GameLab'));
 const FileInspector = lazy(() => import('./components/FileInspector'));
 const DataStudio = lazy(() => import('./components/DataStudio'));
 const ModelBuilder = lazy(() => import('./components/ModelBuilder'));
@@ -146,7 +147,7 @@ export function App() {
     const saved = localStorage.getItem('forge-theme');
     return saved === 'light' || saved === 'contrast' ? saved : 'dark';
   });
-  const [dialog, setDialog] = useState<'inspect-file' | 'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | 'team' | 'marketplace' | 'classroom' | 'lessons' | keyof typeof helpPages | null>(null);
+  const [dialog, setDialog] = useState<'games' | 'inspect-file' | 'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | 'team' | 'marketplace' | 'classroom' | 'lessons' | keyof typeof helpPages | null>(location.hash === '#games' ? 'games' : null);
   const [query, setQuery] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -166,6 +167,7 @@ export function App() {
   const [recipe, setRecipe] = useState(() => location.hash.startsWith('#recipe=') ? location.hash.slice(8) : '');
   useEffect(() => {
     const changed = () => {
+      if (location.hash === '#games') setDialog('games');
       setRecipe(location.hash.startsWith('#recipe=') ? location.hash.slice(8) : '');
       setAssignment(location.hash.startsWith('#assignment=') ? location.hash.slice(12) : '');
     };
@@ -283,6 +285,7 @@ export function App() {
     { name: 'Classroom', icon: Layers3, action: () => setDialog('classroom') },
     { name: 'Inspect model file', icon: Box, action: () => setDialog('inspect-file') },
     { name: 'LoRA fine-tuning', icon: Text, action: () => setDialog('lora') },
+    { name: 'Game Lab', icon: Gamepad2, action: () => setDialog('games') },
     { name: 'Grid-world lab', icon: Grid2X2, action: () => setDialog('reinforcement') },
     { name: 'Forge extensions', icon: Box, action: () => setDialog('extensions') },
     { name: 'Workspace home', icon: House, action: () => { close(); goHome(); } },
@@ -356,6 +359,7 @@ export function App() {
           <p>Train, test and ship small AI models in your browser. Your data stays on this device.</p>
           <div className="row-actions">
             <button className="button primary" onClick={() => setDialog('create')} disabled={isBusy}><Plus size={18} /> New project <ArrowRight size={17} /></button>
+            <button className="button" onClick={() => setDialog('games')}><Gamepad2 size={18} /> Game Lab</button>
             <button className="button" disabled={isBusy || Boolean(importStatus || building)} onClick={() => importInput.current?.click()}><FileUp size={16} /> Import project</button>
             <button className="button" disabled={isBusy || Boolean(importStatus || building)} onClick={() => setDialog('hub')}>Import from Hugging Face</button>
             <button className="button" disabled={isBusy || Boolean(importStatus || building)} onClick={() => setDialog('github-import')}>Import a GitHub experiment</button>
@@ -493,6 +497,12 @@ export function App() {
     {dialog === 'inspect-file' && <Suspense fallback={<p role="status">Opening inspector…</p>}><FileInspector close={close} /></Suspense>}
     {dialog === 'lora' && <Suspense fallback={<p role="status">Opening LoRA fine-tuning…</p>}>
       <LoraLab close={close} />
+    </Suspense>}
+    {dialog === 'games' && <Suspense fallback={<p role="status">Opening Game Lab…</p>}>
+      <GameLab close={() => {
+        if (location.hash === '#games') history.replaceState(history.state, '', location.pathname + location.search);
+        close();
+      }} />
     </Suspense>}
     {dialog === 'reinforcement' && <Suspense fallback={<p role="status">Opening grid-world lab…</p>}>
       <ReinforcementLab close={close} />
