@@ -1,5 +1,7 @@
 """Encode text with Forge's pinned MiniLM ONNX model and WordPiece tokenizer."""
 
+import json
+
 import numpy as np
 
 
@@ -8,9 +10,14 @@ class MiniLM:
         import onnxruntime as ort
         from tokenizers import Tokenizer
 
-        self.tokenizer = Tokenizer.from_str(tokenizer)
-        self.tokenizer.no_padding()
-        self.tokenizer.enable_truncation(max_length=128)
+        # Configure the serialized tokenizer before loading it. The runtime
+        # encodes one unpadded example and supplies an all-ones attention mask.
+        spec = json.loads(tokenizer)
+        spec["padding"] = None
+        spec["truncation"] = {
+            "direction": "Right", "max_length": 128, "strategy": "LongestFirst", "stride": 0,
+        }
+        self.tokenizer = Tokenizer.from_str(json.dumps(spec))
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
