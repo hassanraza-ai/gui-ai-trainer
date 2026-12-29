@@ -1,8 +1,19 @@
-# Forge — GUI AI Trainer
+# Forge 2.0 — GUI AI Trainer
 
 Forge is a local-first studio for building, training, evaluating, and exporting small machine-learning models in a browser.
 
 **[Open Forge](https://hassanraza-ai.github.io/gui-ai-trainer/)** · **[Product and roadmap](PLAN.md)** · **[Release verification](docs/beta-verification.md)**
+
+## What to try in 2.0
+
+- **On an older laptop or phone**, open Flower classifier → Train → Ultra Lite. This chooses CPU, batch one, up to three epochs and pause when hidden. Lite allows up to four examples per batch and six epochs. Both preserve your architecture, examples and earlier runs. Use Undo to restore the previous settings. The original mobile training limits still apply.
+- **Hardware and benchmark** runs a short CPU probe in a dedicated worker. Download a local report to compare runs on the same device. Tracked tensors are sampled at epoch boundaries. They exclude the browser, other programs and some backend allocations. WebGPU API presence alone says little about training performance.
+- **Design → Layer costs** shows the input, output, parameter count, approximate operations and batch output memory at each layer. Check for large hidden layers before increasing the batch.
+- **Evaluate → Robustness check** tests numeric input changes on a fixed sample of up to 64 validation rows. Check accuracy for classifiers and mean absolute error for regression. Try different noise levels before opening the held-out test set.
+- **Inspect model file** is available from the workspace and search commands. The local inspector reads bounded metadata for ONNX, TensorFlow.js, Keras JSON, Safetensors, PEFT and Your Own AI JSON. It recognizes GGUF and TFLite headers and offers guidance for other containers. It never loads foreign code or follows external weight URLs. A recognized file may still need conversion or a separate runtime.
+- **Ship → Verify ONNX export** runs a tabular checkpoint and its generated export on the same three feature vectors. It compares TensorFlow.js CPU and ONNX Runtime Web with an absolute tolerance of 0.0001. Check real examples separately to validate preprocessing and generalization.
+
+[Modular release plan](docs/forge-2/README.md) · [Verification guide](docs/forge-2/verification.md)
 
 ## Train a first model
 
