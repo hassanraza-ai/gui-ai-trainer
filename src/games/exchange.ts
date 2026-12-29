@@ -80,7 +80,9 @@ export function parseFile(text: string): { game: Game; checkpoint?: Checkpoint }
 }
 
 export const gameFile = (game: Game) => JSON.stringify({ format: 'forge-game-1', game }, null, 2);
-export const agentFile = (cp: Checkpoint) => JSON.stringify({ format: 'forge-agent-1', ...cp });
+export function agentFile({ game, settings, count, values }: Checkpoint) {
+  return JSON.stringify({ format: 'forge-agent-1', game, settings, count, values });
+}
 export function controller(cp: Checkpoint) {
   const entries = cp.values.map(([key, row]) => [key, greedy(row)]);
   return [
