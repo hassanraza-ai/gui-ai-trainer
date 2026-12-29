@@ -40,6 +40,7 @@ export function useTrainingSession(write: Apply, log: Log) {
   const [context, setContext] = useState<{ projectId: string; runId: string; status: 'starting' | 'running' | 'paused' | 'stopping' }>();
   const [message, setMessage] = useState('');
   const [fraction, setFraction] = useState(0);
+  const [tensors, setTensors] = useState<{ runId: string; value: import('./device').TensorStats }>();
   const [backend, setBackend] = useState('');
   const [search, setSearch] = useState<SearchProgress>();
 
@@ -113,6 +114,8 @@ export function useTrainingSession(write: Apply, log: Log) {
       const initial = run;
       write(project.id, value => ({ ...value, runs: [initial, ...value.runs.filter(item => item.id !== initial.id)] }), false);
       setContext({ projectId: project.id, runId: run.id, status: 'starting' });
+      setTensors(undefined);
+      setBackend('');
       setMessage('Starting training worker…');
       setFraction((checkpoint?.epoch ?? 0) / run.config.epochs);
       activeWorker = newModelWorker();
@@ -131,6 +134,7 @@ export function useTrainingSession(write: Apply, log: Log) {
         } else if (data.type === 'restore') {
           patch(item => ({ ...item, checkpoint: data.epoch, metrics: data.metrics, bestEpoch: data.bestEpoch, preprocess: data.preprocess }));
         } else if (data.type === 'epoch') {
+          if (run && data.tensors) setTensors({ runId: run.id, value: data.tensors });
           patch(item => ({ ...item, checkpoint: data.metric.epoch, bestEpoch: data.bestEpoch, metrics: [...item.metrics.filter(metric => metric.epoch < data.metric.epoch), data.metric], predictions: data.predictions }));
           log(`Epoch ${data.metric.epoch} · loss ${data.metric.loss.toFixed(4)} · ${data.metric.samplesPerSecond.toFixed(0)} examples/s`);
         } else if (data.type === 'finish') {
@@ -217,7 +221,7 @@ export function useTrainingSession(write: Apply, log: Log) {
     return () => document.removeEventListener('visibilitychange', hidden);
   }, [context]);
 
-  return { context, message, fraction, backend, mobile, start, control, search, startSearch, stopSearch };
+  return { context, message, fraction, backend, tensors, mobile, start, control, search, startSearch, stopSearch };
 }
 
 export type TrainingSession = ReturnType<typeof useTrainingSession>;
