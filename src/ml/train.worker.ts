@@ -195,7 +195,8 @@ async function train({ project, run, resume: checkpoint, initialWeights, mobile 
         await db.checkpoints.put(saved);
         await db.checkpoints.where('runId').equals(run.id).and(item => !keep.has(item.epoch)).delete();
       });
-      send({ type: 'epoch', metric, bestEpoch, predictions: await predictions(model, scored.slice(0, 9), preprocess, shape, config.batchSize, run) });
+      const memory = tf.memory();
+      send({ type: 'epoch', tensors: { bytes: memory.numBytes, count: memory.numTensors, estimated: Boolean(memory.unreliable) }, metric, bestEpoch, predictions: await predictions(model, scored.slice(0, 9), preprocess, shape, config.batchSize, run) });
       if (config.patience > 0 && epoch - bestEpoch >= config.patience && samples.val.length) { reason = 'Stopped early because validation loss leveled off.'; break; }
       if (config.timeBudget && performance.now() - started >= config.timeBudget * 60_000) { reason = 'Training finished at the end of its time budget.'; break; }
     }
