@@ -9,6 +9,7 @@ import { graphError, memoryLimit, mobileTrainingError, projectModelInfo } from '
 import { MetricsChart } from './MetricsChart';
 import { NumberField } from './ModelBuilder';
 import { AssetImage } from './media';
+import { DevicePanel } from './DevicePanel';
 import { AutoML } from './AutoML';
 
 const ComputeBridge = lazy(() => import('./ComputeBridge'));
@@ -152,6 +153,8 @@ export default function TrainStudio({ project, update, log, training, next, data
       {run && !spatial && <SamplePredictions run={run} project={project} />}
     </div>
     <aside className="flow-stack">
+      <DevicePanel project={project} mobile={training.mobile} run={run} busy={Boolean(training.context || training.search)}
+        stats={training.tensors && training.tensors.runId === run?.id ? training.tensors.value : undefined} apply={writeConfig} />
       <section className="panel padding form-stack">
         <div className="section-title"><div><h2>Training settings</h2><p>Changes apply to the next run.</p></div><Cpu size={17} /></div>
         <div className="row-actions">{Object.entries(presets).map(([name, values]) => <button key={name} className="button small" title={`${values.epochs} epochs, batch ${values.batchSize}, learning rate ${values.learningRate}`} onClick={() => writeConfig(values)}>{name}</button>)}</div>
