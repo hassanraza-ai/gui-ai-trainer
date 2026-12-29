@@ -6,6 +6,8 @@ Forge is a local-first studio for building, training, evaluating, and exporting 
 
 ## What to try in 2.0
 
+- **[Open Game Lab](https://hassanraza-ai.github.io/gui-ai-trainer/#games)** to train a glider or car, paint a course or teach an agent your own rules. Compare Q-learning, SARSA and Monte Carlo, then [use your agent in JavaScript](docs/game-lab/README.md).
+
 - **On an older laptop or phone**, open Flower classifier → Train → Ultra Lite. This chooses CPU, batch one, up to three epochs and pause when hidden. Lite allows up to four examples per batch and six epochs. Both preserve your architecture, examples and earlier runs. Use Undo to restore the previous settings. The original mobile training limits still apply.
 - **Hardware and benchmark** runs a short CPU probe in a dedicated worker. Download a local report to compare runs on the same device. Tracked tensors are sampled at epoch boundaries. They exclude the browser, other programs and some backend allocations. WebGPU API presence alone says little about training performance.
 - **Design → Layer costs** shows the input, output, parameter count, approximate operations and batch output memory at each layer. Check for large hidden layers before increasing the batch.
