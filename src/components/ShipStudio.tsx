@@ -6,6 +6,7 @@ import { errorMessage, type Project } from '../domain';
 import { getRunCheckpoint } from '../ml/session';
 import { requiresCustomTransform } from '../ml/spec';
 import type { ExportType } from '../ml/exports';
+import { ParityCheck } from './ParityCheck';
 import { EdgeConversion } from './EdgeConversion';
 
 const ExtensionExport = lazy(() => import('./ExtensionExport'));
@@ -126,6 +127,7 @@ export default function ShipStudio({ project, update, log, train }: { project: P
         {run ? <><label>Export run<select value={run.id} onChange={event => setSelected(event.target.value)} disabled={Boolean(busy)}>{runs.map(item => <option key={item.id} value={item.id}>{item.name} · Epoch {item.bestEpoch ?? item.checkpoint}</option>)}</select></label>
           <small>{run.model.name} · {run.backend?.toUpperCase() ?? 'Backend unknown'}</small></> : <p className="muted">No checkpoint is available yet.</p>}
       </section>
+      {run && <ParityCheck key={run.id + "/" + (run.bestEpoch || run.checkpoint)} run={run} />}
       <section className="panel padding"><h2>What gets shared</h2><dl className="shortcuts top-gap">
         <div><dt>Model export</dt><dd>Learned weights</dd></div><div><dt>Project backup</dt><dd>Data and runs</dd></div><div><dt>Recipe link</dt><dd>Settings and label names</dd></div>
       </dl></section>
