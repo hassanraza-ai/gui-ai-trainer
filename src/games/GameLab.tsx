@@ -27,9 +27,9 @@ type Comparison = { method: Method; seed: number; score: number; count: number; 
 const initial = { ...defaults, ...(matchMedia('(max-width: 650px)').matches || (navigator.hardwareConcurrency || 2) <= 4 ?
   { lite: true, episodes: 800 } : {}) };
 
-export default function GameLab({ close }: { close: () => void }) {
+export default function GameLab({ close, vision }: { close: () => void; vision: () => void }) {
   const [classic, setClassic] = useState(false);
-  return classic ? <StepLab close={close} back={()=>setClassic(false)}/> : <Live close={close} classic={()=>setClassic(true)}/>;
+  return classic ? <StepLab close={close} back={()=>setClassic(false)}/> : <Live vision={vision} close={close} classic={()=>setClassic(true)}/>;
 }
 
 function StepLab({ close, back }: { close: () => void; back: () => void }) {
