@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbital Freight</title>
+<style>
+body{margin:0;background:#080f1a;color:#fff2cb;font:16px system-ui;padding:3vw}
+main{width:min(760px,calc(100vw - 390px))}
+canvas{width:100%;border-radius:14px;box-shadow:0 0 0 1px #234057;touch-action:none}
+header{display:flex;justify-content:space-between;gap:20px;align-items:center}
+h1{font-size:1.5rem}p{color:#b4cee5}
+button{padding:12px 24px;background:#24445a;color:white;border:none;border-radius:8px;touch-action:none}
+@media(max-width:730px){main{width:94vw;padding-bottom:360px}}
+</style></head><body>
+<main><header><h1>Orbital Freight</h1><strong>Score <span id="score">0</span></strong></header>
+<canvas width="640" height="400" aria-label="Catch falling power cells"></canvas>
+<p>Catch amber cells with the collector. Each catch earns a point. Each miss costs one. Hold the arrow keys or buttons below.</p>
+<button id="left">← Left</button> <button id="right">Right →</button></main>
+<script>
+(()=>{
+const g=document.querySelector('canvas').getContext('2d');
+let x=320,y=-12,p=115,points=0,held=0,clock=0;
+addEventListener('keydown',e=>{if(e.code==='ArrowLeft')held=-1;if(e.code==='ArrowRight')held=1;});
+addEventListener('keyup',e=>{if(['ArrowLeft','ArrowRight'].includes(e.code))held=0;});
+for(const side of ['left','right']){
+ const b=document.getElementById(side);
+ b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);held=side==='left'?-1:1;};
+ b.onlostpointercapture=()=>held=0;
+}
+function draw(t){
+ const dt=Math.min(.04,(t-clock)/1000);clock=t;
+ x=Math.min(578,Math.max(62,x+held*295*dt));y+=146*dt;
+ if(y>343){ points+=Math.abs(x-p)<70?1:-1;document.getElementById('score').textContent=points;y=-12;p=38+Math.random()*564; }
+ g.fillStyle='#101d35';g.fillRect(0,0,640,400);
+ for(let i=0;i<120;i++){g.fillStyle='#38567a';g.fillRect(i*113%640,i*i*67%400,2,2);}
+ g.fillStyle='#ffb33544';g.beginPath();g.arc(p,y,33,0,Math.PI*2);g.fill();
+ g.fillStyle='#ffc04a';g.beginPath();g.arc(p,y,21,0,Math.PI*2);g.fill();
+ g.fillStyle='#ffeaaf';g.fillRect(p-6,y-10,12,20);
+ g.fillStyle='#64edd0';g.fillRect(x-60,342,120,20);
+ g.fillStyle='#27838d';g.fillRect(x-48,362,96,10);g.fillStyle='#b1faff';g.fillRect(x-60,342,120,5);
+ requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+})();
+</script></body></html>
