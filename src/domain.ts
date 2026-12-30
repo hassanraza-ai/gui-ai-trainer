@@ -1,5 +1,5 @@
 export const SCHEMA_VERSION = '1.0.0';
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '3.0.0';
 
 export type Task = 'image-classification' | 'image-multilabel' | 'tabular-classification' | 'tabular-regression' | 'audio-classification' | 'keyword-spotting' | 'text-classification' | 'object-detection' | 'image-segmentation' | 'image-pose';
 export const backboneIds = ['mobilenet-v3-small', 'efficientnet-lite0'] as const;
