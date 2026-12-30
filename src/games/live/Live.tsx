@@ -6,6 +6,7 @@ import { evaluate, readBrain, saveBrain, spawn, bearing, target, type Move, type
 import { renderer } from './render';
 import { Session, type Mode } from './session';
 import Connect from './Connect';
+import starters from '../../vision/starters.json';
 import './live.css';
 
 const titles={ circuit:'Apex Circuit', reactor:'Reactor' };
@@ -16,7 +17,7 @@ function Cover({game}:{game:Sport}) {
   return <canvas width="800" height="450" aria-hidden="true" ref={canvas}/>;
 }
 
-export default function Live({close,classic}:{close:()=>void;classic:()=>void}) {
+export default function Live({close,classic,vision}:{close:()=>void;classic:()=>void;vision:()=>void}) {
   const [games,setGames]=useState(()=>({circuit:new Session('circuit'),reactor:new Session('reactor')}));
   const [choice,select]=useState<Sport|'connect'>('circuit');
   const [lite,setLite]=useState(()=>matchMedia('(max-width: 680px)').matches || (navigator.hardwareConcurrency||2)<=4);
@@ -124,6 +125,7 @@ export default function Live({close,classic}:{close:()=>void;classic:()=>void}) 
   const two=car?Math.round(m.offset)+' px':m.vy<0?'Up':'Down';
   return <Modal title="Game Lab" close={close}>
     <div className="live">
+      <div className="live-row"><b>Live library · Forge 3.0</b><button className="button small" onClick={vision}>Vision Trainer &amp; more games</button></div>
       <div className="live-library">
         {(['circuit','reactor'] as const).map(g=><button key={g} data-initial-focus={g==='circuit'?'true':undefined} aria-pressed={choice===g} aria-label={titles[g]} onClick={()=>choose(g)}>
           <Cover game={g}/><span><b>{titles[g]}</b><small>{g==='circuit'?'Time trial':'Brick arena'}</small></span></button>)}
@@ -191,6 +193,12 @@ export default function Live({close,classic}:{close:()=>void;classic:()=>void}) 
       {error && <p role="alert">{error}</p>}
       <div className="live-row live-files">
         <div className="row-actions">
+          <button className="button small" disabled={busy||!!s.brain.size} onClick={()=>{
+            const next=new Session(game);
+            Object.assign(next,readBrain(JSON.stringify(starters.live[game]),game));
+            next.evaluation=evaluate(game,next.brain);
+            next.take('watch');setGames({...games,[game]:next});
+          }}>Play trained starter</button>
           <button className="button small" disabled={busy||!s.brain.size} onClick={()=>download(saveBrain(game,s.brain,s.rounds,s.method),game+'.live.json','application/json')}><Download size={15}/>Save AI</button>
           <input hidden disabled={busy} type="file" accept=".json" aria-label="Live agent file" ref={input} onChange={async e=>{
             const file=e.target.files?.[0];e.target.value='';if(!file)return;
@@ -209,7 +217,7 @@ export default function Live({close,classic}:{close:()=>void;classic:()=>void}) 
         </div>
         <label><input type="checkbox" checked={lite} onChange={e=>setLite(e.target.checked)}/> Lite rendering</label>
       </div>
-      <small>Save your AI before closing or opening Step lab. Switching live games keeps both agents in this session.</small>
+      <small>Save your AI before closing, opening Vision Trainer or switching to Step lab. Switching live games keeps both agents in this session.</small>
       </>}
     </div>
   </Modal>;
