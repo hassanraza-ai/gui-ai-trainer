@@ -1,0 +1,6 @@
+# 05 · Release and verification
+
+- Move the editor to 3.0.0 while preserving the project schema. Update the extension compatibility test and retain negative cases. Add a direct Vision Trainer route. Improve cached navigations so a previous offline shell does not indefinitely hide updates. Preserve offline fallback, local projects and cross-origin isolation.
+- Add a quick start, Linux install and uninstallation guide, diagrams or rendered previews where they aid configuration, method and resource notes, and clear support boundaries. Provide a CPU-only path without Torch and an opt-in accelerated path.
+- Run the unit, browser, export, Compute Bridge and team checks. Add native Linux tests, including a simulated display, transfer from the browser and policy round trips. Verify the trainer on a small viewport, denied or unavailable capture, local exercises and actual deployed Pages URL. Keep deployment gated. Distinguish virtual displays from physical-device validation.
+- Check committed content against release copies, report working links and evidence, and disclose blocked or unmeasured checks. Roll back by reverting feature commits in reverse order and rebuilding the shell. Never clear user project storage to update Forge.
