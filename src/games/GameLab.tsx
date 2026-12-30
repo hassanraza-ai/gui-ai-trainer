@@ -6,6 +6,7 @@ import { actions, courseError, example, limit, random, reset, starter, step, tit
 import { defaults, evaluate, testSeed, trials, type Checkpoint, type Method, type Progress, type Settings } from './learn';
 import { agentFile, controller, gameFile, maxBytes, parseFile } from './exchange';
 import { Arena, brushes, Curve, paint, type Brush } from './Arena';
+import Live from './live/Live';
 import './lab.css';
 
 const methods = {
@@ -27,6 +28,11 @@ const initial = { ...defaults, ...(matchMedia('(max-width: 650px)').matches || (
   { lite: true, episodes: 800 } : {}) };
 
 export default function GameLab({ close }: { close: () => void }) {
+  const [classic, setClassic] = useState(false);
+  return classic ? <StepLab close={close} back={()=>setClassic(false)}/> : <Live close={close} classic={()=>setClassic(true)}/>;
+}
+
+function StepLab({ close, back }: { close: () => void; back: () => void }) {
   const [game, setGame] = useState<Game>(presets[0]);
   const [settings, setSettings] = useState<Settings>(initial);
   const [phase, setPhase] = useState<'Ready' | 'Training' | 'Paused' | 'Stopped' | 'Trained' | 'Loaded'>('Ready');
@@ -156,6 +162,7 @@ export default function GameLab({ close }: { close: () => void }) {
   const finished = !active && progress && !manual && !editing;
   return <Modal title="Game Lab" close={close}>
     <div className="gl">
+      <button className="button small" disabled={locked} onClick={back}>Back to live games</button>
       <div className="gl-tabs">
         {presets.map((g,i) => {
           const Icon = icons[i];
