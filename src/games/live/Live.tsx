@@ -125,7 +125,7 @@ export default function Live({close,classic}:{close:()=>void;classic:()=>void}) 
   return <Modal title="Game Lab" close={close}>
     <div className="live">
       <div className="live-library">
-        {(['circuit','reactor'] as const).map(g=><button key={g} aria-pressed={choice===g} aria-label={titles[g]} onClick={()=>choose(g)}>
+        {(['circuit','reactor'] as const).map(g=><button key={g} data-initial-focus={g==='circuit'?'true':undefined} aria-pressed={choice===g} aria-label={titles[g]} onClick={()=>choose(g)}>
           <Cover game={g}/><span><b>{titles[g]}</b><small>{g==='circuit'?'Time trial':'Brick arena'}</small></span></button>)}
         <button aria-pressed={choice==='connect'} onClick={()=>choose('connect')}><Gamepad2 size={24}/><span><b>My game</b><small>HTML canvas</small></span></button>
         <button onClick={classic}><span><b>Step lab</b><small>Courses &amp; rules</small></span></button>
