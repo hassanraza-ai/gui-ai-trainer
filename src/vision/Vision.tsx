@@ -49,7 +49,7 @@ export default function Vision({close,games}:{close:()=>void;games:()=>void}) {
     video.current=null;still.current?.close();still.current=null;
   }
   function disconnect(){
-    release();setSource('sample');freeze(false);busy(false);warn('');
+    origin.current=null;draw(undefined);release();setSource('sample');freeze(false);busy(false);warn('');
   }
   useEffect(()=>release,[]);
   useEffect(()=>{
@@ -72,7 +72,7 @@ export default function Vision({close,games}:{close:()=>void;games:()=>void}) {
     return ()=>clearInterval(id);
   },[screen,source,frozen,settings]);
   async function capture(file?:File){
-    release();warn('');busy(true);freeze(false);setSource('sample');
+    origin.current=null;draw(undefined);release();warn('');busy(true);freeze(false);setSource('sample');
     const ticket=token.current;
     try{
       if(file){
@@ -182,7 +182,7 @@ export default function Vision({close,games}:{close:()=>void;games:()=>void}) {
               'Runs locally on CPU. Teach records only configured actions while the selected game has focus.'}</p>
             {settings.profile!=='lite'&&['dqn','ppo','sac'].includes(settings.method)&&<label><input type="checkbox" checked={settings.gpu} onChange={e=>patch({gpu:e.target.checked})}/> Use CUDA when available</label>}
             <label><input type="checkbox" checked={settings.restart} onChange={e=>patch({restart:e.target.checked})}/> Restart automatically after game over</label>
-            <div className="v-row"><b>{settings.regions.length} regions</b>
+            <div className="v-row"><b>{settings.regions.length} {settings.regions.length===1?'region':'regions'}</b>
               <button className="button small" onClick={()=>download(json,'vision.json','application/json')}>Save setup</button>
               <label className="button small">Load setup<input hidden type="file" accept=".json" onChange={async e=>{
                 const f=e.target.files?.[0];e.target.value='';if(!f)return;
@@ -194,7 +194,7 @@ export default function Vision({close,games}:{close:()=>void;games:()=>void}) {
             <p>The browser only previews the window. For desktop control, download the companion, extract it and run <code>bash start.sh</code> in that folder. The ZIP includes your settings and a practice window.</p>
             {invalid&&<p role="alert">{invalid}</p>}
             <button className="button primary" disabled={!!invalid} onClick={()=>void bundle()}><Download size={16}/>Download Linux trainer</button>
-            <p>Use X11 for focused desktop control. On Wayland, use the practice library, supported browser sharing or Game Lab’s HTML coach. Press F8 to stop a desktop run.</p>
+            <p>On Ubuntu, Xorg can target an existing game. Wayland starts a separate X11 game display. Native Wayland windows are preview-only. F8 stops control.</p>
             <a href="https://github.com/hassanraza-ai/gui-ai-trainer/blob/main/linux/forge3/README.md" target="_blank" rel="noreferrer">Linux setup and controls ↗</a>
           </section>
         </div>
