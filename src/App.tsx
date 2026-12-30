@@ -11,6 +11,7 @@ import { Guide, helpPages } from './components/Guide';
 import { useTrainingSession } from './ml/session';
 import { projectFromTemplate, templates, type Template } from './data/templates';
 
+const Vision = lazy(() => import('./vision/Vision'));
 const GameLab = lazy(() => import('./games/GameLab'));
 const FileInspector = lazy(() => import('./components/FileInspector'));
 const DataStudio = lazy(() => import('./components/DataStudio'));
@@ -147,7 +148,7 @@ export function App() {
     const saved = localStorage.getItem('forge-theme');
     return saved === 'light' || saved === 'contrast' ? saved : 'dark';
   });
-  const [dialog, setDialog] = useState<'games' | 'inspect-file' | 'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | 'team' | 'marketplace' | 'classroom' | 'lessons' | keyof typeof helpPages | null>(location.hash === '#games' ? 'games' : null);
+  const [dialog, setDialog] = useState<'vision' | 'games' | 'inspect-file' | 'create' | 'settings' | 'help' | 'palette' | 'hub' | 'github-import' | 'extensions' | 'reinforcement' | 'lora' | 'team' | 'marketplace' | 'classroom' | 'lessons' | keyof typeof helpPages | null>(location.hash === '#vision' ? 'vision' : location.hash === '#games' ? 'games' : null);
   const [query, setQuery] = useState('');
   const [sidebar, setSidebar] = useState(true);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -167,6 +168,7 @@ export function App() {
   const [recipe, setRecipe] = useState(() => location.hash.startsWith('#recipe=') ? location.hash.slice(8) : '');
   useEffect(() => {
     const changed = () => {
+      if (location.hash === '#vision') setDialog('vision');
       if (location.hash === '#games') setDialog('games');
       setRecipe(location.hash.startsWith('#recipe=') ? location.hash.slice(8) : '');
       setAssignment(location.hash.startsWith('#assignment=') ? location.hash.slice(12) : '');
@@ -285,6 +287,7 @@ export function App() {
     { name: 'Classroom', icon: Layers3, action: () => setDialog('classroom') },
     { name: 'Inspect model file', icon: Box, action: () => setDialog('inspect-file') },
     { name: 'LoRA fine-tuning', icon: Text, action: () => setDialog('lora') },
+    { name: 'Vision Trainer', icon: ScanLine, action: () => setDialog('vision') },
     { name: 'Game Lab', icon: Gamepad2, action: () => setDialog('games') },
     { name: 'Grid-world lab', icon: Grid2X2, action: () => setDialog('reinforcement') },
     { name: 'Forge extensions', icon: Box, action: () => setDialog('extensions') },
@@ -308,7 +311,7 @@ export function App() {
     <header className="topbar">
       <button className="wordmark" onClick={goHome} aria-label="Forge workspace"><span className="brand-icon"><img src={`${import.meta.env.BASE_URL}forge.svg`} alt="" /></span><strong>forge<span>.</span></strong></button>
       <div className="top-separator" />
-      {project ? <button className="project-switch" onClick={goHome} title="Back to your projects"><FolderOpen size={15} /><span>{project.name}</span><ChevronDown size={13} /></button> : <span className="top-caption">Training Studio 2.0</span>}
+      {project ? <button className="project-switch" onClick={goHome} title="Back to your projects"><FolderOpen size={15} /><span>{project.name}</span><ChevronDown size={13} /></button> : <span className="top-caption">Training Studio 3.0</span>}
       <div className="top-fill" />
       <button className="command-button" onClick={() => { setQuery(''); setDialog('palette'); }} aria-label="Search commands"><Command size={14} /><span>Search commands</span><kbd>Ctrl K</kbd></button>
       <button className="icon-button" aria-label="Help and keyboard shortcuts" onClick={() => setDialog('help')}><CircleHelp size={18} /></button>
@@ -359,6 +362,7 @@ export function App() {
           <p>Train, test and ship small AI models in your browser. Your data stays on this device.</p>
           <div className="row-actions">
             <button className="button primary" onClick={() => setDialog('create')} disabled={isBusy}><Plus size={18} /> New project <ArrowRight size={17} /></button>
+            <button className="button" onClick={() => setDialog('vision')}><ScanLine size={18} /> Vision Trainer</button>
             <button className="button" onClick={() => setDialog('games')}><Gamepad2 size={18} /> Game Lab</button>
             <button className="button" disabled={isBusy || Boolean(importStatus || building)} onClick={() => importInput.current?.click()}><FileUp size={16} /> Import project</button>
             <button className="button" disabled={isBusy || Boolean(importStatus || building)} onClick={() => setDialog('hub')}>Import from Hugging Face</button>
@@ -498,8 +502,14 @@ export function App() {
     {dialog === 'lora' && <Suspense fallback={<p role="status">Opening LoRA fine-tuning…</p>}>
       <LoraLab close={close} />
     </Suspense>}
+    {dialog === 'vision' && <Suspense fallback={<p role="status">Opening Vision Trainer…</p>}>
+      <Vision games={()=>{history.replaceState(history.state,'','#games');setDialog('games');}} close={()=>{
+        if(location.hash==='#vision')history.replaceState(history.state,'',location.pathname+location.search);
+        close();
+      }}/>
+    </Suspense>}
     {dialog === 'games' && <Suspense fallback={<p role="status">Opening Game Lab…</p>}>
-      <GameLab close={() => {
+      <GameLab vision={()=>{history.replaceState(history.state,'','#vision');setDialog('vision');}} close={() => {
         if (location.hash === '#games') history.replaceState(history.state, '', location.pathname + location.search);
         close();
       }} />
