@@ -25,3 +25,7 @@ dialog.modal:has(.vision) {width:min(1150px,calc(100vw - 18px));max-height:calc(
 .vision .v-inputs {grid-template-columns:1fr 1fr}
 .modal:has(.vision) > .modal-title {margin:0}
 }
+.v-games {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.v-games button {display:grid;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:4px;color:var(--text);font-size:.86rem}
+.v-games canvas {border-radius:5px}
+@media(max-width:600px){.v-games{grid-template-columns:repeat(3,minmax(0,1fr))}}
