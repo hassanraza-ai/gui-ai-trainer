@@ -1,10 +1,22 @@
-# Forge 2.0 — GUI AI Trainer
+# Forge 3.0 — GUI AI Trainer
 
 Forge is a local-first studio for building, training, evaluating, and exporting small machine-learning models in a browser.
 
 **[Open Forge](https://hassanraza-ai.github.io/gui-ai-trainer/)** · **[Product and roadmap](PLAN.md)** · **[Release verification](docs/beta-verification.md)**
 
-## What to try in 2.0
+## [Vision Trainer](https://hassanraza-ai.github.io/gui-ai-trainer/#vision)
+
+**Ubuntu** · Open Window setup, start with Lite, draw your regions and download the Linux trainer. [Read the setup guide](linux/forge3/README.md) for an isolated practice window, compatible Xorg games and the Wayland limits. The browser offers preview and configuration. Desktop training runs locally in the companion.
+
+**Play without installing anything** · Open Practice library. Watch the trained agent or take over with arrow keys or touch. Six short simulations cover flight, platform jumps, parking, football, survival and depth navigation. In the racing and brick games, choose Play trained starter for the fitted agent. Reset or save existing work before replacing your agent.
+
+![The six original practice simulations](docs/forge-3/library.svg)
+
+Use `npm run train:games` to regenerate the published starter tables. Each new exercise uses 900 seeded Q-learning episodes, with a separate 32-start evaluation. Circuit and Reactor use 60 practice runs. These small simulations measure specific skills. They do not predict performance on an external game.
+
+[3.0 plan](docs/forge-3/README.md) · [Linux controls](linux/forge3/README.md) · [Verification workflow](https://github.com/hassanraza-ai/gui-ai-trainer/actions/workflows/pages.yml)
+
+## Other studio features
 
 - **[Open Game Lab](https://hassanraza-ai.github.io/gui-ai-trainer/#games)** to race, play a brick arena or hand control to an agent. [Try the local controller on your own HTML game](docs/game-lab/LIVE.md). The course builder and previous examples are in Step lab.
 
