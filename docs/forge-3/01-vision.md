@@ -1,0 +1,7 @@
+# 01 · Vision Trainer
+
+1. Add a direct entry from Home, command search and the game library. Use a large annotated preview, onboarding steps, status, selected profile and visible release version. Offer an interactive local sample before asking for desktop permission.
+2. Use the browser screen picker with audio off. Stop capture tracks on disconnect, replacement and exit. Explain unsupported browsers and denial. Include a local image path for setup when live sharing is unavailable. Keep captured images on the device.
+3. Drag normalized rectangles with pointer or touch and provide editable coordinates. Give each region a labeled purpose. Support a playfield, a color-based health or progress bar, player and finish markers, numeric score, game-over template and restart location. Preview measurements and allow corrections. Recognize score digits in the Linux companion using optional local Tesseract. Use thresholds, directions, weights, bounded reward changes and terminal debouncing.
+4. Allow explicit control layouts, profiles, algorithm selection and restart opt-in. Import and export bounded data-only configurations with version, controls, relative regions and color references. Exclude screenshots and machine-specific window handles. Bundle the selected configuration with the Linux download.
+5. Test invalid data, coordinate conversion, sharing cleanup, mobile overflow and live preview. Keep the heavy modules behind user actions.
