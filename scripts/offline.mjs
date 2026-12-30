@@ -31,13 +31,20 @@ const LAZY = new Set(${JSON.stringify(lazy)}.map(path => new URL(path, SCOPE).hr
 const SHELL = new Set(${JSON.stringify(['./', ...eager])}.map(path => new URL(path, SCOPE).href));
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([...SHELL])));
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll([...SHELL].map(url => new Request(url, { cache: 'reload' })));
+    // Activate only a complete shell. Open projects must never be reloaded automatically.
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const names = await caches.keys();
-    await Promise.all(names.filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE).map(name => caches.delete(name)));
+    // Keep the preceding release's lazy chunks available to already-open tabs.
+    const older = names.filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE);
+    await Promise.all(older.slice(0,-1).map(name => caches.delete(name)));
     const runtime = await caches.open(RUNTIME_CACHE);
     await Promise.all((await runtime.keys()).filter(request => !LAZY.has(request.url)).map(request => runtime.delete(request)));
     await self.clients.claim();
@@ -60,10 +67,29 @@ self.addEventListener('fetch', event => {
   // Serve the consent-only frame as an asset instead of booting the entire studio inside it.
   const navigation = request.mode === 'navigate' && url.href !== new URL('analytics.html', SCOPE).href;
   const onDemand = LAZY.has(url.href);
-  if (!navigation && !onDemand && !SHELL.has(url.href)) return;
+  if (!navigation && !onDemand && !SHELL.has(url.href)) {
+    if (url.href.startsWith(new URL('assets/', SCOPE).href)) {
+      event.respondWith((async () => {
+        for (const name of await caches.keys()) {
+          if (!name.startsWith(CACHE_PREFIX) || name === CACHE) continue;
+          const prior = await (await caches.open(name)).match(request, { ignoreVary: true });
+          if (prior) return isolate(prior);
+        }
+        return isolate(await fetch(request));
+      })());
+    }
+    return;
+  }
   event.respondWith((async () => {
     const cache = await caches.open(onDemand ? RUNTIME_CACHE : CACHE);
     if (navigation) {
+      // Prefer current HTML while online, preserving the last complete installation offline.
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2500);
+      try {
+        const latest = await fetch(new URL('./', SCOPE), { cache: 'no-store', signal: controller.signal });
+        if (latest.ok && latest.headers.get('content-type')?.includes('text/html')) return isolate(latest);
+      } catch { /* Offline or too slow. */ } finally { clearTimeout(timeout); }
       const shell = await cache.match(new URL('./', SCOPE), { ignoreVary: true });
       return isolate(shell ?? await fetch(request));
     }
