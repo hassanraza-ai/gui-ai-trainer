@@ -47,7 +47,7 @@ export function Modal({ title, close, children }: { title: string; close: () => 
     if (!element) return;
     element.showModal();
     if (!matchMedia('(pointer: coarse)').matches) {
-      const input = element.querySelector<HTMLElement>('input:not([type=hidden])');
+      const input = element.querySelector<HTMLElement>('[data-initial-focus]') ?? element.querySelector<HTMLElement>('input:not([type=hidden])');
       input?.scrollIntoView({ block: 'nearest' });
       input?.focus({ preventScroll: true });
     }
