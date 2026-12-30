@@ -1,5 +1,7 @@
 # [Open Forge Game Lab](https://hassanraza-ai.github.io/gui-ai-trainer/#games)
 
+Open **Step lab** to follow this guide. For real-time games, live AI control and the downloadable HTML game panel, use the [live games guide](LIVE.md).
+
 ## First five minutes
 
 1. Choose **Sky Courier** or **Switchback**. Press **Play yourself** to see what one move does. The simulation waits for each decision.
