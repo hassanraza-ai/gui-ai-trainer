@@ -1,0 +1,27 @@
+dialog.modal:has(.vision) {width:min(1150px,calc(100vw - 18px));max-height:calc(100dvh - 22px);padding:18px}
+.modal:has(.vision) > .modal-title {position:sticky;top:-18px;margin:-8px 0 8px;z-index:5;background:var(--bar);padding:9px 0}
+.vision,.vision section,.v-card {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;overflow-wrap:anywhere}
+.v-columns {display:grid;grid-template-columns:minmax(0,1.8fr) minmax(285px,1fr);align-items:start;gap:17px}
+.v-card {padding:15px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.vision p,.vision label {font-size:.92rem;color:var(--muted)}
+.vision label {line-height:1.7}
+.vision label.button {cursor:pointer;color:var(--text)}
+.vision [aria-pressed=true], .vision strong {color:var(--accent);border-color:var(--accent)}
+.vision [aria-pressed=true] {background:var(--accent-soft)}
+.vision [role=alert] {color:var(--red)}
+.v-row {display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.v-row span {color:var(--green);font-size:.9rem}
+.vision canvas {width:100%;display:block;border-radius:10px}
+.v-frame {position:relative;overflow:hidden;border-radius:10px}
+.v-frame canvas {touch-action:none;cursor:crosshair}
+.v-box {position:absolute;border:2px solid;pointer-events:none;box-shadow:0 0 0 1px #0006}
+.v-box span {color:#0a121b;padding:2px 4px;font-size:.75rem;font-weight:bold;white-space:nowrap;vertical-align:top}
+.v-inputs {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.vision input[type=range] {width:100%}
+.vision button i {width:8px;height:8px;border-radius:50%}
+@media(max-width:800px){
+.v-columns {grid-template-columns:minmax(0,1fr)}
+.vision .button {min-height:42px}
+.vision .v-inputs {grid-template-columns:1fr 1fr}
+.modal:has(.vision) > .modal-title {margin:0}
+}
