@@ -125,7 +125,7 @@ test('HTML game coach reads a real canvas, demonstrates, learns and releases key
   await expect(local.getByRole('status')).toContainText('controls released');
   await local.close();
 
-  const input=page.locator('input[type=file]');
+  const input=page.getByRole('dialog',{name:'Game Lab'}).getByLabel(/Choose a game/);
   await input.setInputFiles({name:'test.html',mimeType:'text/html',buffer:Buffer.from('<!doctype html><canvas></canvas><span id="score">24</span>')});
   const custom=page.waitForEvent('download');
   await page.getByRole('button',{name:'Download game with AI controls'}).click();
