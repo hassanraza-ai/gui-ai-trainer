@@ -1,5 +1,7 @@
 # [Live games in Forge](https://hassanraza-ai.github.io/gui-ai-trainer/#games)
 
+![Trained agents steering on Apex Circuit and returning a ball in Reactor](play-preview.svg)
+
 ## Give the AI control
 
 1. Choose **Apex Circuit** for a two-lap time trial or **Reactor** to break blocks with a moving paddle. Press **Watch AI learn** to see real-time practice. Turn up the speed to 4× or 12×. Each attempt updates the agent as it plays.
