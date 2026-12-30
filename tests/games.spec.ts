@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { example } from '../src/games/world';
 import { gameFile } from '../src/games/exchange';
@@ -7,6 +8,7 @@ test('Game Lab trains from Home, pauses, replays and restores an exported agent'
   await page.goto('./');
   await page.getByRole('button', { name:'Game Lab', exact:true }).click();
   const lab = page.getByRole('dialog', { name:'Game Lab' });
+  await lab.getByRole('button',{name:/Step lab/}).click();
   const button = (name: string) => lab.getByRole('button', { name, exact:true });
   await button('Train agent').click();
   await button('Pause training').click();
@@ -41,6 +43,7 @@ test('Game Lab direct link supports touch-sized course edits and custom games on
   await page.setViewportSize({width:375,height:740});
   await page.goto('./#games');
   const lab = page.getByRole('dialog', { name:'Game Lab' });
+  await lab.getByRole('button',{name:/Step lab/}).click();
   const button = (name: string) => lab.getByRole('button', { name, exact:true });
   await button('Course builder').click();
   await button('Edit course').click();
@@ -67,4 +70,70 @@ test('Game Lab direct link supports touch-sized course edits and custom games on
   expect(await lab.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await button('Close dialog').click();
   await expect(lab).not.toBeVisible();
+});
+
+test('hand the current game to the AI, train, save and return to the live library', async ({page})=>{
+  await page.goto('./#games');
+  const lab=page.getByRole('dialog',{name:'Game Lab'});
+  const btn=(name:string)=>lab.getByRole('button',{name,exact:true});
+  await btn('Play myself').click();
+  await page.keyboard.down('ArrowRight');
+  await expect(lab.getByText('Steering · Right')).toBeVisible();
+  await page.keyboard.up('ArrowRight');
+  await btn('Watch AI learn').click();
+  await expect(lab.getByRole('status')).toHaveText('AI learning');
+  await btn('Pause').click();
+  await expect(btn('Resume').first()).toBeVisible();
+  await btn('Train 60 runs').click();
+  await expect(lab.getByRole('status')).toHaveText('AI playing');
+  await expect(lab.getByText(/^\d+ practice runs$/)).toBeVisible();
+  const download=page.waitForEvent('download');
+  await btn('Save AI').click();
+  const agent=await download;
+  expect(agent.suggestedFilename()).toBe('circuit.live.json');
+  await btn('Reactor').click();
+  await lab.getByLabel('Live algorithm').selectOption('sarsa');
+  await btn('Train 60 runs').click();
+  await expect(lab.getByText('60 practice runs')).toBeVisible();
+  await expect(lab.getByText(/Now 571/)).toBeVisible();
+  await page.setViewportSize({width:375,height:740});
+  await btn('Apex Circuit').click();
+  await lab.getByLabel('Live agent file').setInputFiles(await agent.path());
+  await expect(lab.getByRole('status')).toHaveText('Ready');
+  await expect(btn('Save AI')).toBeEnabled();
+  expect(await lab.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+});
+
+test('HTML game coach reads a real canvas, demonstrates, learns and releases keys',async ({page, context})=>{
+  await page.goto('./#games');
+  await page.getByRole('button',{name:/My game/}).click();
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download practice game'}).click();
+  const demo=await download;
+  const body=await readFile(await demo.path(),'utf8');
+  const local=await context.newPage();
+  await local.setContent(body);
+  await local.getByRole('button',{name:'Teach',exact:true}).click();
+  await local.keyboard.down('ArrowRight');
+  await expect(local.getByRole('status')).toContainText('ArrowRight');
+  await local.keyboard.up('ArrowRight');
+  await local.getByRole('button',{name:'AI learns'}).click();
+  await expect(local.getByRole('status')).toContainText('score');
+  await local.getByRole('button',{name:'AI plays'}).click();
+  await expect(local.getByRole('status')).toContainText('ArrowRight');
+  await local.getByRole('button',{name:'Stop'}).click();
+  await expect(local.getByRole('status')).toContainText('controls released');
+  await local.close();
+
+  const input=page.locator('input[type=file]');
+  await input.setInputFiles({name:'test.html',mimeType:'text/html',buffer:Buffer.from('<!doctype html><canvas></canvas><span id="score">24</span>')});
+  const custom=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download game with AI controls'}).click();
+  const result=await custom;
+  expect(result.suggestedFilename()).toBe('test.coach.html');
+  const copy=await context.newPage();
+  await copy.setContent(await readFile(await result.path(),'utf8'));
+  await copy.getByRole('button',{name:'AI learns'}).click();
+  await expect(copy.getByRole('status')).toContainText('score 24');
+  await copy.close();
 });
