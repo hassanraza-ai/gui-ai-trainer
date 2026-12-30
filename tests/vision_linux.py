@@ -114,9 +114,9 @@ def display_checks():
         pass
     target.close()
     d.sync()
-    assert d.pending_events()==2
-    for _ in range(2):
-        assert d.next_event().window.id==w.id
+    pending=[d.next_event() for _ in range(d.pending_events())]
+    delivered=[(e.type,e.window.id) for e in pending if e.type in (X.KeyPress,X.KeyRelease) and e.send_event]
+    assert delivered==[(X.KeyPress,w.id),(X.KeyRelease,w.id)], delivered
     w.destroy()
     w2.destroy()
     d.close()
@@ -159,6 +159,8 @@ def inner():
             time.sleep(.045)
         assert app.brain.demonstrations>1,app.status['text']
         assert app.vision.stats.get('player',0)>0
+        x,_,_=app.vision.inspect(app.target.capture())
+        assert x[-6]>.55, ('No movement',x[-6:])
         app.stop()
         root.destroy()
     finally:
