@@ -1,0 +1,30 @@
+name: Linux vision checks
+on:
+  push:
+    branches: [forge-3-linux]
+    paths: ['linux/forge3/**', 'tests/vision_linux.py', '.github/workflows/linux-vision.yml']
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Ubuntu desktop test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk python3-numpy python3-pil.imagetk python3-xlib xvfb xauth tesseract-ocr
+      - name: Exercise local focus and isolated X11 control
+        run: |
+          bash -n linux/forge3/start.sh
+          xvfb-run -a /usr/bin/python3 -u tests/vision_linux.py
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+      - run: python -m pip install numpy pillow
+      - name: Train and restore every neural backend on CPU
+        run: python tests/vision_linux.py deep
