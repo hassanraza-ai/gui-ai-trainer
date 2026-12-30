@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, MonitorPlay, MousePointer2, Pause, Play, Scan, X } from 'lucide-react';
+import { Download, MonitorPlay, Pause, Play, Scan, X } from 'lucide-react';
 import { Modal } from '../App';
 import { download } from '../data/download';
 import { check, config, coverage, initial, keys, methods, profiles, rectangle, roles, type Region, type Role, type Setup } from './schema';
