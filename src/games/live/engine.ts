@@ -16,7 +16,7 @@ export function heading(i: number) {
   return Math.atan2(b.y-a.y,b.x-a.x);
 }
 const clip = (v:number,a:number,b:number) => Math.max(a,Math.min(v,b));
-export const brick = (i:number) => ({ x: 59 + i%12*57, y: 59+Math.floor(i/12)*26 });
+export const brick = (i:number) => ({ x: 86.5 + i%12*57, y: 59+Math.floor(i/12)*26 });
 export function spawn(game: Sport, round: number) {
   const car = game === 'circuit';
   const start = round%5===0 ? 0 : round*37%count;
